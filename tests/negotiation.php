@@ -194,7 +194,7 @@ $tests['P3-NEG-015 prior agreed terms are not carried into a new session'] = sta
     $prior = $engine->propose($prior, 'p-rate', 30, 'candidate-1', 'candidate-1', 0, 'prior-offer');
     $prior = $engine->accept($prior, 'p-rate', 1, 'project-principal', 'project-principal', 1, 'prior-accept');
     [$newEngine, $newSession] = newNegotiation(Eligibility::ELIGIBLE, [], $prior, 'session-2');
-    negotiationAssert($newSession->replay()->properties === []);
+    negotiationAssert($newSession->events === [] && $newSession->replay()->properties['p-rate']->status === NegotiationPropertyStatus::NOT_STARTED);
     $newSession = $newEngine->reproposePriorTerm($newSession, $prior, 'p-rate', 'candidate-1', 'candidate-1', 0, 'fresh-offer');
     $state = $newSession->replay()->properties['p-rate'];
     negotiationAssert($state->status === NegotiationPropertyStatus::PROPOSED && $state->agreedValue === null && $state->activeValue === 30);
