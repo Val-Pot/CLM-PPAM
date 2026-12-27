@@ -1,4 +1,4 @@
-name: PPAM P1 CI
+name: PPAM CI
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
       - main
       - feat/p1-profile-resolution-matching
       - fix/p1-trust-boundaries
+      - feat/p2-ranking-engine
   pull_request:
     branches:
       - main
@@ -40,6 +41,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ppam-p1-test-report-php-${{ matrix.php-version }}
-          path: build/ppam-p1-test-report.json
+          name: ppam-test-report-php-${{ matrix.php-version }}
+          path: build/ppam-test-report.json
           if-no-files-found: ignore
