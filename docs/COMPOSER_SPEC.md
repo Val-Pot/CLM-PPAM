@@ -42,13 +42,14 @@ AgreementDraftResult contains:
 - source NegotiationSession and MatchingRun IDs;
 - pinned ProjectRequirementProfile and RoleTemplate versions;
 - participant and RoleAssignment references;
-- included parameters;
+- included negotiated terms;
+- mandatory qualification results and their evidence/provenance;
 - unresolved parameters and reasons;
 - validation errors and warnings;
 - provenance for each included parameter;
 - composition rule version and content hash.
 
-Each draft parameter includes:
+Each negotiated draft term includes:
 
 - property ID and PropertyDefinition version;
 - canonical value and display representation;
@@ -63,8 +64,9 @@ Each draft parameter includes:
 ## 5. Completeness rules
 
 - Every CONTRACTUAL property in scope must have an agreed value and be included.
-- Every MANDATORY property must satisfy the eligibility and verification conditions defined by its policy.
-- Preferred, optional, and informational properties may be omitted unless the project requirement explicitly makes inclusion necessary.
+- Every MANDATORY property must satisfy the eligibility and verification conditions defined by its policy. Record it in a qualification section with evidence/provenance; it is not automatically a negotiated term.
+- Every CONTRACTUAL property must be agreed and included as a negotiated term.
+- PREFERRED, OPTIONAL, and INFORMATIONAL properties may be omitted unless an explicit include-in-draft rule requires them. If included as a negotiated term, the applicable agreement conditions must still be met.
 - Any unresolved required property makes the draft INCOMPLETE.
 - A policy conflict, incompatible definition version, or missing provenance makes the draft invalid or incomplete with an explicit diagnostic.
 - No default value is invented to make a draft appear complete.
