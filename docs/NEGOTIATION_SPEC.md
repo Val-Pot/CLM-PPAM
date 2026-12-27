@@ -142,4 +142,4 @@ P3 covers:
 15. no automatic carry-forward of prior terms;
 16. explicit re-proposal by the original proposer with fresh acceptance;
 17. deterministic event replay;
-18. cancellation and closure without implying completion.
+18. cancellation and closure without implying completion;\n19. prior-term continuation cannot cross project principal or role-assignment context.
