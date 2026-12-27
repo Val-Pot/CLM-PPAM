@@ -225,6 +225,13 @@ final class NegotiationProjector
     public static function replay(NegotiationSession $session): NegotiationReplayResult
     {
         $properties = [];
+        foreach ($session->requirements->properties as $requirement) {
+            if ($requirement->level !== RequirementLevel::CONTRACTUAL) continue;
+            $propertyId = $requirement->definition->propertyId;
+            $properties[$propertyId] = new NegotiationPropertyState(
+                $propertyId, NegotiationPropertyStatus::NOT_STARTED, 0, 0, null, null, null, null, null, null, null
+            );
+        }
         $status = NegotiationSessionStatus::OPEN;
         foreach ($session->events as $event) {
             if ($event->propertyId === null) {
