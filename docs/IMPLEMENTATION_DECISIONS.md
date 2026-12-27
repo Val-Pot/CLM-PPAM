@@ -38,7 +38,10 @@ The input snapshot hash is SHA-256 over canonicalized requirement and role snaps
 - Each score rule pins an integer weight, MATCH score, MISMATCH score, and explicit missing-value treatment.
 - Scores use integer basis points (0–10,000), weighted mean, and deterministic half-up rounding.
 - Missing values are either excluded from the score denominator or receive an explicit configured score; no implicit zero is used.
-- Coverage is reported separately from score.
+- Coverage is reported separately from score; every immutable RankingProfile must declare a minimum coverage threshold (1–10,000 basis points). Candidates below it retain score/coverage but receive no rank.
+- `UNVERIFIED`, `EVIDENCE_REJECTED`, `UNKNOWN`, and other non-MATCH/MISMATCH outcomes cannot bypass the coverage threshold: they contribute only under the explicit missing-value rule, and excluded weight lowers coverage.
 - Equal scores remain ties using competition ranking. Participant ID is only a stable display order.
-- RankingRun hash pins the RankingProfile and all candidate MatchingResult input hashes.
+- RankingRun hash pins the RankingProfile (including minimum coverage), all candidate MatchingResult input hashes, and the normalized outcomes consumed by ranking.
+- All candidate MatchingResults in one RankingRun must have the same normalized `evaluationInstant` and matching-run `createdAt` instant. RequirementProfile property lists are sorted by property ID before canonical hashing.
+- Same-batch validation prevents mixing snapshots from different matching runs, but an in-memory engine cannot prove that an entire old batch has not been replayed after a disclosure revocation. The trusted server-side run-creation/orchestration boundary must refresh authorization and rerun matching against the current disclosure snapshot before ranking.
 - P2 does not infer numeric proximity, partial set-overlap scores, text similarity, or model-generated scores.
