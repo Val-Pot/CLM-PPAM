@@ -511,6 +511,46 @@ $test('P2-RANK-010 P2 ranking rejects a candidate key that differs from the pinn
     throw new RuntimeException('Expected participant identity mismatch to be rejected.');
 });
 
+$test('P2-RANK-011 matching results must pin identical requirement profile content', function () use ($assert): void {
+    $phpOnly = rankingResults(['PHP']);
+    $both = rankingResults(['PHP', 'Python']);
+    $profile = new RankingProfile('ranking-requirement-content-v1', 1, 'requirements-backend-v1', 1, [
+        new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::EXCLUDE)
+    ]);
+    try {
+        (new RankingEngine())->rank('ranking-run-requirement-content', CREATED_AT, $profile, [
+            'candidate-A' => $phpOnly['candidate-A'],
+            'candidate-B' => $both['candidate-B'],
+        ]);
+    } catch (DomainException) { return; }
+    throw new RuntimeException('Expected different requirement content under the same ID/version to be rejected.');
+});
+
+$test('P2 ranking hash pins matching outcomes as well as input hashes', function () use ($assert): void {
+    $results = rankingResults(['PHP', 'Python']);
+    $profile = new RankingProfile('ranking-output-hash-v1', 1, 'requirements-backend-v1', 1, [
+        new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::EXCLUDE)
+    ]);
+    $engine = new RankingEngine();
+    $original = $engine->rank('ranking-output-hash', CREATED_AT, $profile, $results);
+    $candidateA = $results['candidate-A'];
+    $altered = new PPAM\\MatchingResult(
+        $candidateA->runId,
+        $candidateA->createdAt,
+        $candidateA->evaluationInstant,
+        $candidateA->inputSnapshotHash,
+        $candidateA->matchingRuleSetVersion,
+        Eligibility::PENDING,
+        $candidateA->agreementReadiness,
+        $candidateA->properties,
+        $candidateA->auditTrace,
+        $candidateA->inputRefs
+    );
+    $results['candidate-A'] = $altered;
+    $changed = $engine->rank('ranking-output-hash', CREATED_AT, $profile, $results);
+    $assert($original->inputSnapshotHash !== $changed->inputSnapshotHash);
+});
+
 $test('P2-RANK-011 P2 score rule validates explicit missing treatment', function () use ($assert): void {
     try {
         new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::SCORE);
