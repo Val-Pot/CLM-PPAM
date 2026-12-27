@@ -283,7 +283,7 @@ foreach ($tests as $name => $fn) {
 }
 $e = new MatchingEngine();
 $hashes = ['candidate-A' => $e->match(matchingInput('candidate-A', null, 'report-A'))->inputSnapshotHash, 'candidate-B' => $e->match(matchingInput('candidate-B', null, 'report-B'))->inputSnapshotHash];
-$report = ['suite' => 'PPAM P1 acceptance and boundary tests', 'suiteVersion' => 'P1-fixtures-v1', 'commitSha' => getenv('GITHUB_SHA') ?: 'local', 'phpVersion' => PHP_VERSION, 'evaluationInstant' => EVALUATION_INSTANT, 'passed' => $passed, 'failed' => $failed, 'skipped' => 0, 'durationMs' => array_sum(array_column($reports, 'durationMs')), 'baselineInputSnapshotHashes' => $hashes, 'scenarios' => $reports];
+$report = ['suite' => 'PPAM P1 acceptance and boundary tests', 'suiteVersion' => 'P1-fixtures-v1', 'commitSha' => getenv('PPAM_COMMIT_SHA') ?: (getenv('GITHUB_SHA') ?: 'local'), 'phpVersion' => PHP_VERSION, 'evaluationInstant' => EVALUATION_INSTANT, 'passed' => $passed, 'failed' => $failed, 'skipped' => 0, 'durationMs' => array_sum(array_column($reports, 'durationMs')), 'baselineInputSnapshotHashes' => $hashes, 'scenarios' => $reports];
 @mkdir(__DIR__ . '/../build', 0775, true);
 file_put_contents(__DIR__ . '/../build/ppam-p1-test-report.json', json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
 echo "\nResult: {$passed} passed, {$failed} failed\nReport: build/ppam-p1-test-report.json\n";
