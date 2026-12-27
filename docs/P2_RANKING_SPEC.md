@@ -126,4 +126,4 @@ P2 must test:
 
 P2 consumes immutable in-memory MatchingResults and produces a PPAM RankingRunResult. It creates no database tables, external calls, API endpoints, UI, NegotiationSession, AgreementDraft, or CLM effects.
 
-The trusted server-side MatchingRun creation boundary for `createdAt` remains a mandatory prerequisite before API exposure or durable run storage. P2 does not claim to implement that boundary.
+The common-batch check prevents mixing an old MatchingResult for one participant with a newly recalculated result for another. It does **not** independently detect replay of an entire old batch after a disclosure revocation: this in-memory engine has no authoritative current disclosure state or trusted clock. Before API exposure or durable run storage, the trusted server-side orchestration must revalidate current disclosure authorization and rerun matching for the whole candidate set; caller-supplied `createdAt` is not a security boundary. P2 does not claim to implement that service.
