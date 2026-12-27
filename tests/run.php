@@ -608,7 +608,37 @@ $test('P2-RANK-013 ranking hash pins matching outcomes as well as input hashes',
     $assert($original->inputSnapshotHash !== $changed->inputSnapshotHash);
 });
 
-$test('P2-RANK-015 ranking rejects mixed evaluation instants', function () use ($assert, $engine): void {
+$test('P2-RANK-016 UNVERIFIED and EVIDENCE_REJECTED contributions cannot bypass minimum coverage', function () use ($assert): void {
+    foreach ([PropertyOutcome::UNVERIFIED, PropertyOutcome::EVIDENCE_REJECTED] as $outcome) {
+        $results = rankingResultsWithCommitments();
+        $original = $results['candidate-B'];
+        $properties = [];
+        foreach ($original->properties as $property) {
+            if ($property->propertyId !== 'prop-commitments') { $properties[] = $property; continue; }
+            $evidenceState = $outcome === PropertyOutcome::EVIDENCE_REJECTED ? EvidenceState::REJECTED : EvidenceState::PENDING_REVIEW;
+            $properties[] = new PPAM\\PropertyMatchResult(
+                $property->propertyId, $property->propertyCode, $property->definitionVersion, $property->requirementLevel,
+                $outcome, $property->resolvedValue, $property->valueState, $evidenceState, $property->claimComparison,
+                null, null, [$outcome->value], 'Evidence is not a scoreable verified match.', $property->provenance, null
+            );
+        }
+        $results['candidate-B'] = new PPAM\\MatchingResult(
+            $original->runId, $original->createdAt, $original->evaluationInstant, $original->inputSnapshotHash,
+            $original->matchingRuleSetVersion, $original->eligibility, $original->agreementReadiness, $properties,
+            $original->auditTrace, $original->inputRefs
+        );
+        $profile = new RankingProfile('ranking-evidence-coverage-' . $outcome->value, 1, 'requirements-backend-v1', 1, [
+            new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::EXCLUDE),
+            new PropertyScoreRule('prop-commitments', 3, 10000, 0, MissingScoreTreatment::EXCLUDE),
+        ], 5000);
+        $ranked = (new RankingEngine())->rank('ranking-evidence-coverage-' . $outcome->value, CREATED_AT, $profile, $results);
+        $candidateB = $ranked->candidates[1];
+        $assert($candidateB->status === RankingStatus::BELOW_MINIMUM_COVERAGE && $candidateB->rank === null);
+        $assert($candidateB->coverageBasisPoints === 2500 && $candidateB->scoreBasisPoints === 10000);
+    }
+});
+
+$test('P2-RANK-017 ranking rejects mixed evaluation instants', function () use ($assert, $engine): void {
     $results = rankingResults(['PHP', 'Python']);
     $results['candidate-B'] = $engine->match(matchingInput('candidate-B', null, 'matching-different-evaluation-date', null, '2026-12-21T12:00:00Z'));
     $profile = new RankingProfile('ranking-date-consistency-v1', 1, 'requirements-backend-v1', 1, [
@@ -619,7 +649,7 @@ $test('P2-RANK-015 ranking rejects mixed evaluation instants', function () use (
     throw new RuntimeException('Expected mixed evaluation instants to be rejected.');
 });
 
-$test('P2-RANK-016 ranking rejects matching results from different creation batches', function () use ($assert, $engine): void {
+$test('P2-RANK-017 ranking rejects matching results from different creation batches', function () use ($assert, $engine): void {
     $results = rankingResults(['PHP', 'Python']);
     $results['candidate-B'] = $engine->match(matchingInput('candidate-B', null, 'matching-different-created-at', '2026-12-20T12:01:00Z', EVALUATION_INSTANT));
     $profile = new RankingProfile('ranking-batch-consistency-v1', 1, 'requirements-backend-v1', 1, [
