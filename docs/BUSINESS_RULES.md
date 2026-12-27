@@ -26,11 +26,15 @@
 
 **BR-012.** A RoleContextProfile applies only to its referenced RoleAssignment unless explicitly copied into another context.
 
-**BR-013.** Context resolution uses the declared precedence rules and records the selected source and overridden alternatives.
+**BR-013.** P0 resolution precedence is RoleContextProfile for the exact RoleAssignment, then ParticipantProfile, then no value. No project-wide participant profile layer exists in P0.
 
-**BR-014.** Two conflicting values at the same precedence level produce a conflict state unless an explicit deterministic resolution rule exists.
+**BR-014.** Multiple competing assignments at the same precedence level produce CONFLICT. The resolver never selects by timestamp, ID, or last-write-wins.
 
-**BR-015.** Profile changes create new versions. They do not rewrite historical MatchingRuns, negotiation events, or drafts.
+**BR-015.** Published profile versions are immutable snapshot manifests over immutable assignment revisions. Profile changes create new versions and never rewrite historical MatchingRuns, negotiation events, or drafts.
+
+**BR-016.** P0 requires exact PropertyDefinition version equality. Cross-version mapping is not implicit.
+
+**BR-017.** No aggregation across profile contexts is performed. Multi-value semantics are declared by the PropertyDefinition.
 
 ## 3. Requirement policy
 
@@ -46,7 +50,7 @@ Each requested property has one effective requirement level:
 
 **BR-020.** MANDATORY and CONTRACTUAL are distinct. A mandatory license may exclude a candidate; an unresolved contractual rate may leave the candidate eligible while preventing a complete draft.
 
-**BR-021.** A RoleTemplate provides default policies. A ProjectRequirementProfile may explicitly override them for its project/role context.
+**BR-021.** A RoleTemplate provides default policies. A ProjectRequirementProfile may override them field by field. Unspecified fields inherit the template value; an explicit override always records its source. The effective policy is materialized in the immutable requirement/matching snapshot.
 
 **BR-022.** A NegotiationSession records proposals and decisions; it does not silently rewrite the source template or requirement profile.
 
@@ -59,6 +63,8 @@ Each requested property has one effective requirement level:
 **BR-026.** Ranking weights must be explicit, versioned, and explainable. No hidden or inferred weights are permitted.
 
 **BR-027.** Preference among alternative values is separate from requirement level. A property can be CONTRACTUAL while its acceptable values are ordered as preferred, acceptable, and fallback.
+
+**BR-028.** Every property in a ProjectRequirementProfile must resolve to exactly one effective requirement level. A missing or contradictory effective policy is a profile validation error; it is never guessed.
 
 ## 4. Evidence and verification
 
@@ -113,11 +119,15 @@ Evidence State:
 
 **BR-054.** Rejecting or withdrawing one property's proposal does not erase agreements on other properties.
 
-**BR-055.** A property is AGREED only when the required parties have accepted the same effective value/revision.
+**BR-055.** P0 negotiation has exactly two principal parties. The party that submits a proposal is deemed to assent to that exact proposal revision; the other principal must accept that revision. A property becomes AGREED only after the counterparty's acceptance. A representative's action counts only for the represented principal and only within the recorded authority scope.
 
-**BR-056.** Session completion requires all properties required for draft readiness to be resolved and an explicit completion action. A session may also be cancelled/closed with unresolved items, but must not be presented as a completed agreement.
+**BR-056.** A counterproposal is a new offer revision by the counterparty and supersedes the prior active offer. The counterproposer is deemed to assent to its own counterproposal; the original proposer must accept it.
 
-**BR-057.** Duplicate delivery of the same command/event identifier must be idempotent.
+**BR-057.** A rejected or withdrawn property may be negotiated again only through a new PROPOSE event and new proposal revision. An AGREED property cannot be changed in place. Reopening or amending agreed terms requires a new NegotiationSession in P0.
+
+**BR-058.** Material changes to ProjectRequirementProfile require a new MatchingRun and new NegotiationSession. Existing sessions remain pinned and immutable. Prior acceptances are not automatically transferred.
+
+**BR-059.** Duplicate delivery of the same command/event identifier must be idempotent.
 
 ## 7. Agreement draft composition
 
@@ -125,7 +135,9 @@ Evidence State:
 
 **BR-061.** A CONTRACTUAL property must be agreed and included before the draft can be marked complete.
 
-**BR-062.** A MANDATORY property must satisfy its eligibility condition and any required verification condition before a complete draft can be produced.
+**BR-062.** A MANDATORY property is an eligibility qualification, not automatically a negotiated contract term. Its verified/satisfied result must be recorded in the draft's qualification section, with provenance. It does not require proposal/acceptance unless a separate CONTRACTUAL property represents the negotiated term.
+
+**BR-067.** Only CONTRACTUAL properties are mandatory negotiated terms by default. A property at another level may be included in the draft only when an explicit include-in-draft rule is present and its required agreement conditions are met.
 
 **BR-063.** Unresolved properties are reported explicitly. The composer must not invent defaults or silently substitute values.
 
@@ -143,4 +155,6 @@ Evidence State:
 
 **BR-072.** A historical MatchingRun or AgreementDraft can be inspected without depending on the current mutable profile state.
 
-**BR-073.** Re-running matching with the same pinned inputs and rule versions must produce the same property outcomes and score.
+**BR-073.** Re-running matching with the same pinned inputs, rule versions, and evaluation instant must produce the same property outcomes and score.
+
+**BR-074.** Validity periods are evaluated against an explicit evaluation instant included in the MatchingRun input; the engine must not read the wall clock internally.
