@@ -534,7 +534,7 @@ $test('P2-RANK-012 ranking hash pins matching outcomes as well as input hashes',
     $engine = new RankingEngine();
     $original = $engine->rank('ranking-output-hash', CREATED_AT, $profile, $results);
     $candidateA = $results['candidate-A'];
-    $altered = new PPAM\\MatchingResult(
+    $altered = new PPAM\MatchingResult(
         $candidateA->runId,
         $candidateA->createdAt,
         $candidateA->evaluationInstant,
