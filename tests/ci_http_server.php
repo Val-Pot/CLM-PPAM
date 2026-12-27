@@ -149,6 +149,7 @@ if ($serviceToken === '' || !str_starts_with($authorization, 'Bearer ')
     ci_json_response(401, ['ok' => false, 'error' => ['code' => 'SERVICE_UNAUTHENTICATED']]);
 }
 
+$body = [];
 $raw = file_get_contents('php://input');
 if ($raw === false || strlen($raw) > 16384) {
     ci_json_response(400, ['ok' => false, 'error' => ['code' => 'INVALID_REQUEST']]);
@@ -164,7 +165,12 @@ try {
     $actor = ci_actor($identity);
     $route = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
     $idempotencyKey = $body['idempotency_key'] ?? null;
-    if (!is_string($idempotencyKey) || $idempotencyKey === '') {
+    $queryRoutes = [
+        '/internal/v1/negotiations/get',
+        '/internal/v1/drafts/get',
+    ];
+    if (!in_array($route, $queryRoutes, true)
+        && (!is_string($idempotencyKey) || $idempotencyKey === '')) {
         throw new DomainException('IDEMPOTENCY_KEY_REQUIRED');
     }
 
