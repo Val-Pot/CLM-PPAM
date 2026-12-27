@@ -25,6 +25,7 @@ jobs:
           repository: Val-Pot/CLM
           ref: main
           path: clm
+          fetch-depth: 0
 
       - name: Verify shared CLM adapter is merged into main
         run: git -C clm merge-base --is-ancestor 58165d7c9955ac4aeafc3758f0fe1d649745d314 HEAD
