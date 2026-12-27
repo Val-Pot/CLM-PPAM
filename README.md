@@ -39,6 +39,7 @@ The P1/P2 runner executes profile resolution, matching, ranking, and boundary sc
 - `tests/agent_scenarios.php` — P5 in-process agent command contract harness.
 - `docs/AGENT_TOOL_CONTRACT.md` — P5 command contract and production boundary.
 - `docs/P6_CLM_MCP_INTEGRATION.md` — P6 shared CLM MCP integration contract and production gates.
+- `docs/P6_PHP_INTERNAL_API.md` — P6 private Python-to-PHP application API v1 contract.
 - `bootstrap.php` — source bootstrap.
 - `.github/workflows/ci.yml` — single-target PHP 8.2 CI.
 
