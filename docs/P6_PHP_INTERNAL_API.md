@@ -122,6 +122,10 @@ Representative authority is checked inside PPAM for the exact principal, actor, 
 
 For the CI-only proof, identity mappings and permissions may be deterministic test fixtures. They must be explicitly labelled test-only and must not be promoted as production identity or authorization stores.
 
+### Negotiation start diagnostics
+
+The response from `POST /negotiations/start` must include a `startup_warnings` array derived from the exact MatchingResult pinned to the new session. If a CONTRACTUAL property requires evidence and its pinned evidence state is not `VERIFIED`, include a warning with the property ID, pinned evidence state, and remediation action. The warning must explain that later evidence review does not mutate the pinned MatchingRun and recommend cancelling the session, creating a new MatchingRun, starting a new session, and explicitly re-proposing prior terms. This is advisory: the session may be started, but `complete` will reject it until a new session is created from a suitable MatchingRun.
+
 ## 5. Time, idempotency and errors
 
 - PPAM obtains authoritative command timestamps from its own trusted clock/application boundary.
