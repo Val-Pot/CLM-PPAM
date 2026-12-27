@@ -528,7 +528,7 @@ final readonly class MatchingResult implements \JsonSerializable
 
 
 enum MissingScoreTreatment: string { case EXCLUDE = 'EXCLUDE'; case SCORE = 'SCORE'; }
-enum RankingStatus: string { case RANKED = 'RANKED'; case NOT_ELIGIBLE = 'NOT_ELIGIBLE'; case PENDING = 'PENDING'; case NO_SCOREABLE_PROPERTIES = 'NO_SCOREABLE_PROPERTIES'; }
+enum RankingStatus: string { case RANKED = 'RANKED'; case BELOW_MINIMUM_COVERAGE = 'BELOW_MINIMUM_COVERAGE'; case NOT_ELIGIBLE = 'NOT_ELIGIBLE'; case PENDING = 'PENDING'; case NO_SCOREABLE_PROPERTIES = 'NO_SCOREABLE_PROPERTIES'; }
 
 final readonly class PropertyScoreRule
 {
@@ -556,8 +556,9 @@ final readonly class RankingProfile
         public string $requirementProfileId,
         public int $requirementProfileVersion,
         public array $rules,
+        public int $minimumCoverageBasisPoints,
     ) {
-        if ($profileId === '' || $version < 1 || $requirementProfileId === '' || $requirementProfileVersion < 1 || $rules === [] || count($rules) > 100 || !array_is_list($rules)) throw new DomainException('Invalid ranking profile.');
+        if ($profileId === '' || $version < 1 || $requirementProfileId === '' || $requirementProfileVersion < 1 || $rules === [] || count($rules) > 100 || !array_is_list($rules) || $minimumCoverageBasisPoints < 1 || $minimumCoverageBasisPoints > 10_000) throw new DomainException('Invalid ranking profile.');
         $seen = [];
         foreach ($rules as $rule) {
             if (!$rule instanceof PropertyScoreRule) throw new DomainException('Ranking rules must be PropertyScoreRule values.');
@@ -636,6 +637,7 @@ final readonly class RankingRunResult implements \JsonSerializable
     public function __construct(
         public string $runId,
         public string $createdAt,
+        public string $evaluationInstant,
         public string $rankingProfileId,
         public int $rankingProfileVersion,
         public string $requirementProfileId,
@@ -649,6 +651,7 @@ final readonly class RankingRunResult implements \JsonSerializable
         return [
             'runId' => $this->runId,
             'createdAt' => $this->createdAt,
+            'evaluationInstant' => $this->evaluationInstant,
             'rankingProfileId' => $this->rankingProfileId,
             'rankingProfileVersion' => $this->rankingProfileVersion,
             'requirementProfileId' => $this->requirementProfileId,
@@ -671,6 +674,8 @@ final class RankingEngine
         $seenRoleAssignments = [];
         $matchingRuleSetVersion = null;
         $requirementProfileHash = null;
+        $matchingEvaluationInstant = null;
+        $matchingCreatedAt = null;
         foreach ($candidateResults as $participantId => $result) {
             if (!is_string($participantId) || trim($participantId) === '' || !$result instanceof MatchingResult) throw new DomainException('Candidate results must be MatchingResult values keyed by participant ID.');
             if (($result->inputRefs['participantId'] ?? null) !== $participantId) throw new DomainException('Candidate result key does not match the participant pinned in its matching snapshot.');
@@ -679,6 +684,12 @@ final class RankingEngine
             $seenRoleAssignments[$roleAssignmentId] = true;
             if ($matchingRuleSetVersion === null) $matchingRuleSetVersion = $result->matchingRuleSetVersion;
             elseif ($matchingRuleSetVersion !== $result->matchingRuleSetVersion) throw new DomainException('Candidate matching results must use the same matching rule-set version.');
+            $candidateEvaluationInstant = (new \\DateTimeImmutable($result->evaluationInstant))->setTimezone(new \\DateTimeZone('UTC'))->format('U.u');
+            $candidateCreatedAt = (new \\DateTimeImmutable($result->createdAt))->setTimezone(new \\DateTimeZone('UTC'))->format('U.u');
+            if ($matchingEvaluationInstant === null) $matchingEvaluationInstant = $candidateEvaluationInstant;
+            elseif ($matchingEvaluationInstant !== $candidateEvaluationInstant) throw new DomainException('Candidate matching results must use the same evaluation instant.');
+            if ($matchingCreatedAt === null) $matchingCreatedAt = $candidateCreatedAt;
+            elseif ($matchingCreatedAt !== $candidateCreatedAt) throw new DomainException('Candidate matching results must belong to the same matching-run creation batch.');
             if (($result->inputRefs['requirementProfile']['id'] ?? null) !== $profile->requirementProfileId
                 || ($result->inputRefs['requirementProfile']['version'] ?? null) !== $profile->requirementProfileVersion) {
                 throw new DomainException('Candidate matching result does not use the ranking profile requirement snapshot.');
@@ -756,6 +767,10 @@ final class RankingEngine
             }
             $scoreBasisPoints = intdiv(($numerator * 2) + $appliedWeight, 2 * $appliedWeight);
             $coverageBasisPoints = intdiv(($appliedWeight * 20_000) + $configuredWeight, 2 * $configuredWeight);
+            if ($coverageBasisPoints < $profile->minimumCoverageBasisPoints) {
+                $unrankable[] = new RankedCandidate($participantId, $result->runId, $result->inputSnapshotHash, $result->matchingRuleSetVersion, RankingStatus::BELOW_MINIMUM_COVERAGE, $result->eligibility, null, $scoreBasisPoints, $coverageBasisPoints, $appliedWeight, $configuredWeight, $contributions);
+                continue;
+            }
             $rankable[] = new RankedCandidate($participantId, $result->runId, $result->inputSnapshotHash, $result->matchingRuleSetVersion, RankingStatus::RANKED, $result->eligibility, null, $scoreBasisPoints, $coverageBasisPoints, $appliedWeight, $configuredWeight, $contributions);
         }
 
@@ -772,10 +787,10 @@ final class RankingEngine
         $ordered = [...$ranked, ...$unrankable];
         ksort($hashCandidates);
         $hashPayload = [
-            'rankingProfile' => ['id' => $profile->profileId, 'version' => $profile->version, 'requirementProfileId' => $profile->requirementProfileId, 'requirementProfileVersion' => $profile->requirementProfileVersion, 'rules' => $rules],
+            'rankingProfile' => ['id' => $profile->profileId, 'version' => $profile->version, 'requirementProfileId' => $profile->requirementProfileId, 'requirementProfileVersion' => $profile->requirementProfileVersion, 'minimumCoverageBasisPoints' => $profile->minimumCoverageBasisPoints, 'rules' => $rules],
             'candidateMatchingResults' => $hashCandidates,
         ];
-        return new RankingRunResult($runId, $createdAt, $profile->profileId, $profile->version, $profile->requirementProfileId, $profile->requirementProfileVersion, CanonicalJson::hash($hashPayload), $ordered);
+        return new RankingRunResult($runId, $createdAt, $matchingEvaluationInstant === null ? '' : (new \\DateTimeImmutable($candidateResults[array_key_first($candidateResults)]->evaluationInstant))->format(DATE_ATOM), $profile->profileId, $profile->version, $profile->requirementProfileId, $profile->requirementProfileVersion, CanonicalJson::hash($hashPayload), $ordered);
     }
 }
 
@@ -829,7 +844,7 @@ final class MatchingEngine
         ];
         return new MatchingResult($input->runId, $input->createdAt, $input->evaluationInstant, CanonicalJson::hash($hashPayload), $input->matchingRuleSetVersion, $eligibility, $readiness, $results, $auditTrace, [
             'requirementProfile' => ['id' => $input->requirements->profileId, 'version' => $input->requirements->version],
-            'requirementProfileHash' => CanonicalJson::hash($input->requirements),
+            'requirementProfileHash' => CanonicalJson::hash(['profileId' => $input->requirements->profileId, 'version' => $input->requirements->version, 'projectId' => $input->requirements->projectId, 'roleTemplateId' => $input->requirements->roleTemplateId, 'roleTemplateVersion' => $input->requirements->roleTemplateVersion, 'properties' => $sortedRequirements]),
             'participantId' => $input->roleAssignment->participantId,
             'roleAssignmentId' => $input->roleAssignment->roleAssignmentId,
             'profileSnapshots' => $input->projection->profileRefs,
