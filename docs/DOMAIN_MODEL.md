@@ -61,9 +61,9 @@ PPAM does not infer legal authority from a profile field.
 
 ### 2.4 ParticipantProfile
 
-A versioned collection of participant-level PropertyAssignments. It represents reusable information that is not inherently tied to a particular project or role.
+A ParticipantProfile is a versioned snapshot manifest that groups immutable PropertyAssignment revisions for reusable participant-level information.
 
-The profile version is immutable after publication. Changes create a new version.
+Publishing a profile version freezes its membership and the exact assignment revisions it references. Editing a value creates a new PropertyAssignment revision and a new ParticipantProfile version; it never edits an assignment already referenced by a published profile version.
 
 ### 2.5 RoleTemplate
 
@@ -90,7 +90,7 @@ It references the participant, project, role template version, and optional role
 
 ### 2.8 RoleContextProfile
 
-A versioned set of property assignments specific to one participant's role assignment. It supplements, and where allowed overrides, participant-level information.
+A versioned snapshot manifest of property assignments specific to one RoleAssignment. It supplements and, where explicitly permitted, overrides participant-level information. P0 does not introduce a separate project-wide participant profile layer; project-specific facts belong in the RoleContextProfile for the relevant assignment.
 
 ### 2.9 ProjectRequirementProfile
 
@@ -146,36 +146,40 @@ It is not a CLM Agreement and does not create an economic or legal commitment.
 
 ## 3. Context hierarchy and resolution
 
-The initial proposed value resolution order is:
+P0 defines exactly two value contexts and this precedence:
 
-1. role-context assignment for the specific RoleAssignment;
-2. project-specific participant assignment, if the model explicitly supports it;
-3. participant profile assignment;
-4. no value.
+1. RoleContextProfile for the specific RoleAssignment;
+2. ParticipantProfile;
+3. no applicable value.
 
-A value is eligible for resolution only if its property definition version is compatible, its validity period applies, and it is not withdrawn or invalidated.
+There is no project-wide participant-profile layer in P0. A fact specific to a participant's work in one project/role belongs to that RoleAssignment's RoleContextProfile.
 
-This hierarchy is a proposed default, not an unconditional rule. Each resolved value must record:
+Resolution is performed independently for each property:
 
-- the winning assignment;
-- its context and source;
-- the versions considered;
-- overridden values and the reason they lost;
-- any unresolved conflict.
+- If the higher-precedence context contains one valid applicable assignment, it wins.
+- If it contains no applicable assignment, resolution continues to the lower-precedence context.
+- If it contains multiple competing assignments at the same precedence, the result is CONFLICT. The resolver does not select by timestamp, ID, or arbitrary ordering.
+- A lower-precedence value is recorded as overridden when a higher-precedence value wins.
+- An invalid, withdrawn, or expired assignment is not eligible; the resolver records why it was excluded.
 
-No silent merging is allowed. Multi-valued properties require an explicit merge/aggregation rule in the property definition or requirement policy.
+Every resolution result records the selected assignment revision, context, source, definition version, evaluation instant, and all considered/overridden assignments.
+
+There is no implicit merge of single-valued properties. For multi-valued properties, values are treated as a set or ordered list only as specified by the PropertyDefinition. No aggregation across contexts is performed in P0.
+
+A property definition version must match exactly between requirement and assignment in P0. Cross-version compatibility requires a separately versioned, explicit mapping rule and is outside the first implementation.
 
 ## 4. Versioning
 
 - PropertyDefinition versions preserve meaning and validation semantics.
-- RoleTemplate versions preserve the role configuration used by a project.
-- ParticipantProfile and RoleContextProfile versions preserve the participant's declared data at a point in time.
-- ProjectRequirementProfile versions preserve the requirements and policies.
-- MatchingRun pins all relevant versions and rule versions.
-- NegotiationSession pins its initial matching/requirement context; permitted amendments are explicit events and must identify the new version.
+- PropertyAssignment revisions are immutable once referenced by a published profile or run.
+- ParticipantProfile and RoleContextProfile versions are immutable snapshot manifests listing exact assignment revisions.
+- RoleTemplate versions preserve role properties, defaults, and constraints.
+- ProjectRequirementProfile versions preserve project requirements and effective policy overrides.
+- MatchingRun pins all relevant profile, assignment, definition, template, requirement, and rule versions plus the evaluation instant.
+- NegotiationSession pins its MatchingRun and all source snapshots. P0 does not permit in-place amendment of that context.
 - AgreementDraft pins the exact accepted negotiation decisions and source versions.
 
-Publishing a new profile version never mutates an existing MatchingRun, NegotiationSession history, or AgreementDraft.
+Publishing a new version never mutates an existing MatchingRun, NegotiationSession history, or AgreementDraft. A current-state comparison may mark an old run/session/draft as stale, but staleness does not alter its content.
 
 ## 5. Relationship overview
 
@@ -210,15 +214,19 @@ ProjectRequirementProfile + RoleAssignment + pinned profile versions
               AgreementDraft
 ```
 
-## 6. P0 open decisions
+## 6. Decisions fixed for P0
 
-The following must be resolved before implementation:
+The following decisions are normative for the first implementation:
 
-1. Exact supported primitive and structured property types.
-2. Whether profile versions are whole-profile snapshots or independently versioned assignments grouped into a snapshot.
-3. Whether project-specific participant profiles are first-class entities or represented only through role-context profiles.
-4. Rules for multiple values, aggregation, and conflict resolution.
-5. Whether a role template may contain conditional properties and, if so, how conditions are evaluated.
-6. Representation authority data required for the first release.
-7. Whether requirement-profile amendments during negotiation restart matching, create a negotiation amendment, or require a new session.
-8. Retention and access policy for evidence.
+1. Profile versions are immutable snapshot manifests over immutable PropertyAssignment revisions.
+2. Value contexts are limited to ParticipantProfile and RoleContextProfile. The latter has precedence for its exact RoleAssignment.
+3. Same-precedence competing values produce CONFLICT; there is no implicit last-write-wins rule.
+4. No cross-context aggregation is performed. Multi-value semantics must be explicit in the property definition.
+5. PropertyDefinition versions must match exactly. Compatibility mappings are out of scope.
+6. RoleTemplate properties are unconditional in P0. Conditional property activation is deferred.
+7. P0 negotiation has exactly two principal parties: the project-side party and the candidate participant. Representatives act for a principal; they are not additional principals.
+8. Material requirement changes require a new MatchingRun and a new NegotiationSession. The old session remains immutable; prior acceptances are not carried forward automatically.
+9. A profile update does not mutate an existing session. To negotiate using updated profile values, create a new run and session.
+10. Evidence records retain references and decisions; evidence file storage, retention duration, and detailed access policy are infrastructure/security decisions outside P0.
+
+Implementation choices such as programming language, web framework, deployment topology, and physical database schema remain intentionally deferred. The standalone prototype may use its own SQLite database, while domain rules remain persistence-independent.
