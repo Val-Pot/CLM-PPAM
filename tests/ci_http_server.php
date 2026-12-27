@@ -1,0 +1,260 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * CI-only private HTTP adapter used to prove the real PHP domain core can be
+ * reached through the CLM MCP application boundary. Never deploy this script.
+ */
+require_once __DIR__ . '/../bootstrap.php';
+
+use PPAM\AgreementDraftComposer;
+use PPAM\AgreementReadiness;
+use PPAM\Comparator;
+use PPAM\CompositionRuleSet;
+use PPAM\DraftInclusionSnapshot;
+use PPAM\DomainException;
+use PPAM\Eligibility;
+use PPAM\EvidenceState;
+use PPAM\FixedNegotiationClock;
+use PPAM\MatchingResult;
+use PPAM\NegotiationEngine;
+use PPAM\NegotiationSession;
+use PPAM\PropertyDefinition;
+use PPAM\PropertyMatchResult;
+use PPAM\PropertyOutcome;
+use PPAM\RequirementLevel;
+use PPAM\RequirementProfile;
+use PPAM\RequirementProperty;
+use PPAM\RoleAssignment;
+
+const CI_ISSUER = 'https://ci.ppam.test/';
+const CI_PROJECT_SUBJECT = 'project-owner';
+const CI_CANDIDATE_SUBJECT = 'candidate';
+
+function ci_json_response(int $status, array $body): never
+{
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    exit;
+}
+
+function ci_fixture(): array
+{
+    $license = new PropertyDefinition('p-license', 1, 'LICENSE', 'ENUM', 'SINGLE', ['ACTIVE']);
+    $rate = new PropertyDefinition('p-rate', 1, 'HOURLY_RATE', 'DECIMAL');
+    $hours = new PropertyDefinition('p-hours', 1, 'WEEKLY_HOURS', 'INTEGER');
+    $requirements = new RequirementProfile('ci-req-v1', 1, 'ci-project', 'ci-role', 1, [
+        new RequirementProperty($license, RequirementLevel::MANDATORY, Comparator::EXACT, ['value' => 'ACTIVE']),
+        new RequirementProperty($rate, RequirementLevel::CONTRACTUAL, Comparator::RANGE, ['min' => 20, 'max' => 35], false, true),
+        new RequirementProperty($hours, RequirementLevel::CONTRACTUAL, Comparator::MIN, ['min' => 10], false, true),
+    ]);
+    $sorted = $requirements->properties;
+    usort($sorted, static fn(RequirementProperty $a, RequirementProperty $b): int => $a->definition->propertyId <=> $b->definition->propertyId);
+    $requirementHash = PPAM\CanonicalJson::hash([
+        'profileId' => $requirements->profileId,
+        'version' => $requirements->version,
+        'projectId' => $requirements->projectId,
+        'roleTemplateId' => $requirements->roleTemplateId,
+        'roleTemplateVersion' => $requirements->roleTemplateVersion,
+        'properties' => $sorted,
+    ]);
+    $role = new RoleAssignment('ci-role-assignment-1', 'ci-project', CI_CANDIDATE_SUBJECT, 'ci-role', 1);
+    $properties = [
+        new PropertyMatchResult('p-license', 'LICENSE', 1, RequirementLevel::MANDATORY, PropertyOutcome::MATCH,
+            'ACTIVE', 'DECLARED', EvidenceState::NOT_REQUIRED, null, null, null, [], 'Mandatory qualification satisfied.', [], null),
+        new PropertyMatchResult('p-rate', 'HOURLY_RATE', 1, RequirementLevel::CONTRACTUAL, PropertyOutcome::NEGOTIABLE,
+            40, 'DECLARED', EvidenceState::NOT_REQUIRED, null, null, 'READY', [], 'Rate is negotiable.', [], null),
+        new PropertyMatchResult('p-hours', 'WEEKLY_HOURS', 1, RequirementLevel::CONTRACTUAL, PropertyOutcome::NEGOTIABLE,
+            20, 'DECLARED', EvidenceState::NOT_REQUIRED, null, null, 'READY', [], 'Hours are negotiable.', [], null),
+    ];
+    $matching = new MatchingResult(
+        'ci-matching-run-1', '2026-12-27T09:00:00Z', '2026-12-27T08:59:00Z',
+        str_repeat('d', 64), 'P1.1', Eligibility::ELIGIBLE, AgreementReadiness::READY,
+        $properties, [], [
+            'requirementProfile' => ['id' => $requirements->profileId, 'version' => $requirements->version],
+            'requirementProfileHash' => $requirementHash,
+            'participantId' => $role->participantId,
+            'roleAssignmentId' => $role->roleAssignmentId,
+            'profileSnapshots' => ['PARTICIPANT' => ['id' => 'ci-profile-1', 'version' => 1]],
+            'disclosureSnapshotId' => 'ci-disclosure-1',
+            'disclosureGrantRevisions' => [['id' => 'ci-grant-1', 'revision' => 1]],
+        ]
+    );
+    return [$role, $requirements, $matching];
+}
+
+function ci_actor(array $identity): array
+{
+    if (($identity['issuer'] ?? null) !== CI_ISSUER) {
+        throw new DomainException('PPAM_IDENTITY_NOT_MAPPED');
+    }
+    return match ($identity['subject'] ?? null) {
+        CI_PROJECT_SUBJECT => ['actorId' => CI_PROJECT_SUBJECT, 'principalId' => CI_PROJECT_SUBJECT],
+        CI_CANDIDATE_SUBJECT => ['actorId' => CI_CANDIDATE_SUBJECT, 'principalId' => CI_CANDIDATE_SUBJECT],
+        default => throw new DomainException('PPAM_IDENTITY_NOT_MAPPED'),
+    };
+}
+
+function ci_session(): NegotiationSession
+{
+    $session = $_SESSION['negotiation'] ?? null;
+    if (!$session instanceof NegotiationSession) {
+        throw new DomainException('SESSION_NOT_STARTED');
+    }
+    return $session;
+}
+
+function ci_summary(NegotiationSession $session): array
+{
+    $replay = $session->replay();
+    $properties = [];
+    foreach ($replay->properties as $id => $state) {
+        $properties[$id] = [
+            'status' => $state->status->value,
+            'revision' => $state->revision,
+            'activeProposalRevision' => $state->activeProposalRevision,
+            'agreedProposalRevision' => $state->agreedProposalRevision,
+        ];
+    }
+    ksort($properties);
+    return [
+        'sessionId' => $session->sessionId,
+        'status' => $replay->sessionStatus->value,
+        'revision' => $replay->sessionRevision,
+        'eventCount' => count($session->events),
+        'matchingRunId' => $session->matchingRunId,
+        'projectPrincipalId' => $session->projectPrincipalId,
+        'candidatePrincipalId' => $session->candidatePrincipalId,
+        'properties' => $properties,
+    ];
+}
+
+function ci_payload(array $body, array $allowed): array
+{
+    $payload = $body['payload'] ?? null;
+    if (!is_array($payload) || array_is_list($payload)) {
+        throw new DomainException('INVALID_REQUEST');
+    }
+    $unknown = array_diff(array_keys($payload), $allowed);
+    if ($unknown !== []) throw new DomainException('UNKNOWN_ARGUMENT');
+    return $payload;
+}
+
+$serviceToken = getenv('PPAM_CI_SERVICE_TOKEN') ?: '';
+$authorization = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+if ($serviceToken === '' || !str_starts_with($authorization, 'Bearer ')
+    || !hash_equals($serviceToken, substr($authorization, 7))) {
+    ci_json_response(401, ['ok' => false, 'error' => ['code' => 'SERVICE_UNAUTHENTICATED']]);
+}
+
+$raw = file_get_contents('php://input');
+if ($raw === false || strlen($raw) > 16384) {
+    ci_json_response(400, ['ok' => false, 'error' => ['code' => 'INVALID_REQUEST']]);
+}
+try {
+    $body = json_decode($raw, true, 16, JSON_THROW_ON_ERROR);
+    if (!is_array($body) || ($body['schema_version'] ?? null) !== '1'
+        || !is_string($body['request_id'] ?? null) || $body['request_id'] === ''
+        || !is_array($body['verified_identity'] ?? null)) {
+        throw new DomainException('INVALID_REQUEST');
+    }
+    $identity = $body['verified_identity'];
+    $actor = ci_actor($identity);
+    $route = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+    $idempotencyKey = $body['idempotency_key'] ?? null;
+    if (!is_string($idempotencyKey) || $idempotencyKey === '') {
+        throw new DomainException('IDEMPOTENCY_KEY_REQUIRED');
+    }
+
+    session_name('PPAM_CI_SESSION');
+    session_set_cookie_params(['httponly' => true, 'samesite' => 'Strict', 'secure' => false, 'path' => '/']);
+    session_start();
+
+    $clock = new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z'));
+    $engine = new NegotiationEngine($clock);
+    $data = match ($route) {
+        '/internal/v1/negotiations/start' => (function () use ($actor, $idempotencyKey): array {
+            if ($actor['principalId'] !== CI_PROJECT_SUBJECT) throw new DomainException('FORBIDDEN');
+            $existing = $_SESSION['start_idempotency'][$idempotencyKey] ?? null;
+            if ($existing instanceof NegotiationSession) {
+                $_SESSION['negotiation'] = $existing;
+                return ci_summary($existing);
+            }
+            if (isset($_SESSION['negotiation'])) throw new DomainException('SESSION_ALREADY_STARTED');
+            [$role, $requirements, $matching] = ci_fixture();
+            $sessionId = 'ci-session-' . substr(hash('sha256', $idempotencyKey), 0, 16);
+            $session = (new NegotiationEngine(new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z'))))
+                ->startSession($sessionId, $actor['principalId'], $role, $requirements, $matching);
+            $_SESSION['negotiation'] = $session;
+            $_SESSION['start_idempotency'][$idempotencyKey] = $session;
+            return ci_summary($session);
+        })(),
+        '/internal/v1/negotiations/propose' => (function () use ($body, $actor, $engine): array {
+            $p = ci_payload($body, ['propertyId', 'value', 'expectedPropertyRevision']);
+            $session = ci_session();
+            $next = $engine->propose($session, (string) ($p['propertyId'] ?? ''), $p['value'] ?? null,
+                $actor['actorId'], $actor['principalId'], (int) ($p['expectedPropertyRevision'] ?? -1),
+                (string) $body['idempotency_key']);
+            $_SESSION['negotiation'] = $next;
+            return ci_summary($next);
+        })(),
+        '/internal/v1/negotiations/accept' => (function () use ($body, $actor, $engine): array {
+            $p = ci_payload($body, ['propertyId', 'proposalRevision', 'expectedPropertyRevision']);
+            $session = ci_session();
+            $next = $engine->accept($session, (string) ($p['propertyId'] ?? ''), (int) ($p['proposalRevision'] ?? -1),
+                $actor['actorId'], $actor['principalId'], (int) ($p['expectedPropertyRevision'] ?? -1),
+                (string) $body['idempotency_key']);
+            $_SESSION['negotiation'] = $next;
+            return ci_summary($next);
+        })(),
+        '/internal/v1/negotiations/complete' => (function () use ($body, $actor, $engine): array {
+            $p = ci_payload($body, ['expectedSessionRevision']);
+            $session = ci_session();
+            $next = $engine->complete($session, $actor['actorId'], $actor['principalId'],
+                (int) ($p['expectedSessionRevision'] ?? -1), (string) $body['idempotency_key']);
+            $_SESSION['negotiation'] = $next;
+            return ci_summary($next);
+        })(),
+        '/internal/v1/negotiations/get' => ci_summary(ci_session()),
+        '/internal/v1/drafts/compose' => (function () use ($body): array {
+            $p = ci_payload($body, ['draftId', 'draftVersion']);
+            $session = ci_session();
+            $snapshot = new DraftInclusionSnapshot('ci-inclusion-' . (int) ($p['draftVersion'] ?? 1),
+                $session->sessionId, (int) ($p['draftVersion'] ?? 1), []);
+            $draft = (new AgreementDraftComposer())->compose(
+                (string) ($p['draftId'] ?? 'ci-draft'),
+                (int) ($p['draftVersion'] ?? 1),
+                $session,
+                $snapshot,
+                new CompositionRuleSet('CI-COMPOSITION', 1)
+            );
+            $_SESSION['draft'] = $draft->jsonSerialize();
+            return $_SESSION['draft'];
+        })(),
+        '/internal/v1/drafts/get' => (function (): array {
+            $draft = $_SESSION['draft'] ?? null;
+            if (!is_array($draft)) throw new DomainException('DRAFT_NOT_FOUND');
+            return $draft;
+        })(),
+        default => throw new DomainException('NOT_FOUND'),
+    };
+    session_write_close();
+    ci_json_response(200, ['schema_version' => '1', 'request_id' => $body['request_id'], 'ok' => true, 'data' => $data]);
+} catch (DomainException $error) {
+    if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+    $message = $error->getMessage();
+    $status = str_contains($message, 'STALE_') ? 409
+        : (in_array($message, ['FORBIDDEN', 'PPAM_IDENTITY_NOT_MAPPED'], true) ? 403
+        : ($message === 'NOT_FOUND' || $message === 'DRAFT_NOT_FOUND' ? 404 : 422));
+    $code = $status === 409 ? 'STATE_CONFLICT'
+        : ($status === 403 ? 'FORBIDDEN'
+        : ($status === 404 ? 'NOT_FOUND' : 'DOMAIN_REJECTED'));
+    ci_json_response($status, ['schema_version' => '1', 'request_id' => $body['request_id'] ?? '', 'ok' => false,
+        'error' => ['code' => $code, 'message' => $message, 'retryable' => false]]);
+} catch (Throwable $error) {
+    if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+    ci_json_response(500, ['schema_version' => '1', 'request_id' => $body['request_id'] ?? '', 'ok' => false,
+        'error' => ['code' => 'INTERNAL_ERROR', 'message' => 'Application operation failed', 'retryable' => false]]);
+}
