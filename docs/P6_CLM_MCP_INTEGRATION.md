@@ -102,6 +102,10 @@ The contract must have these properties:
 
 The current P5 harness is not this boundary: it uses synthetic fixtures, in-memory objects and a fixed test clock. It must not be promoted or relabelled as a production application service.
 
+## 5. Internal Python-to-PHP API contract
+
+The selected deployment and wire contract are specified separately in [P6 PHP Internal API v1](P6_PHP_INTERNAL_API.md). That document defines the private Docker network, service authentication, verified identity forwarding, fixed routes, request/response envelopes, idempotency, error mapping and CI-only scope. It does not authorize production exposure.
+
 ## 5. Candidate fixed MCP tools
 
 The following names are a candidate vocabulary, not registered tools and not an approved production allow-list:
