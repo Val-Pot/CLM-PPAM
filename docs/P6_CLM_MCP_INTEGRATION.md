@@ -174,6 +174,23 @@ Acceptance requires:
 7. No SQL bypass and no CLM economic side effects.
 8. CI-only registration remains separate from production exposure until an explicit approval gate is passed.
 
+## 8.1 P6.2 CI proof (companion pull requests)
+
+The first cross-repository CI-only integration proof is implemented in:
+- [CLM PR #97](https://github.com/Val-Pot/CLM/pull/97) — fixed CI-only PPAM tools hosted by the existing CLM MCP SDK runtime.
+- [PPAM PR #10](https://github.com/Val-Pot/CLM-PPAM/pull/10) — PHP 8.2 CI HTTP adapter and cross-repository MCP E2E workflow.
+
+The E2E workflow passed on 2026-12-27. It starts the PHP 8.2 PPAM process and the CLM Streamable HTTP MCP server, then drives the scenario using three separate MCP client sessions:
+- project principal;
+- candidate principal;
+- a CLM-authenticated identity that PPAM does not map, which PPAM denies.
+
+Verified path: MCP client → existing CLM bearer middleware / request-scoped identity → fixed PPAM MCP tool → private HTTP/JSON adapter → PHP 8.2 PPAM domain core.
+
+Covered behavior: PPAM identity denial, negotiation start, proposal, exact acceptance, stale proposal rejection, idempotent retry without duplicate event, session completion, draft composition and draft read-back by the other principal.
+
+This is a CI proof only. The PHP adapter uses a synthetic MatchingResult/profile fixture, fixed clock and PHP session-backed in-memory state. It does not establish production persistence, live matching/disclosure orchestration, provider-backed identity, production PPAM authorization storage, multi-process atomicity or production deployment. Neither PR changes CLM production tool exposure.
+
 ## 9. Current implementation status
 
 | Area | Status |
@@ -183,10 +200,10 @@ Acceptance requires:
 | Fixed CLM CI MCP adapters | Exist |
 | CLM production tool allow-list | Empty; all 44 catalogued operations blocked |
 | PPAM PHP domain core | P1–P5 prototype |
-| PPAM trusted application orchestration | Not implemented |
+| PPAM trusted application orchestration | Not implemented; CI adapter uses a synthetic pinned MatchingResult fixture |
 | PPAM durable persistence/concurrency | Not implemented |
-| Python-to-PHP bridge | Deployment shape and common API envelope specified; runtime and operation DTOs not implemented |
-| PPAM tools registered in CLM CI MCP runtime | Not implemented |
-| PPAM production MCP exposure | Prohibited until explicit approval |
+| Python-to-PHP bridge | CI-only private HTTP bridge implemented in companion PR #10; production service/runtime and full operation DTOs remain pending |
+| PPAM tools registered in CLM CI MCP runtime | Fixed CI-only tools implemented in companion CLM PR #97; production registry remains empty |
+| PPAM production MCP exposure | Prohibited until explicit approval; production allow-list unchanged |
 
 **Decision:** reuse the CLM MCP host; add PPAM as a separately authorized domain adapter only after the PPAM application boundary and CI end-to-end proof exist. Do not create a parallel MCP server and do not weaken the CLM default-deny policy.
