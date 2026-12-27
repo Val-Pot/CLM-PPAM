@@ -26,7 +26,7 @@
 
 **BR-012.** A RoleContextProfile applies only to its referenced RoleAssignment unless explicitly copied into another context.
 
-**BR-013.** P0 resolution precedence is RoleContextProfile for the exact RoleAssignment, then ParticipantProfile, then no value. No project-wide participant profile layer exists in P0.
+**BR-013.** P0 resolution precedence is RoleContextProfile for the exact RoleAssignment, then ProjectParticipantProfile for the exact Participant + Project, then ParticipantProfile, then no value.
 
 **BR-014.** Multiple competing assignments at the same precedence level produce CONFLICT. The resolver never selects by timestamp, ID, or last-write-wins.
 
@@ -35,6 +35,8 @@
 **BR-016.** P0 requires exact PropertyDefinition version equality. Cross-version mapping is not implicit.
 
 **BR-017.** No aggregation across profile contexts is performed. Multi-value semantics are declared by the PropertyDefinition.
+
+**BR-018.** A ProjectParticipantProfile is scoped to one participant and one PPAM project. It is distinct from both the global ParticipantProfile and a RoleContextProfile for one RoleAssignment.
 
 ## 3. Requirement policy
 
@@ -76,8 +78,9 @@ Value State:
 
 Evidence State:
 - NOT_REQUIRED
-- PENDING
+- NOT_SUBMITTED
 - SUBMITTED
+- PENDING_REVIEW
 - VERIFIED
 - REJECTED
 
@@ -85,7 +88,11 @@ Evidence State:
 
 **BR-032.** Rejected evidence must retain a reason and reviewer decision. Replacing evidence creates a new evidence event/record; it does not erase the previous decision.
 
-**BR-033.** A property comparison may be conclusive only when the policy's evidence conditions are satisfied.
+**BR-033.** A property comparison may be conclusive only when the policy's evidence conditions are satisfied. If evidence is not required, a declared value is compared normally and can produce MATCH, MISMATCH, or NEGOTIABLE. If evidence is required but not verified, the final outcome is UNVERIFIED; any comparison against the claim is retained only as a non-final claimComparison.
+
+**BR-034.** MatchingRun pins the exact evidence records, immutable evidence references/content hashes, and verification decisions used. A later submission, replacement, approval, or rejection cannot change a historical run.
+
+**BR-035.** REJECTED evidence remains in history with reviewer, decision time, and reason. When evidence is required, the property outcome is EVIDENCE_REJECTED; its eligibility impact follows the pinned mandatory policy and is never silently converted into MATCH or MISMATCH.
 
 ## 5. Matching
 
@@ -93,7 +100,7 @@ Evidence State:
 
 **BR-041.** Mandatory checks run before optional ranking. A failed mandatory requirement cannot be compensated by preferred-property points.
 
-**BR-042.** Unknown, missing, unverified, rejected, and mismatched are distinct outcomes.
+**BR-042.** UNKNOWN, UNVERIFIED, EVIDENCE_REJECTED, MISMATCH, and NEGOTIABLE are distinct outcomes. Evidence state and value state remain separate dimensions.
 
 **BR-043.** A missing or unknown value is not automatically a mismatch.
 
@@ -105,7 +112,9 @@ Evidence State:
 
 **BR-047.** The engine must distinguish eligibility from agreement readiness. An eligible candidate may still have unresolved contractual properties.
 
-**BR-048.** A MatchingRun is immutable and reproducible from its pinned inputs.
+**BR-049.** If evidence is NOT_REQUIRED, a declared value that violates a MANDATORY hard constraint produces MISMATCH and the policy-defined eligibility failure. If evidence is required, a claim-level discrepancy is provisional until verification; the final outcome is UNVERIFIED or EVIDENCE_REJECTED, unless the policy explicitly defines a different consequence.
+
+**BR-048.** A MatchingRun is immutable and reproducible from its pinned profile, assignment, evidence, disclosure, policy, rule, and evaluation-time inputs.
 
 ## 6. Negotiation
 
@@ -125,19 +134,21 @@ Evidence State:
 
 **BR-057.** A rejected or withdrawn property may be negotiated again only through a new PROPOSE event and new proposal revision. An AGREED property cannot be changed in place. Reopening or amending agreed terms requires a new NegotiationSession in P0.
 
-**BR-058.** Material changes to ProjectRequirementProfile require a new MatchingRun and new NegotiationSession. Existing sessions remain pinned and immutable. Prior acceptances are not automatically transferred.
+**BR-058.** Material changes to ProjectRequirementProfile or any profile/evidence/disclosure input intended to affect the assessment require a new MatchingRun and new NegotiationSession. Existing sessions remain pinned and immutable. Prior acceptances are not automatically transferred.
+
+**BR-058a.** An unchanged agreed term may be brought into a new session only through an explicit REPROPOSE_PRIOR_TERM action by the original proposer. This creates a new proposal revision in the new session; the other principal must freshly ACCEPT it. The old acceptance is provenance only and does not count as current-session acceptance.
 
 **BR-059.** Duplicate delivery of the same command/event identifier must be idempotent.
 
 ## 7. Agreement draft composition
 
-**BR-060.** The composer includes only values whose negotiation state is AGREED and whose agreement state is selected for inclusion.
+**BR-060.** The composer includes only values whose negotiation state is AGREED and whose DraftInclusionDecision permits inclusion. Negotiation agreement and draft inclusion are separate state dimensions.
 
 **BR-061.** A CONTRACTUAL property must be agreed and included before the draft can be marked complete.
 
 **BR-062.** A MANDATORY property is an eligibility qualification, not automatically a negotiated contract term. Its verified/satisfied result must be recorded in the draft's qualification section, with provenance. It does not require proposal/acceptance unless a separate CONTRACTUAL property represents the negotiated term.
 
-**BR-067.** Only CONTRACTUAL properties are mandatory negotiated terms by default. A property at another level may be included in the draft only when an explicit include-in-draft rule is present and its required agreement conditions are met.
+**BR-067.** Only CONTRACTUAL properties are mandatory negotiated terms by default. A property at another level may be included in the draft only when an authorized draft preparer records an explicit INCLUDE decision in the pinned DraftInclusionDecision snapshot and its required agreement conditions are met.
 
 **BR-063.** Unresolved properties are reported explicitly. The composer must not invent defaults or silently substitute values.
 
@@ -146,6 +157,10 @@ Evidence State:
 **BR-065.** Composition is deterministic and idempotent for the same pinned inputs and selection.
 
 **BR-066.** The output is a PPAM draft only. It creates no CLM Agreement, AgreementVersion, financial obligation, reservation, or ledger entry.
+
+**BR-068.** Every explicit inclusion or exclusion decision records actor, authority, timestamp, target property, decision, and reason where required. CONTRACTUAL terms are included by mandatory policy and cannot be deselected while the draft is represented as complete. MANDATORY qualifications are recorded separately and are not negotiated terms.
+
+**BR-069.** Profile disclosure is property-, project-, role-, purpose-, and time-scoped. The matching projection contains only values covered by a valid grant. Hidden values produce UNKNOWN, never MISMATCH. Grant revocation affects future runs and sessions, not historical snapshots.
 
 ## 8. Audit and reproducibility
 
@@ -158,3 +173,16 @@ Evidence State:
 **BR-073.** Re-running matching with the same pinned inputs, rule versions, and evaluation instant must produce the same property outcomes and score.
 
 **BR-074.** Validity periods are evaluated against an explicit evaluation instant included in the MatchingRun input; the engine must not read the wall clock internally.
+
+
+## 9. Profile visibility and disclosure
+
+**BR-080.** A participant controls disclosure of profile properties to a project. A grant identifies the project, optional RoleAssignment, properties, purpose, and validity interval; no blanket profile disclosure is inferred.
+
+**BR-081.** The participant and authorized representatives can view the participant's own full profile and disclosure settings. A project-side requirement author sees only values disclosed for that project, role, and purpose. Before negotiation, the candidate can see the relevant project requirements and their own matching outcomes/explanations, but not another candidate's profile or results. A verifier sees only evidence assigned for review. Negotiation parties see only the properties and evidence included in their session and authorized for that purpose.
+
+**BR-082.** Access to one project's profile values, evidence, matching result, or negotiation history does not grant access to another project's data. The matching result must not reveal that a hidden property exists or was deliberately withheld.
+
+**BR-083.** Revoking a disclosure grant prevents use in future matching/negotiation snapshots. It does not erase the immutable historical snapshot or rewrite a prior decision.
+
+**BR-084.** Matching-stage agreement readiness is not party consent. READY means contractual inputs are sufficiently resolved to begin negotiation; it does not mean that any term is AGREED or that an AgreementDraft is COMPLETE. Agreement requires the exact-revision negotiation process and the draft's inclusion rules.

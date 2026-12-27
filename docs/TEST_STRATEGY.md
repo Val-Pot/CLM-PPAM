@@ -77,7 +77,9 @@ Every accepted defect and approved business scenario becomes a stable regression
 - missing values;
 - expired and withdrawn assignments;
 - definition version changes;
-- role-context override over participant profile;
+- role-context override over project-participant and participant profiles;
+- project-participant override over global participant profile;
+- property-level disclosure grant and revocation; hidden value yields UNKNOWN without disclosure;
 - same-level conflicting assignments produce CONFLICT, not last-write-wins;
 - exact PropertyDefinition version mismatch is rejected;
 - participant with multiple roles;
@@ -99,6 +101,10 @@ Every accepted defect and approved business scenario becomes a stable regression
 - mandatory mismatch;
 - mandatory unknown;
 - unverified and rejected evidence;
+- declared mandatory mismatch when evidence is NOT_REQUIRED;
+- provisional claim mismatch while required evidence remains unverified;
+- evidence decision snapshot is pinned and later decisions do not rewrite prior runs;
+- EVIDENCE_REJECTED retains reviewer, timestamp, and reason;
 - contractual discrepancy without automatic rejection;
 - preferred scoring;
 - no implicit score for optional/informational;
@@ -119,7 +125,9 @@ Every accepted defect and approved business scenario becomes a stable regression
 - stale revision conflict;
 - concurrent commands;
 - profile updates leave the current session pinned;
-- material requirement change starts a new MatchingRun and NegotiationSession;
+- material requirement/profile/evidence/disclosure change starts a new MatchingRun and NegotiationSession;
+- prior agreed term is not transferred automatically;
+- explicit REPROPOSE_PRIOR_TERM requires a fresh counterparty acceptance;
 - proposer assent and counterparty acceptance;
 - counterproposal and acceptance of the exact new revision;
 - agreed terms cannot be reopened in place;
@@ -135,6 +143,9 @@ Every accepted defect and approved business scenario becomes a stable regression
 - missing provenance;
 - negotiated value without profile assignment;
 - repeated composition;
+- non-CONTRACTUAL inclusion requires an explicit authorized DraftInclusionDecision;
+- CONTRACTUAL terms cannot be deselected in a COMPLETE draft;
+- MANDATORY qualifications are separate from negotiated terms;
 - immutable prior draft;
 - no CLM side effects.
 
@@ -144,7 +155,8 @@ Every accepted defect and approved business scenario becomes a stable regression
 - actor and timestamp attribution;
 - stable MatchingRun result;
 - stable composition hash;
-- old snapshots readable after new versions are published.
+- old snapshots readable after new versions are published;
+- disclosure revocation affects future runs but does not rewrite history.
 
 ## 5. Test data design
 
@@ -168,16 +180,19 @@ Fixtures must be deterministic. Avoid real personal data and real identity docum
 - deferred technology/infrastructure choices are explicitly identified as implementation decisions;
 - every normative rule has at least one test scenario.
 
-### Gate P1 — Profiles
-- all profile and property validation tests pass;
-- context resolution is deterministic and traceable;
-- old versions remain retrievable.
+### Gate P1 — Profile resolution and matching pilot
+- the three-context resolver and property validation pass for the defined pilot fixtures;
+- the two-candidate scenarios in [P1_ACCEPTANCE_SCENARIOS.md](P1_ACCEPTANCE_SCENARIOS.md) all pass;
+- eligibility and pre-negotiation readiness aggregation are correct;
+- evidence and disclosure snapshots are pinned and reproducible;
+- no ranking, UI, CLM, or production persistence is required.
 
-### Gate P2 — Matching
-- all mandatory, contractual, preferred, optional, and informational cases pass;
+### Gate P2 — Matching expansion and ranking
+- broader mandatory, contractual, preferred, optional, and informational cases pass;
+- ranking, weights, tie handling, and missing-value scoring are explicit and tested;
 - no hidden scoring;
 - identical snapshots produce identical results;
-- matching is executable without UI, database, or CLM.
+- expanded matching remains executable without CLM.
 
 ### Gate P3 — Negotiation
 - every permitted transition is tested;
@@ -216,3 +231,13 @@ A green test result is meaningful only for the exact commit and configuration re
 CI must run on pull requests and pushes to the working branches. P0 may initially validate Markdown links, document structure, and consistency checks. Once code exists, unit and component tests must run before persistence and scenario suites.
 
 No CLM workflow is invoked from PPAM CI.
+
+
+## 9. First implementation pilot
+
+The pilot's scope and acceptance criteria are maintained in two focused documents to avoid duplication:
+
+- [P1_PILOT_SCOPE.md](P1_PILOT_SCOPE.md) — implementation boundary and exit gate.
+- [P1_ACCEPTANCE_SCENARIOS.md](P1_ACCEPTANCE_SCENARIOS.md) — synthetic fixtures and exact expected results.
+
+These two documents are the single source of detail for P1. This test strategy defines the test layers and acceptance gates; it does not duplicate the pilot scenarios.

@@ -65,7 +65,13 @@ A ParticipantProfile is a versioned snapshot manifest that groups immutable Prop
 
 Publishing a profile version freezes its membership and the exact assignment revisions it references. Editing a value creates a new PropertyAssignment revision and a new ParticipantProfile version; it never edits an assignment already referenced by a published profile version.
 
-### 2.5 RoleTemplate
+### 2.5 ProjectParticipantProfile
+
+A ProjectParticipantProfile is a versioned snapshot manifest for one Participant in one PPAM Project. It contains project-specific statements, constraints, availability, preferences, or values that apply across that participant's role assignments in that project. It is not a copy that silently mutates the global profile.
+
+Publishing freezes its membership and exact assignment revisions. Changes create a new profile version. Its use in matching is subject to the participant's explicit disclosure grant for the relevant project, purpose, and properties.
+
+### 2.6 RoleTemplate
 
 A reusable definition of a role, including:
 
@@ -80,27 +86,27 @@ The RoleTemplate supplies defaults. The ProjectRequirementProfile applies explic
 
 A template does not itself assign a participant to a project.
 
-### 2.6 Project
+### 2.7 Project
 
 A PPAM-local project context. It is not a CLM Project record and has no implicit relationship to CLM storage.
 
-### 2.7 RoleAssignment
+### 2.8 RoleAssignment
 
 Assigns a participant to a role in a project.
 
 It references the participant, project, role template version, and optional role-context profile. One participant may have multiple role assignments. Whether duplicate assignments to the same role are permitted is a project-level rule to be specified explicitly.
 
-### 2.8 RoleContextProfile
+### 2.9 RoleContextProfile
 
-A versioned snapshot manifest of property assignments specific to one RoleAssignment. It supplements and, where explicitly permitted, overrides participant-level information. P0 does not introduce a separate project-wide participant profile layer; project-specific facts belong in the RoleContextProfile for the relevant assignment.
+A versioned snapshot manifest of property assignments specific to one RoleAssignment. It has the highest precedence and supplements or overrides ProjectParticipantProfile and ParticipantProfile values for that exact RoleAssignment. Role-specific values must not leak to another role assignment.
 
-### 2.9 ProjectRequirementProfile
+### 2.10 ProjectRequirementProfile
 
 A versioned set of requirements for a project and role context. It references a RoleTemplate version and defines project-specific requested properties, constraints, field-level overrides to default requirement policies, and any allowed alternatives. Each property must resolve to exactly one effective policy; missing or contradictory policies invalidate the profile.
 
 It is distinct from a project process profile: it describes what a role needs, not how project work is executed.
 
-### 2.10 PropertyRequirementPolicy
+### 2.11 PropertyRequirementPolicy
 
 Defines how one property participates in candidate assessment and draft readiness.
 
@@ -114,61 +120,65 @@ Requirement levels:
 
 The policy also specifies negotiability, evidence requirements, missing/unverified consequences, comparison method, optional explicit ranking weight, and rationale.
 
-### 2.11 EvidenceRecord
+### 2.12 EvidenceRecord
 
 References evidence associated with a PropertyAssignment or negotiated claim.
 
-Suggested states: NOT_REQUIRED, PENDING, SUBMITTED, VERIFIED, REJECTED.
+Evidence state is independent of value state. Suggested states: NOT_REQUIRED, NOT_SUBMITTED, SUBMITTED, PENDING_REVIEW, VERIFIED, REJECTED.
 
-The record should include evidence type/reference, submitter, reviewer, timestamps, decision, and reason. The underlying evidence storage/security model is an implementation decision.
+The record includes an immutable evidence reference and content hash (or an equivalent immutable provider version), submitter, reviewer, timestamps, decision, reason, and the exact PropertyAssignment revision or negotiated claim it supports. A mutable URL alone is not sufficient provenance. File storage, encryption, and retention remain infrastructure decisions.
 
-### 2.12 MatchingRun and MatchingResult
+### 2.13 ProfileDisclosureGrant
 
-A MatchingRun is an immutable evaluation against pinned versions of:
+A ProfileDisclosureGrant is an immutable, revocable authorization to use selected profile properties for a defined purpose. It identifies the participant, PPAM project, optional RoleAssignment, property IDs, purposes (MATCHING and/or NEGOTIATION), validity interval, grantor, and revocation event if applicable. It does not expose the entire profile. Each MatchingRun pins the grant revisions and the exact property projection made available to the engine.
 
-- ProjectRequirementProfile;
-- RoleTemplate;
-- PropertyDefinitions;
-- candidate profile and role-context inputs;
-- matching rules/configuration.
+### 2.14 DraftInclusionDecision
+
+A DraftInclusionDecision is an immutable, versioned selection of whether a negotiated property is included in a specific AgreementDraft scope. It records the NegotiationSession, property and definition version, decision (INCLUDE, EXCLUDE, REQUIRED_INCLUDE), actor and authority, timestamp, reason where required, and source policy. CONTRACTUAL terms are REQUIRED_INCLUDE by policy; MANDATORY properties are qualification-only by default. Inclusion is not party acceptance.
+
+### 2.15 MatchingRun and MatchingResult
+
+A MatchingRun is an immutable evaluation against pinned versions and content hashes of:
+
+- ProjectRequirementProfile and RoleTemplate;
+- PropertyDefinitions and effective policies;
+- ParticipantProfile, ProjectParticipantProfile, and RoleContextProfile manifests plus exact assignment revisions;
+- the evidence snapshot set, including exact EvidenceRecord revisions, verification decisions, immutable evidence references/hashes, reviewer, timestamps, and reasons;
+- the disclosure-grant snapshot and the exact authorized property projection supplied to the engine;
+- matching rules/configuration and explicit evaluation instant.
 
 A MatchingResult is the run's result for one candidate. It contains an overall eligibility/readiness classification, optional ranking score, and a property-level result for every applicable requested property.
 
-### 2.13 NegotiationSession and NegotiationEvent
+### 2.16 NegotiationSession and NegotiationEvent
 
 A NegotiationSession concerns one candidate/role assignment and one pinned requirement context. NegotiationEvent is an append-only record of a proposal, counterproposal, acceptance, rejection, withdrawal, or session-level transition.
 
 Agreement is tracked per property. A session-level status is derived from property states and explicit close/cancel events; it must not replace the property-level history.
 
-### 2.14 AgreementDraft
+### 2.17 AgreementDraft
 
-A versioned, non-binding PPAM output assembled from agreed values. It records the source NegotiationSession, pinned profile and requirement versions, selected role assignment, included parameters, and unresolved items.
+A versioned, non-binding PPAM output assembled from agreed values. It records the source NegotiationSession, pinned profile and requirement versions, selected role assignment, included parameters, mandatory qualifications, unresolved items, and the immutable DraftInclusionDecision snapshot used by the composer.
 
 It is not a CLM Agreement and does not create an economic or legal commitment.
 
 ## 3. Context hierarchy and resolution
 
-P0 defines exactly two value contexts and this precedence:
+P0 defines three value contexts, resolved independently for each property:
 
-1. RoleContextProfile for the specific RoleAssignment;
-2. ParticipantProfile;
-3. no applicable value.
+1. RoleContextProfile for the exact RoleAssignment;
+2. ProjectParticipantProfile for the exact Participant + Project;
+3. ParticipantProfile for the Participant globally;
+4. no applicable value.
 
-There is no project-wide participant-profile layer in P0. A fact specific to a participant's work in one project/role belongs to that RoleAssignment's RoleContextProfile.
+The highest-precedence context containing one valid, applicable, disclosed assignment wins. If it contains no applicable assignment, resolution continues to the next context. Multiple competing assignments at the same precedence produce CONFLICT; the resolver never selects by timestamp, ID, or last-write-wins.
 
-Resolution is performed independently for each property:
+A higher-precedence assignment overrides a lower-precedence value only for its own property and scope. All selected, overridden, conflicting, invalid, expired, withdrawn, and excluded candidates are accounted for in the internal resolution trace. No cross-context merge or aggregation occurs. Multi-value semantics are defined only by PropertyDefinition.
 
-- If the higher-precedence context contains one valid applicable assignment, it wins.
-- If it contains no applicable assignment, resolution continues to the lower-precedence context.
-- If it contains multiple competing assignments at the same precedence, the result is CONFLICT. The resolver does not select by timestamp, ID, or arbitrary ordering.
-- A lower-precedence value is recorded as overridden when a higher-precedence value wins.
-- An invalid, withdrawn, or expired assignment is not eligible; the resolver records why it was excluded.
+The matching engine receives only the authorized property projection. An undisclosed property is indistinguishable from an unavailable value in the project-facing matching result and produces UNKNOWN (or the policy-defined missing-data state), never MISMATCH. Internal audit may retain the disclosure decision without exposing private information to the project.
 
-Every resolution result records the selected assignment revision, context, source, definition version, evaluation instant, and all considered/overridden assignments.
+Every resolution result records the selected assignment revision, context, source, definition version, evaluation instant, and considered/overridden assignments. A property definition version must match exactly between requirement and assignment in P0. Cross-version compatibility requires a separately versioned mapping and is deferred.
 
-There is no implicit merge of single-valued properties. For multi-valued properties, values are treated as a set or ordered list only as specified by the PropertyDefinition. No aggregation across contexts is performed in P0.
-
-A property definition version must match exactly between requirement and assignment in P0. Cross-version compatibility requires a separately versioned, explicit mapping rule and is outside the first implementation.
+A ProfileDisclosureGrant is an immutable, revocable grant scoped to a participant, project, optional RoleAssignment, set of property IDs, purpose (MATCHING and/or NEGOTIATION), and validity interval. A grant does not expose the entire profile. Revocation affects future snapshots; it does not rewrite historical MatchingRuns or sessions.
 
 ## 4. Versioning
 
@@ -177,8 +187,8 @@ A property definition version must match exactly between requirement and assignm
 - ParticipantProfile and RoleContextProfile versions are immutable snapshot manifests listing exact assignment revisions.
 - RoleTemplate versions preserve role properties, defaults, and constraints.
 - ProjectRequirementProfile versions preserve project requirements and effective policy overrides.
-- MatchingRun pins all relevant profile, assignment, definition, template, requirement, and rule versions plus the evaluation instant.
-- NegotiationSession pins its MatchingRun and all source snapshots. P0 does not permit in-place amendment of that context.
+- MatchingRun pins all relevant profile, assignment, evidence-decision, disclosure-grant, definition, template, requirement, and rule versions plus the evaluation instant.
+- NegotiationSession pins its MatchingRun and all source snapshots, including evidence and disclosure projections. P0 does not permit in-place amendment of that context.
 - AgreementDraft pins the exact accepted negotiation decisions and source versions.
 
 Publishing a new version never mutates an existing MatchingRun, NegotiationSession history, or AgreementDraft. A current-state comparison may mark an old run/session/draft as stale, but staleness does not alter its content.
@@ -187,19 +197,22 @@ Publishing a new version never mutates an existing MatchingRun, NegotiationSessi
 
 ```text
 PropertyDefinition ──< PropertyAssignment
-       │                       │
-       ├── RoleTemplate ────────┤
-       │        │               │
+       │                         │
+       ├── RoleTemplate ─────────┤
+       │        │                │
        │        └── RoleAssignment >── Participant
-       │                 │              │
-       │                 │              └── ParticipantProfile
+       │                 │              ├── ParticipantProfile
+       │                 │              └── ProjectParticipantProfile
        │                 └── RoleContextProfile
        │
-Project ──< ProjectRequirementProfile
+Project ──< ProjectParticipantProfile
+       ├────< ProfileDisclosureGrant >── Participant
+       └────< ProjectRequirementProfile
                     │
                     └── PropertyRequirementPolicy
 
-ProjectRequirementProfile + RoleAssignment + pinned profile versions
+ProjectRequirementProfile + RoleAssignment + pinned three-context profile versions
+                    + evidence and disclosure snapshots
                     │
                     v
                 MatchingRun
@@ -214,6 +227,8 @@ ProjectRequirementProfile + RoleAssignment + pinned profile versions
                     │
                     v
               AgreementDraft
+                    │
+                    └── DraftInclusionDecision
 ```
 
 ## 6. Decisions fixed for P0
@@ -221,14 +236,17 @@ ProjectRequirementProfile + RoleAssignment + pinned profile versions
 The following decisions are normative for the first implementation:
 
 1. Profile versions are immutable snapshot manifests over immutable PropertyAssignment revisions.
-2. Value contexts are limited to ParticipantProfile and RoleContextProfile. The latter has precedence for its exact RoleAssignment.
+2. Value contexts are RoleContextProfile, ProjectParticipantProfile, and ParticipantProfile, in that precedence order.
 3. Same-precedence competing values produce CONFLICT; there is no implicit last-write-wins rule.
 4. No cross-context aggregation is performed. Multi-value semantics must be explicit in the property definition.
 5. PropertyDefinition versions must match exactly. Compatibility mappings are out of scope.
 6. RoleTemplate properties are unconditional in P0. Conditional property activation is deferred.
 7. P0 negotiation has exactly two principal parties: the project-side party and the candidate participant. Representatives act for a principal; they are not additional principals.
-8. Material requirement changes require a new MatchingRun and a new NegotiationSession. The old session remains immutable; prior acceptances are not carried forward automatically.
+8. Material requirement changes require a new MatchingRun and a new NegotiationSession. The old session remains immutable; old acceptances are not automatically transferred. An unchanged agreed term may be explicitly re-proposed in the new session and must receive a fresh counterparty acceptance.
 9. A profile update does not mutate an existing session. To negotiate using updated profile values, create a new run and session.
-10. Evidence records retain references and decisions; evidence file storage, retention duration, and detailed access policy are infrastructure/security decisions outside P0.
+10. MatchingRun pins immutable evidence references, hashes, submission records, and verification decisions; evidence binary storage and retention are infrastructure decisions.
+11. Profile disclosure is participant-controlled, property-scoped, project-scoped, purpose-scoped, and snapshotted. Hidden values do not become mismatches.
+12. AgreementDraft composition consumes an explicit DraftInclusionDecision snapshot; contractual terms are required by policy, while optional terms require an explicit authorized inclusion action.
+13. Matching-stage agreement readiness is pre-negotiation readiness only; it does not establish party consent or complete-draft status.
 
 Implementation choices such as programming language, web framework, deployment topology, and physical database schema remain intentionally deferred. The standalone prototype may use its own SQLite database, while domain rules remain persistence-independent.

@@ -23,7 +23,8 @@ The work is deliberately independent of the current CLM implementation. Its purp
 - Make participant capabilities, characteristics, constraints, and preferences explicit and structured.
 - Reuse property definitions and role templates across projects.
 - Support one participant holding multiple roles, including multiple assignments to the same role where allowed.
-- Distinguish global participant data from project- and role-specific data.
+- Distinguish global, project-participant, and role-assignment-specific data.
+- Respect participant-controlled, property-level disclosure and project isolation.
 - Preserve the source, context, verification state, and version of every relevant value.
 - Express the importance of each requested property using an explicit policy.
 - Explain every matching outcome at property level.
@@ -65,13 +66,13 @@ The system shall maintain versioned property definitions with a stable logical i
 The system shall allow a role template to reference reusable properties and define default requirement policies and value constraints for a role.
 
 ### FR-03 — Participant profiles
-The system shall support reusable participant-level data and context-specific assignments. A participant may have multiple role assignments.
+The system shall support immutable reusable ParticipantProfile, ProjectParticipantProfile, and RoleContextProfile versions. A participant may have multiple role assignments.
 
 ### FR-04 — Project requirements
 The system shall maintain a separately versioned Project Requirement Profile for a project and role assignment context. It shall not conflate this with a project process/workflow profile.
 
 ### FR-05 — Context resolution
-The system shall resolve applicable property values from explicit contexts and precedence rules. It shall retain the selected value's source and the alternatives that were overridden or considered.
+The system shall resolve applicable property values using the P0 precedence RoleContextProfile, ProjectParticipantProfile, then ParticipantProfile. It shall retain selected, overridden, conflicting, and excluded assignment references.
 
 ### FR-06 — Requirement policy
 Each requested property shall have an explicit requirement level: MANDATORY, CONTRACTUAL, PREFERRED, OPTIONAL, or INFORMATIONAL.
@@ -80,13 +81,13 @@ Each requested property shall have an explicit requirement level: MANDATORY, CON
 The system shall produce a deterministic, explainable result for each candidate and each requested property. It shall distinguish missing data, unverified claims, verified values, and actual mismatches.
 
 ### FR-08 — Matching snapshots
-Each Matching Run shall record the exact versions of the requirement profile, role template, property definitions, assignment revisions, profile snapshot manifests, matching rules, and evaluation instant used. Later edits shall not rewrite its result.
+Each MatchingRun shall record exact versions and content hashes for requirements, role template, property definitions, all three profile contexts, assignment revisions, evidence records and verification decisions, disclosure grants/projection, matching rules, and evaluation instant. Later edits or evidence decisions shall not rewrite its result.
 
 ### FR-09 — Negotiation
 The system shall support proposals, counterproposals, acceptance, rejection, and withdrawal at property level, with a complete immutable event history.
 
 ### FR-10 — Agreement draft
-The system shall compose a draft only from values explicitly agreed by the relevant parties and shall report unresolved required items.
+The system shall compose a draft only from values explicitly agreed by the relevant parties and selected under an explicit, auditable inclusion rule. It shall report unresolved required items.
 
 ### FR-11 — Provenance
 Every composed parameter shall be traceable to the accepted negotiation decision and the source profile assignment or explicit negotiated value from which it originated.
@@ -113,7 +114,9 @@ The same immutable inputs and rules shall produce the same matching and composit
 5. Negotiation agreement on one property is not agreement on the whole draft.
 6. Matching is an assessment of fit, not a legal or economic commitment.
 7. Profiles and matching runs are versioned; historical results are never silently recalculated.
-8. All future integration with CLM is explicit and one-way until a separate integration design is approved.
+8. Hidden or undisclosed values are never treated as negative facts or mismatches.
+9. Profile disclosure is property-scoped, purpose-scoped, and project-scoped; access to one project does not reveal another project's data.
+10. All future integration with CLM is explicit and one-way until a separate integration design is approved.
 
 ## 8. P0 deliverables
 
