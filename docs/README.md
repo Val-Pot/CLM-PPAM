@@ -13,6 +13,7 @@ This directory contains the P0 domain specification for the independent Particip
 | [Negotiation Specification](NEGOTIATION_SPEC.md) | Property-level negotiation lifecycle and concurrency rules |
 | [Composer Specification](COMPOSER_SPEC.md) | Traceable, non-binding agreement draft composition |
 | [Test Strategy](TEST_STRATEGY.md) | Independent test layers, fixtures, and acceptance gates |
+| [P0 Decisions](P0_DECISIONS.md) | Normative decisions closing the initial specification gaps |
 
 ## Delivery stages
 
@@ -26,6 +27,6 @@ This directory contains the P0 domain specification for the independent Particip
 
 ## P0 implementation policy
 
-P0 is documentation only. Do not add production code, database schema, migrations, API endpoints, UI, or CLM integration until the specification is reviewed and open decisions are resolved.
+P0 is documentation only. Do not add production code, database schema, migrations, API endpoints, UI, or CLM integration until the specification is reviewed. Normative domain decisions are fixed in P0_DECISIONS.md; technology choices remain deferred.
 
 The proposed standalone persistence prototype may use its own SQLite database later. Domain rules must remain independent of the persistence engine.
