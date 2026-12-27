@@ -21,8 +21,8 @@ This directory contains the P0 domain specification for the independent Particip
 ## Delivery stages
 
 - **P0 — Specification:** align vocabulary, boundaries, model, rules, and test criteria.
-- **P1 — Pilot:** implement three-context profile resolution and deterministic matching for one role and two synthetic candidates (see P1_PILOT_SCOPE.md).
-- **P2 — Matching expansion:** add ranking and broader matching cases after the pilot is accepted.
+- **P1 — Profile resolution and matching pilot:** implement three-context profile resolution and deterministic matching for one role and two synthetic candidates; pass the scenarios in P1_ACCEPTANCE_SCENARIOS.md.
+- **P2 — Matching expansion and ranking:** add broader matching cases, ranking, weights, and tie handling after P1 is accepted.
 - **P3 — Negotiation:** implement property-level state transitions and event history.
 - **P4 — Composer:** create traceable PPAM-only drafts.
 - **P5 — PPAM scenario:** validate the complete standalone workflow.
