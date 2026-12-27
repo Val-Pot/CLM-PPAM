@@ -28,3 +28,17 @@
 ## Reproducibility
 
 The input snapshot hash is SHA-256 over canonicalized requirement and role snapshots, the authorized profile projection and source profile references, the disclosure snapshot, exact evidence records, matching-rule-set version, and evaluation instant. Run ID and creation timestamp are metadata and do not alter the input hash. Unordered requirement, evidence, and grant collections are normalized into stable order before hashing.
+
+
+## P2 ranking decisions
+
+- Ranking is a separate immutable run over MatchingResults; it does not modify matching outcomes.
+- Only ELIGIBLE candidates receive scores/ranks. PENDING and INELIGIBLE candidates remain visible without rank.
+- Default scoring is restricted to PREFERRED properties.
+- Each score rule pins an integer weight, MATCH score, MISMATCH score, and explicit missing-value treatment.
+- Scores use integer basis points (0–10,000), weighted mean, and deterministic half-up rounding.
+- Missing values are either excluded from the score denominator or receive an explicit configured score; no implicit zero is used.
+- Coverage is reported separately from score.
+- Equal scores remain ties using competition ranking. Participant ID is only a stable display order.
+- RankingRun hash pins the RankingProfile and all candidate MatchingResult input hashes.
+- P2 does not infer numeric proximity, partial set-overlap scores, text similarity, or model-generated scores.
