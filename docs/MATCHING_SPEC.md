@@ -14,11 +14,12 @@ match(
   roleAssignmentSnapshot,
   participantProfileSnapshot,
   roleContextProfileSnapshot,
+  evaluationInstant,
   matchingRuleSet
 ) -> MatchingResult
 ```
 
-All inputs must be immutable snapshots or immutable values. The engine must not fetch current data or mutate profiles.
+All inputs must be immutable snapshots or immutable values. The engine must not fetch current data or mutate profiles. The evaluation instant is explicit so validity checks are reproducible. PropertyDefinition versions must match exactly; the engine does not infer cross-version compatibility.
 
 ## 2. Output structure
 
@@ -106,7 +107,8 @@ The implementation must use a stable ordering for properties and reason codes so
 ## 5. Hard eligibility rules
 
 - A verified mandatory mismatch makes the candidate INELIGIBLE.
-- A mandatory unknown or unverified value produces PENDING by default, unless the policy explicitly defines a different consequence.
+- A mandatory unknown or unverified value produces PENDING by default, unless the effective policy explicitly treats absence or lack of verification as a failed hard gate.
+- An invalid or conflicting effective policy is a validation error, not a candidate mismatch.
 - A failed mandatory requirement is never offset by preferred-property scores.
 - A contractual mismatch does not automatically make the candidate INELIGIBLE.
 - A candidate can be eligible while agreement readiness is BLOCKED.
