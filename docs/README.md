@@ -15,6 +15,7 @@ The normative P0 domain specification and the P1 executable implementation are k
 - [CLM Alignment](CLM_ALIGNMENT.md)
 - [P1 Pilot Scope](P1_PILOT_SCOPE.md)
 - [P1 Acceptance Scenarios](P1_ACCEPTANCE_SCENARIOS.md)
+- [P2 Ranking Specification](P2_RANKING_SPEC.md)
 
 ## Executable implementation
 
@@ -25,11 +26,11 @@ The normative P0 domain specification and the P1 executable implementation are k
 ## Delivery stages
 
 - **P0 — Specification:** completed as documentation in the preceding specification PRs.
-- **P1 — Profile resolution and matching pilot:** implemented in the feature branch; acceptance requires the complete P1 suite to pass in CI.
-- **P2 — Matching expansion and ranking:** not implemented.
+- **P1 — Profile resolution and matching pilot:** accepted and merged into `main`.
+- **P2 — Matching expansion and ranking:** ranking engine and acceptance tests implemented on the active feature branch; pending CI/review.
 - **P3 — Negotiation:** not implemented.
 - **P4 — Composer:** not implemented.
 - **P5 — PPAM scenario:** not implemented.
 - **P6 — Integration contract:** not implemented; any future CLM adapter requires a separate approved contract and CLM change.
 
-P1 remains a standalone in-memory prototype. It introduces no persistence schema, production API, UI, identity integration, or CLM dependency.
+P1 and P2 remain standalone in-memory components. They introduce no persistence schema, production API, UI, identity integration, or CLM dependency.
