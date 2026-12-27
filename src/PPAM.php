@@ -684,8 +684,8 @@ final class RankingEngine
             $seenRoleAssignments[$roleAssignmentId] = true;
             if ($matchingRuleSetVersion === null) $matchingRuleSetVersion = $result->matchingRuleSetVersion;
             elseif ($matchingRuleSetVersion !== $result->matchingRuleSetVersion) throw new DomainException('Candidate matching results must use the same matching rule-set version.');
-            $candidateEvaluationInstant = (new \\DateTimeImmutable($result->evaluationInstant))->setTimezone(new \\DateTimeZone('UTC'))->format('U.u');
-            $candidateCreatedAt = (new \\DateTimeImmutable($result->createdAt))->setTimezone(new \\DateTimeZone('UTC'))->format('U.u');
+            $candidateEvaluationInstant = (new \DateTimeImmutable($result->evaluationInstant))->setTimezone(new \DateTimeZone('UTC'))->format('U.u');
+            $candidateCreatedAt = (new \DateTimeImmutable($result->createdAt))->setTimezone(new \DateTimeZone('UTC'))->format('U.u');
             if ($matchingEvaluationInstant === null) $matchingEvaluationInstant = $candidateEvaluationInstant;
             elseif ($matchingEvaluationInstant !== $candidateEvaluationInstant) throw new DomainException('Candidate matching results must use the same evaluation instant.');
             if ($matchingCreatedAt === null) $matchingCreatedAt = $candidateCreatedAt;
@@ -790,7 +790,7 @@ final class RankingEngine
             'rankingProfile' => ['id' => $profile->profileId, 'version' => $profile->version, 'requirementProfileId' => $profile->requirementProfileId, 'requirementProfileVersion' => $profile->requirementProfileVersion, 'minimumCoverageBasisPoints' => $profile->minimumCoverageBasisPoints, 'rules' => $rules],
             'candidateMatchingResults' => $hashCandidates,
         ];
-        return new RankingRunResult($runId, $createdAt, $matchingEvaluationInstant === null ? '' : (new \\DateTimeImmutable($candidateResults[array_key_first($candidateResults)]->evaluationInstant))->format(DATE_ATOM), $profile->profileId, $profile->version, $profile->requirementProfileId, $profile->requirementProfileVersion, CanonicalJson::hash($hashPayload), $ordered);
+        return new RankingRunResult($runId, $createdAt, $matchingEvaluationInstant === null ? '' : (new \DateTimeImmutable($candidateResults[array_key_first($candidateResults)]->evaluationInstant))->format(DATE_ATOM), $profile->profileId, $profile->version, $profile->requirementProfileId, $profile->requirementProfileVersion, CanonicalJson::hash($hashPayload), $ordered);
     }
 }
 
