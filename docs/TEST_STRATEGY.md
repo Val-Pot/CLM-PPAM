@@ -77,7 +77,9 @@ Every accepted defect and approved business scenario becomes a stable regression
 - missing values;
 - expired and withdrawn assignments;
 - definition version changes;
-- role-context override over participant profile;
+- role-context override over project-participant and participant profiles;
+- project-participant override over global participant profile;
+- property-level disclosure grant and revocation; hidden value yields UNKNOWN without disclosure;
 - same-level conflicting assignments produce CONFLICT, not last-write-wins;
 - exact PropertyDefinition version mismatch is rejected;
 - participant with multiple roles;
@@ -99,6 +101,10 @@ Every accepted defect and approved business scenario becomes a stable regression
 - mandatory mismatch;
 - mandatory unknown;
 - unverified and rejected evidence;
+- declared mandatory mismatch when evidence is NOT_REQUIRED;
+- provisional claim mismatch while required evidence remains unverified;
+- evidence decision snapshot is pinned and later decisions do not rewrite prior runs;
+- EVIDENCE_REJECTED retains reviewer, timestamp, and reason;
 - contractual discrepancy without automatic rejection;
 - preferred scoring;
 - no implicit score for optional/informational;
@@ -119,7 +125,9 @@ Every accepted defect and approved business scenario becomes a stable regression
 - stale revision conflict;
 - concurrent commands;
 - profile updates leave the current session pinned;
-- material requirement change starts a new MatchingRun and NegotiationSession;
+- material requirement/profile/evidence/disclosure change starts a new MatchingRun and NegotiationSession;
+- prior agreed term is not transferred automatically;
+- explicit REPROPOSE_PRIOR_TERM requires a fresh counterparty acceptance;
 - proposer assent and counterparty acceptance;
 - counterproposal and acceptance of the exact new revision;
 - agreed terms cannot be reopened in place;
@@ -135,6 +143,9 @@ Every accepted defect and approved business scenario becomes a stable regression
 - missing provenance;
 - negotiated value without profile assignment;
 - repeated composition;
+- non-CONTRACTUAL inclusion requires an explicit authorized DraftInclusionDecision;
+- CONTRACTUAL terms cannot be deselected in a COMPLETE draft;
+- MANDATORY qualifications are separate from negotiated terms;
 - immutable prior draft;
 - no CLM side effects.
 
@@ -144,7 +155,8 @@ Every accepted defect and approved business scenario becomes a stable regression
 - actor and timestamp attribution;
 - stable MatchingRun result;
 - stable composition hash;
-- old snapshots readable after new versions are published.
+- old snapshots readable after new versions are published;
+- disclosure revocation affects future runs but does not rewrite history.
 
 ## 5. Test data design
 
@@ -216,3 +228,27 @@ A green test result is meaningful only for the exact commit and configuration re
 CI must run on pull requests and pushes to the working branches. P0 may initially validate Markdown links, document structure, and consistency checks. Once code exists, unit and component tests must run before persistence and scenario suites.
 
 No CLM workflow is invoked from PPAM CI.
+
+
+## 9. First implementation pilot — deliberately narrow
+
+The first executable PPAM slice is limited to profile resolution and matching. It is not the full lifecycle implementation.
+
+Scope:
+- one RoleTemplate and one RoleAssignment;
+- one ProjectRequirementProfile with several properties;
+- three profile contexts (global ParticipantProfile, ProjectParticipantProfile, RoleContextProfile);
+- two synthetic candidates;
+- matching without ranking or score weights;
+- evidence and disclosure snapshots sufficient to test deterministic outcomes;
+- no representatives, negotiation, AgreementDraft composition, CLM adapter, or CLM side effects.
+
+Acceptance scenarios:
+1. Candidate A satisfies all mandatory requirements.
+2. Candidate B has a declared mandatory mismatch where evidence is NOT_REQUIRED.
+3. Candidate B's required-but-unverified property has outcome UNVERIFIED (with any claim comparison kept provisional); the overall candidate eligibility is PENDING if no other mandatory failure exists.
+4. A project-specific value overrides the global value; a role-context value overrides the project value.
+5. A hidden property is UNKNOWN to the project and does not leak its private value or withholding status.
+6. Re-running the same immutable inputs produces byte-for-byte equivalent normalized results.
+
+Only after these scenarios are accepted should negotiation and Composer be implemented. The broader P0 specification remains the target architecture, but these later lifecycle components are outside the first pilot's executable scope.

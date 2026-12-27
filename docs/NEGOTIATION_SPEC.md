@@ -15,7 +15,8 @@ A NegotiationSession references:
 - authority/representation context for each actor;
 - originating MatchingRun;
 - pinned ProjectRequirementProfile and RoleTemplate versions;
-- initial resolved profile snapshots;
+- initial resolved profile snapshots, including ProjectParticipantProfile;
+- evidence-decision and disclosure snapshots used by the originating MatchingRun;
 - session status and revision.
 
 The session's context is immutable. P0 supports exactly two principal parties: the project-side party and the candidate participant. A representative is an actor acting for one of those principals, not a third principal.
@@ -44,6 +45,7 @@ Minimum event types:
 - ACCEPT
 - REJECT
 - WITHDRAW
+- REPROPOSE_PRIOR_TERM
 - SESSION_COMPLETE
 - SESSION_CANCEL
 - SESSION_CLOSE
@@ -60,7 +62,7 @@ Each event records:
 - event being answered or superseded;
 - prior state and resulting state.
 
-Events are append-only. A correction is a new event, not an edit to history.
+Events are append-only. A correction is a new event, not an edit to history. REPROPOSE_PRIOR_TERM records the prior session and agreed term being reintroduced, the original proposer, the new proposal revision, and the actor explicitly initiating the fresh offer.
 
 ## 5. Transition rules
 
@@ -83,6 +85,9 @@ Withdraws the actor's own active proposal or counterproposal. The property becom
 
 ### Reopening agreed terms
 There is no REOPEN event in P0. An agreed term cannot be changed in place. Changing an agreed term requires a new MatchingRun and NegotiationSession.
+
+### REPROPOSE_PRIOR_TERM
+Allowed only in a new NegotiationSession that references a prior session and a specific previously AGREED property. The original proposer must explicitly initiate this event. It creates a new proposal revision in the new session, using the prior agreed value only if it remains valid under the new requirement and profile snapshots. The other principal must ACCEPT the exact new revision. The old acceptance is provenance only and does not count as current-session acceptance. If either party changes the value, use an ordinary PROPOSE/COUNTERPROPOSE flow.
 
 ## 6. Concurrency and idempotency
 
@@ -109,9 +114,9 @@ Partial agreement is valid and visible. Agreement on one property never implies 
 
 ## 8. Profile and requirement changes during negotiation
 
-A profile update does not silently alter the session's pinned values.
+A profile, evidence, disclosure, or requirement update does not alter the active session's pinned values. If an update is intended to affect the assessment, create a new MatchingRun and NegotiationSession. The previous session remains immutable and prior acceptances do not transfer automatically.
 
-A profile update does not alter the active session's pinned values. A material requirement change requires a new MatchingRun and a new NegotiationSession. To use changed participant profile values, create a new MatchingRun and session. The previous session remains immutable and its acceptances are not automatically carried forward.
+To avoid needlessly re-negotiating unchanged terms, a party may explicitly re-propose a previously agreed term in the new session using REPROPOSE_PRIOR_TERM. This is a fresh offer, not automatic carry-forward: the original proposer must take the explicit action and the other principal must freshly accept the new revision. The new run must first confirm that the term remains valid and in scope.
 
 ## 9. Required tests
 
@@ -126,5 +131,7 @@ A profile update does not alter the active session's pinned values. A material r
 - duplicate idempotency key;
 - concurrent commands using same expected revision;
 - session completion with unresolved contractual property;
-- profile update during session;
+- profile/evidence/disclosure update during session leaves the pinned session unchanged;
+- prior agreed term is not transferred automatically;
+- explicit REPROPOSE_PRIOR_TERM creates a new revision and requires fresh counterparty acceptance;
 - event history replay produces the same property and session states.

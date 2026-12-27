@@ -14,12 +14,15 @@ This directory contains the P0 domain specification for the independent Particip
 | [Composer Specification](COMPOSER_SPEC.md) | Traceable, non-binding agreement draft composition |
 | [Test Strategy](TEST_STRATEGY.md) | Independent test layers, fixtures, and acceptance gates |
 | [P0 Decisions](P0_DECISIONS.md) | Normative decisions closing the initial specification gaps |
+| [CLM Alignment](CLM_ALIGNMENT.md) | Boundary and reconciliation with CLM documentation |
+| [P1 Pilot Scope](P1_PILOT_SCOPE.md) | Narrow first executable profile-resolution and matching slice |
+| [P1 Acceptance Scenarios](P1_ACCEPTANCE_SCENARIOS.md) | Synthetic fixtures and expected outcomes for the first matching pilot |
 
 ## Delivery stages
 
 - **P0 — Specification:** align vocabulary, boundaries, model, rules, and test criteria.
-- **P1 — Profiles:** implement property catalog, role templates, participant profiles, and requirement profiles.
-- **P2 — Matching:** implement deterministic matching and explainable results.
+- **P1 — Pilot:** implement three-context profile resolution and deterministic matching for one role and two synthetic candidates (see P1_PILOT_SCOPE.md).
+- **P2 — Matching expansion:** add ranking and broader matching cases after the pilot is accepted.
 - **P3 — Negotiation:** implement property-level state transitions and event history.
 - **P4 — Composer:** create traceable PPAM-only drafts.
 - **P5 — PPAM scenario:** validate the complete standalone workflow.
@@ -27,6 +30,6 @@ This directory contains the P0 domain specification for the independent Particip
 
 ## P0 implementation policy
 
-P0 is documentation only. Do not add production code, database schema, migrations, API endpoints, UI, or CLM integration until the specification is reviewed. Normative domain decisions are fixed in P0_DECISIONS.md; technology choices remain deferred.
+P0 is documentation only. Do not add production code, database schema, migrations, API endpoints, UI, or CLM integration until the specification is reviewed. Normative domain decisions are fixed in P0_DECISIONS.md; technology choices remain deferred. The PPAM repository is authoritative for the standalone PPAM domain. CLM-specific agreement lifecycle and integration constraints are documented separately in CLM_ALIGNMENT.md.
 
 The proposed standalone persistence prototype may use its own SQLite database later. Domain rules must remain independent of the persistence engine.

@@ -13,6 +13,7 @@ composeAgreementDraft(
   negotiationSessionSnapshot,
   requirementProfileSnapshot,
   roleTemplateSnapshot,
+  draftInclusionSnapshot,
   compositionRuleSet
 ) -> AgreementDraftResult
 ```
@@ -29,9 +30,30 @@ A value may be included only when:
 - all required parties accepted the same effective proposal revision;
 - required evidence/verification conditions are satisfied;
 - the selected value passes the property's type and validation rules;
-- the selection is explicitly marked for inclusion.
+- the applicable DraftInclusionDecision permits inclusion;
+- the decision is present in the immutable draftInclusionSnapshot.
 
-The composer must not infer agreement from a matching result, a proposal, silence, or an unrelated property acceptance.
+The composer must not infer agreement from a matching result, a proposal, silence, or an unrelated property acceptance. It must also not infer inclusion from negotiation agreement alone.
+
+## 3.1 Draft inclusion decision
+
+Draft inclusion is separate from property negotiation state.
+
+A DraftInclusionDecision is an immutable, versioned record for a specific NegotiationSession and property. It contains:
+
+- decision: INCLUDE, EXCLUDE, or REQUIRED_INCLUDE;
+- property ID and exact PropertyDefinition version;
+- actor, authority reference, timestamp, and reason where required;
+- source policy/rule and the session/draft revision to which it applies.
+
+The authorized project-side draft preparer performs the explicit INCLUDE or EXCLUDE action for non-CONTRACTUAL terms. This action selects draft scope; it does not accept or change the negotiated value. Both parties' agreement remains governed exclusively by NegotiationSession events.
+
+The composer applies these defaults:
+- CONTRACTUAL -> REQUIRED_INCLUDE; no discretionary exclusion while claiming COMPLETE;
+- MANDATORY -> qualification section (QUALIFICATION_ONLY), not a negotiated term;
+- PREFERRED, OPTIONAL, INFORMATIONAL -> excluded unless an explicit INCLUDE decision exists.
+
+A draft inclusion snapshot is pinned. Changing the selection creates a new decision revision and a new AgreementDraft version; it never rewrites a previous draft.
 
 ## 4. Required output
 
@@ -41,6 +63,7 @@ AgreementDraftResult contains:
 - status: COMPLETE or INCOMPLETE;
 - source NegotiationSession and MatchingRun IDs;
 - pinned ProjectRequirementProfile and RoleTemplate versions;
+- pinned DraftInclusionDecision snapshot and its content hash;
 - participant and RoleAssignment references;
 - included negotiated terms;
 - mandatory qualification results and their evidence/provenance;
@@ -59,14 +82,16 @@ Each negotiated draft term includes:
 - acceptance events and parties;
 - source PropertyAssignment or explicit negotiated-value reference;
 - evidence references and verification status;
-- inclusion decision and timestamp.
+- inclusion decision, actor/authority, timestamp, and reason where required.
 
 ## 5. Completeness rules
 
 - Every CONTRACTUAL property in scope must have an agreed value and be included.
 - Every MANDATORY property must satisfy the eligibility and verification conditions defined by its policy. Record it in a qualification section with evidence/provenance; it is not automatically a negotiated term.
 - Every CONTRACTUAL property must be agreed and included as a negotiated term.
-- PREFERRED, OPTIONAL, and INFORMATIONAL properties may be omitted unless an explicit include-in-draft rule requires them. If included as a negotiated term, the applicable agreement conditions must still be met.
+- PREFERRED, OPTIONAL, and INFORMATIONAL properties are omitted by default. To include one as a negotiated term, an authorized project-side draft preparer must perform an explicit INCLUDE action for that property; the action records actor, authority, time, and reason. The property must still be AGREED by the parties.
+- CONTRACTUAL properties are included by mandatory policy and cannot be deselected while the draft is marked COMPLETE.
+- MANDATORY properties are included in the qualification section, not as negotiated terms, unless a separate explicit contractual mapping applies.
 - Any unresolved required property makes the draft INCOMPLETE.
 - A policy conflict, incompatible definition version, or missing provenance makes the draft invalid or incomplete with an explicit diagnostic.
 - No default value is invented to make a draft appear complete.
@@ -106,7 +131,12 @@ No direct write path to CLM is part of this specification. The future adapter mu
 
 - complete draft with all contractual properties agreed;
 - incomplete draft with one unresolved contractual property;
-- mandatory evidence pending;
+- mandatory evidence pending and rejected;
+- declared mandatory mismatch with evidence NOT_REQUIRED;
+- claim-level mismatch while required evidence remains unverified;
+- non-CONTRACTUAL term included only after explicit draft-preparer action;
+- CONTRACTUAL term cannot be deselected in a COMPLETE draft;
+- MANDATORY qualification remains separate from negotiated terms;
 - proposal without acceptance excluded;
 - acceptance of a superseded proposal excluded;
 - one agreed property does not imply agreement on others;
