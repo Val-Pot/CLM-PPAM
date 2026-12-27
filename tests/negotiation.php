@@ -227,6 +227,17 @@ $tests['P3-NEG-018 cancellation and closure preserve an explicit non-complete ou
     negotiationAssert($session2->replay()->sessionStatus === NegotiationSessionStatus::CLOSED);
 };
 
+
+$tests['P3-NEG-019 prior-term continuation cannot cross project principal or role assignment context'] = static function (): void {
+    [$engine, $prior] = newNegotiation();
+    [$role, $requirements, $matching] = negotiationFixture();
+    $newEngine = new NegotiationEngine(new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z')));
+    negotiationThrows(
+        fn() => $newEngine->startSession('session-cross-principal', 'different-project-principal', $role, $requirements, $matching, [], $prior),
+        'same project, two principal parties, and role assignment context'
+    );
+};
+
 $passed = 0;
 $failed = 0;
 foreach ($tests as $name => $test) {
