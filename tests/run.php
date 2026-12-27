@@ -243,7 +243,7 @@ $test('participant cannot review own property evidence submitted by an intermedi
         'project-coordinator', '2026-01-02T00:00:00Z', 'candidate-A', '2026-01-03T00:00:00Z'
     )];
     try {
-        new PPAM\\MatchingInput($base->runId, $base->createdAt, $base->evaluationInstant, $base->requirements, $base->roleAssignment, $base->projection, $base->disclosureSnapshot, $evidence);
+        new PPAM\MatchingInput($base->runId, $base->createdAt, $base->evaluationInstant, $base->requirements, $base->roleAssignment, $base->projection, $base->disclosureSnapshot, $evidence);
     } catch (DomainException) { return; }
     throw new RuntimeException('Expected participant self-review to be rejected even when an intermediary submitted the evidence.');
 });
