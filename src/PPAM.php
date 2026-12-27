@@ -557,7 +557,7 @@ final readonly class RankingProfile
         public int $requirementProfileVersion,
         public array $rules,
     ) {
-        if ($profileId === '' || $version < 1 || $requirementProfileId === '' || $requirementProfileVersion < 1 || $rules === [] || !array_is_list($rules)) throw new DomainException('Invalid ranking profile.');
+        if ($profileId === '' || $version < 1 || $requirementProfileId === '' || $requirementProfileVersion < 1 || $rules === [] || count($rules) > 100 || !array_is_list($rules)) throw new DomainException('Invalid ranking profile.');
         $seen = [];
         foreach ($rules as $rule) {
             if (!$rule instanceof PropertyScoreRule) throw new DomainException('Ranking rules must be PropertyScoreRule values.');
@@ -663,12 +663,15 @@ final class RankingEngine
         if ($runId === '' || $createdAt === '' || $candidateResults === []) throw new DomainException('Ranking run metadata and candidate results are required.');
         new \DateTimeImmutable($createdAt);
         $seenRoleAssignments = [];
+        $matchingRuleSetVersion = null;
         foreach ($candidateResults as $participantId => $result) {
             if (!is_string($participantId) || trim($participantId) === '' || !$result instanceof MatchingResult) throw new DomainException('Candidate results must be MatchingResult values keyed by participant ID.');
             if (($result->inputRefs['participantId'] ?? null) !== $participantId) throw new DomainException('Candidate result key does not match the participant pinned in its matching snapshot.');
             $roleAssignmentId = $result->inputRefs['roleAssignmentId'] ?? null;
             if (!is_string($roleAssignmentId) || $roleAssignmentId === '' || isset($seenRoleAssignments[$roleAssignmentId])) throw new DomainException('Ranking run must contain one result per distinct role assignment.');
             $seenRoleAssignments[$roleAssignmentId] = true;
+            if ($matchingRuleSetVersion === null) $matchingRuleSetVersion = $result->matchingRuleSetVersion;
+            elseif ($matchingRuleSetVersion !== $result->matchingRuleSetVersion) throw new DomainException('Candidate matching results must use the same matching rule-set version.');
             if (($result->inputRefs['requirementProfile']['id'] ?? null) !== $profile->requirementProfileId
                 || ($result->inputRefs['requirementProfile']['version'] ?? null) !== $profile->requirementProfileVersion) {
                 throw new DomainException('Candidate matching result does not use the ranking profile requirement snapshot.');
