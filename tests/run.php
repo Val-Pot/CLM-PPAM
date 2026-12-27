@@ -124,6 +124,34 @@ function matchingInput(string $candidate, ?array $override = null, string $runId
     return new PPAM\MatchingInput($runId, $createdAt, $evaluationInstant, $req, $f['role'], $projection, $f['disclosure'], $evidence);
 }
 
+function rankingResults(array $requiredStackValues = ['PHP', 'Python'], bool $hideCandidateBStack = false): array
+{
+    $base = requirements();
+    $d = definitions();
+    $requirementProfile = new RequirementProfile(
+        $base->profileId,
+        $base->version,
+        $base->projectId,
+        $base->roleTemplateId,
+        $base->roleTemplateVersion,
+        [new RequirementProperty($d['stack'], RequirementLevel::PREFERRED, Comparator::ANY_OF, ['values' => $requiredStackValues])]
+    );
+    $engine = new MatchingEngine();
+    $results = [];
+    foreach (['candidate-A', 'candidate-B'] as $candidate) {
+        $fixture = candidateFixture($candidate);
+        $fixture['requirements'] = $requirementProfile;
+        if ($hideCandidateBStack && $candidate === 'candidate-B') {
+            $grant = $fixture['disclosure']->grants[0];
+            $fixture['disclosure'] = new DisclosureSnapshot('hidden-stack-' . $candidate, [
+                new DisclosureGrant($grant->grantId, $grant->revision + 1, $grant->participantId, $grant->projectId, $grant->roleAssignmentId, [], $grant->purposes, $grant->validFrom, $grant->validUntil, $grant->grantor)
+            ]);
+        }
+        $results[$candidate] = $engine->match(matchingInput($candidate, $fixture, 'matching-' . $candidate));
+    }
+    return $results;
+}
+
 $tests = [];
 $test = static function (string $name, callable $fn) use (&$tests): void { $tests[$name] = $fn; };
 $assert = static function (bool $ok, string $message = 'Assertion failed.'): void { if (!$ok) throw new RuntimeException($message); };
