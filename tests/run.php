@@ -425,7 +425,7 @@ $test('P2-RANK-001 P2 ranking orders candidates by explicit weighted multi-prope
     $assert($a->participantId === 'candidate-A' && $a->rank === 1 && $a->scoreBasisPoints === 10000);
     $assert($b->participantId === 'candidate-B' && $b->rank === 2 && $b->scoreBasisPoints === 2500);
     $assert($a->coverageBasisPoints === 10000 && $b->coverageBasisPoints === 10000);
-    $assert($a->contributions[0]->treatment === 'MATCH_SCORE' && $b->contributions[1]->treatment === 'MISMATCH_SCORE');
+    $assert($a->contributions[0]->treatment === 'MATCH_SCORE' && $b->contributions[0]->treatment === 'MISMATCH_SCORE');
     $assert($a->matchingRunId === $results['candidate-A']->runId && $a->matchingInputSnapshotHash === $results['candidate-A']->inputSnapshotHash);
 });
 
