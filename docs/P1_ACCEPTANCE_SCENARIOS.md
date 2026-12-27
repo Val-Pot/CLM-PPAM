@@ -14,10 +14,10 @@ Role: Backend Developer (one RoleTemplate version and one RoleAssignment per can
 | EXPERIENCE_YEARS | Decimal, years | MANDATORY | At least 3 years | NOT_REQUIRED |
 | WEEKLY_AVAILABILITY | Decimal, hours/week | MANDATORY | At least 20 hours | Verification required |
 | REQUESTED_RATE | Decimal, USD/hour | CONTRACTUAL | Target range 20–35 | NOT_REQUIRED for the claim; agreement still requires negotiation later |
-| BACKEND_STACK | Set of enum codes | PREFERRED | PHP and/or Python | NOT_REQUIRED; no ranking in P1 |
+| BACKEND_STACK | Set of enum codes | PREFERRED | At least one of PHP or Python | NOT_REQUIRED; comparator ANY_OF; no ranking in P1 |
 | OTHER_COMMITMENTS | Structured/text | INFORMATIONAL | No hard constraint | Disclosure optional |
 
-The ProjectRequirementProfile pins the exact PropertyDefinition versions and effective policies. No score weights are configured.
+The ProjectRequirementProfile pins the exact PropertyDefinition versions and effective policies. No score weights are configured. For BACKEND_STACK, the requirement comparator is explicitly ANY_OF: the candidate matches when at least one candidate technology is in the required set. Extra candidate technologies do not invalidate a match. The required set is {PHP, Python}.
 
 ## 2. Synthetic candidates and profile context values
 
@@ -31,6 +31,8 @@ The ProjectRequirementProfile pins the exact PropertyDefinition versions and eff
 | BACKEND_STACK | PHP | PHP, MySQL | — | PHP, MySQL |
 
 Evidence for Candidate A's weekly availability is VERIFIED and its immutable evidence reference/hash is pinned.
+
+**Candidate A — aggregate expected result:** ELIGIBLE. Both MANDATORY properties pass: experience is 5 years against a 3-year minimum, and weekly availability resolves to 32 hours with verified evidence against a 20-hour minimum. CONTRACTUAL REQUESTED_RATE resolves to 30 USD/hour, within the 20–35 target range, so matching-stage agreement readiness is READY (ready to enter negotiation only; not party consent). PREFERRED BACKEND_STACK is MATCH because {PHP, MySQL} intersects the required {PHP, Python} set at PHP under ANY_OF semantics. OTHER_COMMITMENTS is UNKNOWN because it was not disclosed; as INFORMATIONAL, it has no eligibility or readiness effect. Overall: ELIGIBLE / READY, with no ranking score and no negotiated agreement.
 
 ### Candidate B — baseline
 
@@ -53,12 +55,13 @@ Candidate B's weekly availability claim has been submitted, but the required evi
 - EXPERIENCE_YEARS resolves from ParticipantProfile to 5.
 - WEEKLY_AVAILABILITY resolves from RoleContextProfile to 32, overriding 30 from ProjectParticipantProfile and 20 from ParticipantProfile.
 - REQUESTED_RATE resolves from ProjectParticipantProfile to 30, overriding 28 from ParticipantProfile.
-- BACKEND_STACK resolves from ProjectParticipantProfile to the declared set.
+- BACKEND_STACK resolves from ProjectParticipantProfile to {PHP, MySQL}. The required set is {PHP, Python}; ANY_OF comparison returns MATCH because PHP is common to both sets. MySQL being an additional candidate value does not cause a mismatch.
+- Candidate A's aggregate result is ELIGIBLE / READY as specified in the candidate fixture summary.
 - The result records selected and overridden assignment revisions and their source contexts.
 
 ### P1-MATCH-002 — Declared mandatory mismatch when evidence is not required
 
-**Input variant:** Candidate B's EXPERIENCE_YEARS assignment revision is 2; evidence policy remains NOT_REQUIRED.
+**Input variant:** Create a new immutable PropertyAssignment revision for Candidate B's EXPERIENCE_YEARS with the declared value **2 years** (the revision identifier is independent of the value); evidence policy remains NOT_REQUIRED.
 
 **Expected:**
 - Property outcome is MISMATCH.
