@@ -526,7 +526,7 @@ $test('P2-RANK-011 matching results must pin identical requirement profile conte
     throw new RuntimeException('Expected different requirement content under the same ID/version to be rejected.');
 });
 
-$test('P2 ranking hash pins matching outcomes as well as input hashes', function () use ($assert): void {
+$test('P2-RANK-012 ranking hash pins matching outcomes as well as input hashes', function () use ($assert): void {
     $results = rankingResults(['PHP', 'Python']);
     $profile = new RankingProfile('ranking-output-hash-v1', 1, 'requirements-backend-v1', 1, [
         new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::EXCLUDE)
@@ -551,7 +551,7 @@ $test('P2 ranking hash pins matching outcomes as well as input hashes', function
     $assert($original->inputSnapshotHash !== $changed->inputSnapshotHash);
 });
 
-$test('P2-RANK-011 P2 score rule validates explicit missing treatment', function () use ($assert): void {
+$test('P2-RANK-013 P2 score rule validates explicit missing treatment', function () use ($assert): void {
     try {
         new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::SCORE);
     } catch (DomainException) { return; }
