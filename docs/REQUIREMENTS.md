@@ -80,7 +80,7 @@ Each requested property shall have an explicit requirement level: MANDATORY, CON
 The system shall produce a deterministic, explainable result for each candidate and each requested property. It shall distinguish missing data, unverified claims, verified values, and actual mismatches.
 
 ### FR-08 — Matching snapshots
-Each Matching Run shall record the exact versions of the requirement profile, role template, property definitions, and candidate profile inputs used. Later edits shall not rewrite its result.
+Each Matching Run shall record the exact versions of the requirement profile, role template, property definitions, assignment revisions, profile snapshot manifests, matching rules, and evaluation instant used. Later edits shall not rewrite its result.
 
 ### FR-09 — Negotiation
 The system shall support proposals, counterproposals, acceptance, rejection, and withdrawal at property level, with a complete immutable event history.
@@ -128,4 +128,4 @@ The same immutable inputs and rules shall produce the same matching and composit
 
 ## 9. Exit criteria
 
-P0 is complete only when the documents agree on terminology, lifecycle, versioning, precedence, requirement levels, matching outcomes, negotiation transitions, composition rules, and testable acceptance criteria. Contradictions and unresolved decisions must be listed rather than silently guessed.
+P0 is complete only when the documents agree on terminology, lifecycle, versioning, precedence, requirement levels, matching outcomes, negotiation transitions, composition rules, and testable acceptance criteria. The normative P0 decisions are consolidated in [P0 Decisions](P0_DECISIONS.md). Technology choices intentionally deferred to implementation are not domain blockers.
