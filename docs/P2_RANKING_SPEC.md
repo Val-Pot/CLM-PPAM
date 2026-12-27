@@ -34,7 +34,8 @@ Each PropertyScoreRule defines:
 - explicit score for `MATCH`;
 - explicit score for `MISMATCH`;
 - missing-value treatment: `EXCLUDE` or `SCORE`;
-- a required explicit score when missing treatment is `SCORE`.
+- a required explicit score when missing treatment is `SCORE`;
+- a required minimum coverage threshold from 1 to 10,000 basis points (0.01%–100%). The threshold is part of the immutable RankingProfile and ranking input hash.
 
 Scores use integer basis points from 0 through 10,000 (0.00 through 100.00). There are no implicit weights, score defaults, or inferred preferences. Duplicate property rules are invalid. A profile may contain at most 100 rules.
 
@@ -53,6 +54,8 @@ Coverage is reported separately:
 `coverage = round_half_up(sum(included_weight_i) / sum(configured_weight_i) × 10,000)`
 
 Coverage communicates how much of the configured scoring weight contributed to the score. It is not added to or multiplied by the score.
+
+A candidate is assigned a rank only when its coverage is greater than or equal to the profile's minimum coverage. Below the threshold, the candidate receives `BELOW_MINIMUM_COVERAGE`, retains its computed score and coverage for transparency, but has no rank and cannot displace a candidate with adequate coverage. The minimum is explicit in every RankingProfile; it is never inferred from the score or silently defaulted.
 
 - Under `EXCLUDE`, a missing property is omitted from both numerator and score denominator; its configured weight remains in the coverage denominator.
 - Under `SCORE`, the configured missing score contributes using the property's weight.
@@ -76,10 +79,11 @@ A RankingRun accepts candidate MatchingResults keyed by participant ID and valid
 - each role-assignment ID is unique in the run;
 - all candidates use the exact RequirementProfile ID/version named by the RankingProfile and the same canonical hash of its full content;
 - all candidates use the same matching rule-set version;
+- all candidate MatchingResults have the same `evaluationInstant` and the same matching-run `createdAt` instant, so results from different evaluation dates or matching batches cannot be mixed;
 - the participant key matches the participant pinned in the MatchingResult, and role-assignment IDs are unique;
 - every scored property exists in every eligible candidate result and is PREFERRED.
 
-The ranking input hash covers the RankingProfile ID/version, exact requirement-profile reference, all scoring rules, each participant's MatchingResult input snapshot hash, and the normalized MatchingResult eligibility/readiness/property outcomes actually consumed by ranking. This prevents a changed or substituted result from retaining the same RankingRun hash merely because its input hash field was reused. Candidate, property, and rule collections are normalized into stable order. Run ID and creation timestamp are metadata and do not change the input hash.
+The ranking input hash covers the RankingProfile ID/version, exact requirement-profile reference, all scoring rules, each participant's MatchingResult input snapshot hash, and the normalized MatchingResult eligibility/readiness/property outcomes actually consumed by ranking. This prevents a changed or substituted result from retaining the same RankingRun hash merely because its input hash field was reused. RequirementProfile property lists are sorted by property ID before hashing; property assignment lists and evidence/grant collections are likewise normalized. Candidate, property, and rule collections are normalized into stable order. Run ID and creation timestamp are metadata and do not change the input hash.
 
 The same RankingProfile and same set of MatchingResult input hashes must produce the same candidate scores, ranks, coverage, and input hash, regardless of input array order.
 
@@ -108,12 +112,15 @@ P2 must test:
 3. missing values are excluded from the denominator when configured;
 4. explicit missing scores are applied only when configured;
 5. PENDING and INELIGIBLE candidates are not ranked;
-6. only PREFERRED properties may be scored by the default engine;
-7. a candidate key cannot mislabel another participant's MatchingResult;
-8. a ranking profile cannot be applied to a different requirement-profile snapshot or divergent requirement content under the same ID/version;
-9. candidate input order does not change output ordering or hash;
-10. a changed MatchingResult output changes the RankingRun hash even if its input hash field is unchanged;
-11. invalid missing-score policy is rejected.
+6. candidates below minimum coverage retain score/coverage but receive no rank, including when the excluded outcome is UNVERIFIED or EVIDENCE_REJECTED;
+7. candidate results from different evaluation instants or matching creation batches are rejected;
+8. identical requirement profiles with different property list order produce the same canonical hash;
+9. only PREFERRED properties may be scored by the default engine;
+10. a candidate key cannot mislabel another participant's MatchingResult;
+11. a ranking profile cannot be applied to a different requirement-profile snapshot or divergent requirement content under the same ID/version;
+12. candidate input order does not change output ordering or hash;
+13. a changed MatchingResult output changes the RankingRun hash even if its input hash field is unchanged;
+14. invalid missing-score policy and invalid minimum-coverage threshold are rejected.
 
 ## 9. Boundary
 
