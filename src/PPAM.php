@@ -175,16 +175,17 @@ final readonly class DisclosureGrant
         if ($revokedAt !== null && new \DateTimeImmutable($revokedAt) < new \DateTimeImmutable($validFrom)) throw new DomainException('Disclosure grant cannot be revoked before it becomes valid.');
     }
 
-    public function permits(RoleAssignment $role, string $propertyId, string $instant): bool
+    public function permits(RoleAssignment $role, string $propertyId, string $evaluationInstant, string $runCreatedAt): bool
     {
         return $this->participantId === $role->participantId
             && $this->projectId === $role->projectId
             && ($this->roleAssignmentId === null || $this->roleAssignmentId === $role->roleAssignmentId)
             && in_array($propertyId, $this->propertyIds, true)
             && in_array(DisclosurePurpose::MATCHING, $this->purposes, true)
-            && new \DateTimeImmutable($this->validFrom) <= new \DateTimeImmutable($instant)
-            && ($this->validUntil === null || new \DateTimeImmutable($instant) < new \DateTimeImmutable($this->validUntil))
-            && ($this->revokedAt === null || new \DateTimeImmutable($instant) < new \DateTimeImmutable($this->revokedAt));
+            && new \DateTimeImmutable($this->validFrom) <= new \DateTimeImmutable($evaluationInstant)
+            && ($this->validUntil === null || new \DateTimeImmutable($evaluationInstant) < new \DateTimeImmutable($this->validUntil))
+            // Revocation is a wall-clock boundary for newly created runs, not a replayable evaluation-time input.
+            && ($this->revokedAt === null || new \DateTimeImmutable($runCreatedAt) < new \DateTimeImmutable($this->revokedAt));
     }
 }
 
@@ -211,6 +212,7 @@ final readonly class EvidenceRecord
         if (in_array($state, [EvidenceState::SUBMITTED, EvidenceState::PENDING_REVIEW, EvidenceState::VERIFIED, EvidenceState::REJECTED], true) && $submittedAt === null) throw new DomainException('Submitted evidence requires a submission timestamp.');
         if ($state === EvidenceState::VERIFIED || $state === EvidenceState::REJECTED) {
             if ($reviewedBy === null || $decisionAt === null) throw new DomainException('A final evidence decision requires reviewer and decision timestamp.');
+            if (hash_equals(trim($submittedBy), trim($reviewedBy))) throw new DomainException('Evidence submitter cannot review or decide their own evidence.');
         }
         if ($state === EvidenceState::REJECTED && ($reason === null || trim($reason) === '')) throw new DomainException('Rejected evidence requires a reason.');
         if ($state !== EvidenceState::NOT_SUBMITTED && $state !== EvidenceState::NOT_REQUIRED && ($immutableReference === null || $contentHash === null)) throw new DomainException('Submitted evidence must have an immutable reference and content hash.');
@@ -289,7 +291,7 @@ final readonly class MatchingInput
             if (!in_array($assignment->propertyId, $requestedIds, true)) throw new DomainException('Projection contains a property not requested by the requirement profile.');
             if ($assignment->participantId !== $roleAssignment->participantId || ($expectedContexts[$assignment->contextType->value] ?? null) !== $assignment->contextId) throw new DomainException('Projected assignment is outside the role assignment scope.');
             $permitted = false;
-            foreach ($disclosureSnapshot->grants as $grant) if ($grant->permits($roleAssignment, $assignment->propertyId, $evaluationInstant)) { $permitted = true; break; }
+            foreach ($disclosureSnapshot->grants as $grant) if ($grant->permits($roleAssignment, $assignment->propertyId, $evaluationInstant, $createdAt)) { $permitted = true; break; }
             if (!$permitted) throw new DomainException('Undisclosed assignment cannot enter the matching engine projection.');
             $projectedAssignments[$assignment->assignmentId . ':' . $assignment->revision] = $assignment;
         }
@@ -298,13 +300,18 @@ final readonly class MatchingInput
         foreach ($evidenceRecords as $record) {
             $assignment = $projectedAssignments[$record->assignmentId . ':' . $record->assignmentRevision] ?? null;
             if ($assignment === null || $assignment->propertyId !== $record->propertyId) throw new DomainException('Evidence snapshot contains an item outside the authorized assignment projection.');
+            if (in_array($record->state, [EvidenceState::VERIFIED, EvidenceState::REJECTED], true)
+                && $record->reviewedBy !== null
+                && hash_equals($assignment->participantId, trim($record->reviewedBy))) {
+                throw new DomainException('The participant whose property is evidenced cannot review or decide that evidence, even when another actor submitted it.');
+            }
             $policy = $requirementsById[$record->propertyId] ?? null;
             if ($policy === null || !$policy->evidenceRequired || $record->state === EvidenceState::NOT_REQUIRED) throw new DomainException('Evidence snapshot contains a record not permitted by the effective evidence policy.');
         }
         $expectedGrantRefs = [];
         foreach ($disclosureSnapshot->grants as $grant) {
             foreach ($requestedIds as $propertyId) {
-                if ($grant->permits($roleAssignment, $propertyId, $evaluationInstant)) {
+                if ($grant->permits($roleAssignment, $propertyId, $evaluationInstant, $createdAt)) {
                     $expectedGrantRefs[$grant->grantId . ':' . $grant->revision] = ['id' => $grant->grantId, 'revision' => $grant->revision];
                     break;
                 }
@@ -334,10 +341,15 @@ final class CanonicalJson
     {
         if ($value instanceof \BackedEnum) return $value->value;
         if ($value instanceof \DateTimeInterface) return $value->format(DATE_ATOM);
+        if (is_float($value) && is_finite($value) && floor($value) === $value) return (int) $value;
         if (is_object($value)) {
             $result = [];
             foreach ((new \ReflectionObject($value))->getProperties() as $property) {
-                if (!$property->isStatic() && $property->isInitialized($value)) $result[$property->getName()] = self::normalize($property->getValue($value));
+                if (!$property->isStatic() && $property->isInitialized($value)) {
+                    $normalized = self::normalize($property->getValue($value));
+                    if ($property->getName() === 'value' && is_array($normalized) && array_is_list($normalized) && array_reduce($normalized, static fn(bool $ok, mixed $item): bool => $ok && is_string($item), true)) sort($normalized, SORT_STRING);
+                    $result[$property->getName()] = $normalized;
+                }
             }
             ksort($result);
             return $result;
@@ -345,7 +357,10 @@ final class CanonicalJson
         if (is_array($value)) {
             if (array_is_list($value)) return array_map(self::normalize(...), $value);
             $result = [];
-            foreach ($value as $key => $item) $result[$key] = self::normalize($item);
+            foreach ($value as $key => $item) {
+                if ($key === 'values' && is_array($item) && array_is_list($item) && array_reduce($item, static fn(bool $ok, mixed $entry): bool => $ok && is_string($entry), true)) sort($item, SORT_STRING);
+                $result[$key] = self::normalize($item);
+            }
             ksort($result);
             return $result;
         }
@@ -362,7 +377,7 @@ final readonly class Resolution
 final class DisclosureProjector
 {
     /** @param list<ProfileSnapshot> $profiles @param list<string> $requestedPropertyIds */
-    public function project(RoleAssignment $role, array $profiles, DisclosureSnapshot $disclosure, array $requestedPropertyIds, string $evaluationInstant): ProfileProjection
+    public function project(RoleAssignment $role, array $profiles, DisclosureSnapshot $disclosure, array $requestedPropertyIds, string $evaluationInstant, string $runCreatedAt): ProfileProjection
     {
         $expected = [
             ContextType::ROLE->value => $role->roleAssignmentId,
@@ -380,7 +395,7 @@ final class DisclosureProjector
             $profileRefs[$key] = ['id' => $profile->profileId, 'version' => $profile->version];
         }
         foreach ($requestedPropertyIds as $propertyId) {
-            $validGrants = array_values(array_filter($disclosure->grants, static fn(DisclosureGrant $grant): bool => $grant->permits($role, $propertyId, $evaluationInstant)));
+            $validGrants = array_values(array_filter($disclosure->grants, static fn(DisclosureGrant $grant): bool => $grant->permits($role, $propertyId, $evaluationInstant, $runCreatedAt)));
             if ($validGrants === []) continue;
             foreach ($validGrants as $grant) $grantRefs[$grant->grantId . ':' . $grant->revision] = ['id' => $grant->grantId, 'revision' => $grant->revision];
             foreach ($profiles as $profile) foreach ($profile->assignments as $assignment) if ($assignment->propertyId === $propertyId) $assignments[] = $assignment;
@@ -450,7 +465,7 @@ final readonly class PropertyMatchResult implements \JsonSerializable
         public array $reasonCodes,
         public string $explanation,
         public array $provenance,
-        public ?array $evidenceDecision,
+        private ?array $evidenceDecision,
     ) {}
 
     public function jsonSerialize(): array { return $this->toArray(); }
@@ -472,7 +487,6 @@ final readonly class PropertyMatchResult implements \JsonSerializable
             'reasonCodes' => $this->reasonCodes,
             'explanation' => $this->explanation,
             'provenance' => $this->provenance,
-            'evidenceDecision' => $this->evidenceDecision,
         ];
     }
 }
@@ -534,9 +548,12 @@ final class MatchingEngine
             elseif ($resolution->assignment === null) $result = $this->nonValueResult($requirement, PropertyOutcome::UNKNOWN, 'VALUE_UNKNOWN', 'No applicable disclosed value is available.');
             else {
                 $assignment = $resolution->assignment;
-                if ($assignment->definitionVersion !== $definition->version) throw new DomainException("PropertyDefinition version mismatch for {$definition->code}: assignment {$assignment->definitionVersion}, requirement {$definition->version}.");
-                $this->validateValue($definition, $assignment->value);
-                $result = $this->evaluateAssignment($requirement, $assignment, $input);
+                if ($assignment->definitionVersion !== $definition->version) {
+                    $result = $this->definitionVersionMismatchResult($requirement);
+                } else {
+                    $this->validateValue($definition, $assignment->value);
+                    $result = $this->evaluateAssignment($requirement, $assignment, $input);
+                }
             }
             $results[] = $result;
             [$eligibility, $readiness] = $this->aggregate($eligibility, $readiness, $requirement, $result);
@@ -611,6 +628,29 @@ final class MatchingEngine
         if ($requirement->level === RequirementLevel::MANDATORY) $eligibilityImpact = $outcome === PropertyOutcome::CONFLICT ? GateConsequence::PENDING->value : $requirement->missingEligibility->value;
         if ($requirement->level === RequirementLevel::CONTRACTUAL) $readinessImpact = AgreementReadiness::BLOCKED->value;
         return new PropertyMatchResult($requirement->definition->propertyId, $requirement->definition->code, $requirement->definition->version, $requirement->level, $outcome, null, 'NOT_PROVIDED', $requirement->evidenceRequired ? EvidenceState::NOT_SUBMITTED : EvidenceState::NOT_REQUIRED, null, $eligibilityImpact, $readinessImpact, [$reason], $explanation, [], null);
+    }
+
+    private function definitionVersionMismatchResult(RequirementProperty $requirement): PropertyMatchResult
+    {
+        $eligibilityImpact = $requirement->level === RequirementLevel::MANDATORY ? GateConsequence::PENDING->value : null;
+        $readinessImpact = $requirement->level === RequirementLevel::CONTRACTUAL ? AgreementReadiness::PENDING->value : null;
+        return new PropertyMatchResult(
+            $requirement->definition->propertyId,
+            $requirement->definition->code,
+            $requirement->definition->version,
+            $requirement->level,
+            PropertyOutcome::UNKNOWN,
+            null,
+            'NOT_PROVIDED',
+            $requirement->evidenceRequired ? EvidenceState::NOT_SUBMITTED : EvidenceState::NOT_REQUIRED,
+            null,
+            $eligibilityImpact,
+            $readinessImpact,
+            ['PROPERTY_DEFINITION_VERSION_MISMATCH'],
+            'The disclosed value references an incompatible property definition version and was excluded from comparison. A catalog version mismatch is an unresolved assessment, not proof that the participant failed the requirement.',
+            [],
+            null,
+        );
     }
 
     private function aggregate(Eligibility $eligibility, AgreementReadiness $readiness, RequirementProperty $requirement, PropertyMatchResult $result): array

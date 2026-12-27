@@ -104,16 +104,18 @@ function candidateFixture(string $candidate): array
     return ['role' => $role, 'profiles' => $profiles, 'evidence' => $evidence, 'disclosure' => new DisclosureSnapshot('disclosure-' . $candidate . '-v1', [$grant])];
 }
 
-function matchingInput(string $candidate, ?array $override = null, string $runId = 'run-1'): PPAM\MatchingInput
+function matchingInput(string $candidate, ?array $override = null, string $runId = 'run-1', ?string $createdAt = null, ?string $evaluationInstant = null): PPAM\MatchingInput
 {
     $f = $override ?? candidateFixture($candidate);
+    $createdAt ??= CREATED_AT;
+    $evaluationInstant ??= EVALUATION_INSTANT;
     $req = $f['requirements'] ?? requirements();
     $ids = array_map(static fn(RequirementProperty $p): string => $p->definition->propertyId, $req->properties);
-    $projection = (new DisclosureProjector())->project($f['role'], $f['profiles'], $f['disclosure'], $ids, EVALUATION_INSTANT);
+    $projection = (new DisclosureProjector())->project($f['role'], $f['profiles'], $f['disclosure'], $ids, $evaluationInstant, $createdAt);
     $visible = [];
     foreach ($projection->assignments as $a) $visible[$a->assignmentId . ':' . $a->revision] = true;
     $evidence = array_values(array_filter($f['evidence'], static fn(EvidenceRecord $e): bool => isset($visible[$e->assignmentId . ':' . $e->assignmentRevision])));
-    return new PPAM\MatchingInput($runId, CREATED_AT, EVALUATION_INSTANT, $req, $f['role'], $projection, $f['disclosure'], $evidence);
+    return new PPAM\MatchingInput($runId, $createdAt, $evaluationInstant, $req, $f['role'], $projection, $f['disclosure'], $evidence);
 }
 
 $tests = [];
@@ -158,8 +160,11 @@ $test('P1-MATCH-004 rejected evidence retains reviewer and reason', function () 
     $f['evidence'] = [new EvidenceRecord('evidence-b-availability', 2, 'b-avail-project', 1, 'prop-availability', EvidenceState::REJECTED, 'evidence://candidate-b/availability/v2', str_repeat('c', 64), 'candidate-B', '2026-12-01T00:00:00Z', 'reviewer-9', '2026-12-02T00:00:00Z', 'Document does not establish weekly hours', 'availability-check-v1')];
     $r = $engine->match(matchingInput('candidate-B', $f, 'rejected'));
     $a = $get($r, 'WEEKLY_AVAILABILITY');
-    $assert($a->outcome === PropertyOutcome::EVIDENCE_REJECTED && $a->evidenceDecision['reviewedBy'] === 'reviewer-9');
-    $assert($a->evidenceDecision['reason'] === 'Document does not establish weekly hours' && $r->eligibility === Eligibility::PENDING);
+    $assert($a->outcome === PropertyOutcome::EVIDENCE_REJECTED && $a->evidenceState === EvidenceState::REJECTED);
+    $json = json_encode($r, JSON_THROW_ON_ERROR);
+    $assert(!str_contains($json, 'evidenceDecision') && !str_contains($json, 'reviewer-9'));
+    $assert(!str_contains($json, 'Document does not establish weekly hours') && !str_contains($json, 'evidence://candidate-b/availability/v2'));
+    $assert(!str_contains($json, str_repeat('c', 64)) && $r->eligibility === Eligibility::PENDING);
 });
 
 $test('P1-MATCH-005 hidden property is absent from projection and public result', function () use ($engine, $assert, $get): void {
@@ -196,13 +201,15 @@ $test('P1-MATCH-008 matching readiness is not party agreement', function () use 
     $assert(!isset($r->toArray()['agreementState']) && !isset($r->toArray()['agreementDraft']));
 });
 
-$test('definition version mismatch is rejected', function () use ($engine, $assert): void {
+$test('definition version mismatch isolates one property instead of aborting the run', function () use ($engine, $assert, $get): void {
     $f = candidateFixture('candidate-A'); $p = $f['profiles'][0]; $items = [];
     foreach ($p->assignments as $a) $items[] = $a->assignmentId === 'a-exp'
         ? new PropertyAssignment('a-exp', 1, 'candidate-A', 'prop-experience', 2, 5, ContextType::PARTICIPANT, 'candidate-A', '2026-01-01T00:00:00Z', null) : $a;
     $f['profiles'][0] = new ProfileSnapshot($p->profileId, 2, ContextType::PARTICIPANT, 'candidate-A', 'candidate-A', $items);
-    try { $engine->match(matchingInput('candidate-A', $f)); } catch (DomainException) { return; }
-    throw new RuntimeException('Expected definition mismatch.');
+    $r = $engine->match(matchingInput('candidate-A', $f));
+    $assert($get($r, 'EXPERIENCE_YEARS')->outcome === PropertyOutcome::UNKNOWN);
+    $assert($get($r, 'EXPERIENCE_YEARS')->reasonCodes === ['PROPERTY_DEFINITION_VERSION_MISMATCH']);
+    $assert($get($r, 'REQUESTED_RATE')->outcome === PropertyOutcome::MATCH && $r->eligibility === Eligibility::PENDING);
 });
 
 $test('revoked disclosure grant excludes the profile values', function () use ($engine, $assert, $get): void {
@@ -210,6 +217,75 @@ $test('revoked disclosure grant excludes the profile values', function () use ($
     $f['disclosure'] = new DisclosureSnapshot('revoked', [new DisclosureGrant($g->grantId, 2, $g->participantId, $g->projectId, null, $g->propertyIds, $g->purposes, $g->validFrom, $g->validUntil, $g->grantor, '2026-12-01T00:00:00Z')]);
     $r = $engine->match(matchingInput('candidate-A', $f));
     $assert($get($r, 'EXPERIENCE_YEARS')->outcome === PropertyOutcome::UNKNOWN && $r->eligibility === Eligibility::PENDING);
+});
+
+$test('revocation blocks a run created after revocation even with an earlier evaluation instant', function () use ($engine, $assert, $get): void {
+    $f = candidateFixture('candidate-A'); $g = $f['disclosure']->grants[0];
+    $f['disclosure'] = new DisclosureSnapshot('revoked-before-run', [
+        new DisclosureGrant($g->grantId, 2, $g->participantId, $g->projectId, null, $g->propertyIds, $g->purposes, $g->validFrom, $g->validUntil, $g->grantor, '2026-12-01T00:00:00Z')
+    ]);
+    $r = $engine->match(matchingInput('candidate-A', $f, 'replay-after-revocation', '2026-12-02T00:00:00Z', '2026-11-30T12:00:00Z'));
+    $assert($get($r, 'EXPERIENCE_YEARS')->outcome === PropertyOutcome::UNKNOWN && $r->eligibility === Eligibility::PENDING);
+});
+
+$test('evidence submitter cannot approve their own evidence', function () use ($assert): void {
+    try {
+        new EvidenceRecord('self-approved', 1, 'a-avail-role', 1, 'prop-availability', EvidenceState::VERIFIED, 'evidence://candidate-a/self', str_repeat('e', 64), 'candidate-A', '2026-01-02T00:00:00Z', 'candidate-A', '2026-01-03T00:00:00Z');
+    } catch (DomainException) { return; }
+    throw new RuntimeException('Expected self-review to be rejected.');
+});
+
+$test('participant cannot review own property evidence submitted by an intermediary', function () use ($assert): void {
+    $base = matchingInput('candidate-A');
+    $evidence = [new EvidenceRecord(
+        'intermediary-submitted-evidence', 1, 'a-avail-role', 1, 'prop-availability',
+        EvidenceState::VERIFIED, 'evidence://candidate-a/intermediary', str_repeat('f', 64),
+        'project-coordinator', '2026-01-02T00:00:00Z', 'candidate-A', '2026-01-03T00:00:00Z'
+    )];
+    try {
+        new PPAM\MatchingInput($base->runId, $base->createdAt, $base->evaluationInstant, $base->requirements, $base->roleAssignment, $base->projection, $base->disclosureSnapshot, $evidence);
+    } catch (DomainException) { return; }
+    throw new RuntimeException('Expected participant self-review to be rejected even when an intermediary submitted the evidence.');
+});
+
+$test('definition version mismatch stays PENDING when ordinary missing-value policy is FAIL', function () use ($engine, $assert, $get): void {
+    $f = candidateFixture('candidate-A'); $p = $f['profiles'][0]; $items = [];
+    foreach ($p->assignments as $a) $items[] = $a->assignmentId === 'a-exp'
+        ? new PropertyAssignment('a-exp', 1, 'candidate-A', 'prop-experience', 2, 5, ContextType::PARTICIPANT, 'candidate-A', '2026-01-01T00:00:00Z', null) : $a;
+    $f['profiles'][0] = new ProfileSnapshot($p->profileId, 2, ContextType::PARTICIPANT, 'candidate-A', 'candidate-A', $items);
+    $baseRequirements = requirements(); $properties = [];
+    foreach ($baseRequirements->properties as $property) {
+        $properties[] = $property->definition->code === 'EXPERIENCE_YEARS'
+            ? new RequirementProperty($property->definition, $property->level, $property->comparator, $property->constraint, $property->evidenceRequired, $property->negotiable, GateConsequence::FAIL, $property->unverifiedEligibility, $property->rejectedEligibility)
+            : $property;
+    }
+    $f['requirements'] = new RequirementProfile($baseRequirements->profileId, $baseRequirements->version, $baseRequirements->projectId, $baseRequirements->roleTemplateId, $baseRequirements->roleTemplateVersion, $properties);
+    $r = $engine->match(matchingInput('candidate-A', $f));
+    $experience = $get($r, 'EXPERIENCE_YEARS');
+    $assert($experience->outcome === PropertyOutcome::UNKNOWN && $experience->eligibilityImpact === 'PENDING');
+    $assert($r->eligibility === Eligibility::PENDING, 'A catalog version mismatch must not make a participant INELIGIBLE.');
+});
+
+$test('set member order does not change the canonical input hash', function () use ($engine, $assert): void {
+    $original = $engine->match(matchingInput('candidate-A'));
+    $f = candidateFixture('candidate-A'); $p = $f['profiles'][1]; $items = [];
+    foreach ($p->assignments as $a) $items[] = $a->assignmentId === 'a-stack-project'
+        ? new PropertyAssignment($a->assignmentId, $a->revision, $a->participantId, $a->propertyId, $a->definitionVersion, array_reverse($a->value), $a->contextType, $a->contextId, $a->validFrom, $a->validUntil, $a->status, $a->sourceType, $a->sourceReference, $a->declaredBy, $a->declaredAt)
+        : $a;
+    $f['profiles'][1] = new ProfileSnapshot($p->profileId, $p->version, ContextType::PROJECT, 'candidate-A', PROJECT_ID, $items);
+    $reordered = $engine->match(matchingInput('candidate-A', $f, 'set-reordered'));
+    $assert($original->inputSnapshotHash === $reordered->inputSnapshotHash);
+});
+
+$test('integral DECIMAL values 5 and 5.0 have the same canonical hash', function () use ($engine, $assert): void {
+    $original = $engine->match(matchingInput('candidate-A'));
+    $f = candidateFixture('candidate-A'); $p = $f['profiles'][0]; $items = [];
+    foreach ($p->assignments as $a) $items[] = $a->assignmentId === 'a-exp'
+        ? new PropertyAssignment($a->assignmentId, $a->revision, $a->participantId, $a->propertyId, $a->definitionVersion, 5.0, $a->contextType, $a->contextId, $a->validFrom, $a->validUntil, $a->status, $a->sourceType, $a->sourceReference, $a->declaredBy, $a->declaredAt)
+        : $a;
+    $f['profiles'][0] = new ProfileSnapshot($p->profileId, $p->version, ContextType::PARTICIPANT, 'candidate-A', 'candidate-A', $items);
+    $decimal = $engine->match(matchingInput('candidate-A', $f, 'decimal-float'));
+    $assert($original->inputSnapshotHash === $decimal->inputSnapshotHash);
 });
 
 $test('expired role value falls back to project value', function () use ($assert): void {
@@ -249,7 +325,7 @@ $test('role-specific grant does not disclose another role', function () use ($as
     $f = candidateFixture('candidate-A'); $role = new RoleAssignment('other-role', PROJECT_ID, 'candidate-A', ROLE_TEMPLATE_ID, 1);
     $grant = new DisclosureGrant('role-only', 1, 'candidate-A', PROJECT_ID, $f['role']->roleAssignmentId, ['prop-experience'], [DisclosurePurpose::MATCHING], '2026-01-01T00:00:00Z', null, 'candidate-A');
     $profiles = [$f['profiles'][0], $f['profiles'][1], new ProfileSnapshot('other-role-profile', 1, ContextType::ROLE, 'candidate-A', 'other-role', [])];
-    $projection = (new DisclosureProjector())->project($role, $profiles, new DisclosureSnapshot('role-only-snapshot', [$grant]), ['prop-experience'], EVALUATION_INSTANT);
+    $projection = (new DisclosureProjector())->project($role, $profiles, new DisclosureSnapshot('role-only-snapshot', [$grant]), ['prop-experience'], EVALUATION_INSTANT, CREATED_AT);
     $assert($projection->assignments === []);
 });
 

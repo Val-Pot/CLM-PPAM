@@ -3,10 +3,14 @@ name: PPAM P1 CI
 on:
   push:
     branches:
+      - main
       - feat/p1-profile-resolution-matching
+      - fix/p1-trust-boundaries
   pull_request:
     branches:
+      - main
       - docs/ppam-p0-review-remediation
+      - feat/p1-profile-resolution-matching
 
 permissions:
   contents: read
