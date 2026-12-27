@@ -385,7 +385,7 @@ $test('missing contractual value blocks readiness but not eligibility', function
 });
 
 
-$test('P2 ranking orders eligible candidates by explicit weighted score', function () use ($assert): void {
+$test('P2-RANK-001 P2 ranking orders eligible candidates by explicit weighted score', function () use ($assert): void {
     $results = rankingResults(['PHP']);
     $profile = new RankingProfile('ranking-stack-v1', 1, 'requirements-backend-v1', 1, [
         new PropertyScoreRule('prop-stack', 3, 10000, 2500, MissingScoreTreatment::EXCLUDE)
@@ -398,7 +398,7 @@ $test('P2 ranking orders eligible candidates by explicit weighted score', functi
     $assert($a->contributions[0]->treatment === 'MATCH_SCORE' && $b->contributions[0]->treatment === 'MISMATCH_SCORE');
 });
 
-$test('P2 equal scores remain tied with competition ranking', function () use ($assert): void {
+$test('P2-RANK-002 P2 equal scores remain tied with competition ranking', function () use ($assert): void {
     $results = rankingResults(['PHP', 'Python']);
     $profile = new RankingProfile('ranking-tie-v1', 1, 'requirements-backend-v1', 1, [
         new PropertyScoreRule('prop-stack', 7, 8750, 1000, MissingScoreTreatment::EXCLUDE)
@@ -409,7 +409,7 @@ $test('P2 equal scores remain tied with competition ranking', function () use ($
     $assert($ranked->candidates[0]->scoreBasisPoints === 8750 && $ranked->candidates[1]->scoreBasisPoints === 8750);
 });
 
-$test('P2 missing preferred value is excluded from denominator when configured', function () use ($assert): void {
+$test('P2-RANK-003 P2 missing preferred value is excluded from denominator when configured', function () use ($assert): void {
     $results = rankingResults(['PHP', 'Python'], true);
     $profile = new RankingProfile('ranking-missing-exclude-v1', 1, 'requirements-backend-v1', 1, [
         new PropertyScoreRule('prop-stack', 4, 10000, 0, MissingScoreTreatment::EXCLUDE)
@@ -421,7 +421,7 @@ $test('P2 missing preferred value is excluded from denominator when configured',
     $assert($candidateB->contributions[0]->treatment === 'EXCLUDED_FROM_DENOMINATOR');
 });
 
-$test('P2 missing preferred value receives only its explicitly configured score', function () use ($assert): void {
+$test('P2-RANK-004 P2 missing preferred value receives only its explicitly configured score', function () use ($assert): void {
     $results = rankingResults(['PHP', 'Python'], true);
     $profile = new RankingProfile('ranking-missing-score-v1', 1, 'requirements-backend-v1', 1, [
         new PropertyScoreRule('prop-stack', 4, 10000, 0, MissingScoreTreatment::SCORE, 3500)
@@ -432,7 +432,7 @@ $test('P2 missing preferred value receives only its explicitly configured score'
     $assert($candidateB->coverageBasisPoints === 10000 && $candidateB->contributions[0]->treatment === 'EXPLICIT_MISSING_SCORE');
 });
 
-$test('P2 pending candidates are not ranked', function () use ($assert, $engine): void {
+$test('P2-RANK-005 P2 pending candidates are not ranked', function () use ($assert, $engine): void {
     $a = $engine->match(matchingInput('candidate-A'));
     $pending = $engine->match(matchingInput('candidate-B'));
     $profile = new RankingProfile('ranking-pending-v1', 1, 'requirements-backend-v1', 1, [
@@ -446,7 +446,7 @@ $test('P2 pending candidates are not ranked', function () use ($assert, $engine)
     $assert($ranked->candidates[1]->participantId === 'candidate-B' && $ranked->candidates[1]->status === RankingStatus::PENDING && $ranked->candidates[1]->rank === null);
 });
 
-$test('P2 ineligible candidates are not ranked', function () use ($assert, $engine): void {
+$test('P2-RANK-006 P2 ineligible candidates are not ranked', function () use ($assert, $engine): void {
     $a = $engine->match(matchingInput('candidate-A'));
     $f = candidateFixture('candidate-B'); $p = $f['profiles'][0]; $items = [];
     foreach ($p->assignments as $assignment) $items[] = $assignment->assignmentId === 'b-exp'
@@ -465,7 +465,7 @@ $test('P2 ineligible candidates are not ranked', function () use ($assert, $engi
     $assert($ranked->candidates[1]->participantId === 'candidate-B' && $ranked->candidates[1]->status === RankingStatus::NOT_ELIGIBLE && $ranked->candidates[1]->rank === null);
 });
 
-$test('P2 ranking refuses to score non-PREFERRED properties by default', function () use ($assert, $engine): void {
+$test('P2-RANK-007 P2 ranking refuses to score non-PREFERRED properties by default', function () use ($assert, $engine): void {
     $result = $engine->match(matchingInput('candidate-A'));
     $profile = new RankingProfile('ranking-invalid-level-v1', 1, 'requirements-backend-v1', 1, [
         new PropertyScoreRule('prop-experience', 1, 10000, 0, MissingScoreTreatment::EXCLUDE)
@@ -476,7 +476,7 @@ $test('P2 ranking refuses to score non-PREFERRED properties by default', functio
     throw new RuntimeException('Expected ranking to reject a non-PREFERRED scoring rule.');
 });
 
-$test('P2 ranking requires matching runs pinned to the same requirement profile', function () use ($assert, $engine): void {
+$test('P2-RANK-008 P2 ranking requires matching runs pinned to the same requirement profile', function () use ($assert, $engine): void {
     $result = $engine->match(matchingInput('candidate-A'));
     $profile = new RankingProfile('ranking-wrong-requirement-v1', 1, 'another-requirement-profile', 1, [
         new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::EXCLUDE)
@@ -487,7 +487,7 @@ $test('P2 ranking requires matching runs pinned to the same requirement profile'
     throw new RuntimeException('Expected mismatched requirement profile to be rejected.');
 });
 
-$test('P2 ranking hash and ordering are independent of candidate input order', function () use ($assert): void {
+$test('P2-RANK-009 P2 ranking hash and ordering are independent of candidate input order', function () use ($assert): void {
     $results = rankingResults(['PHP', 'Python']);
     $profile = new RankingProfile('ranking-stable-v1', 1, 'requirements-backend-v1', 1, [
         new PropertyScoreRule('prop-stack', 2, 8000, 1000, MissingScoreTreatment::EXCLUDE)
@@ -500,7 +500,7 @@ $test('P2 ranking hash and ordering are independent of candidate input order', f
     $assert(array_map(static fn($candidate): string => $candidate->participantId, $second->candidates) === ['candidate-A', 'candidate-B']);
 });
 
-$test('P2 ranking rejects a candidate key that differs from the pinned participant', function () use ($assert): void {
+$test('P2-RANK-010 P2 ranking rejects a candidate key that differs from the pinned participant', function () use ($assert): void {
     $results = rankingResults(['PHP', 'Python']);
     $profile = new RankingProfile('ranking-identity-v1', 1, 'requirements-backend-v1', 1, [
         new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::EXCLUDE)
@@ -511,7 +511,7 @@ $test('P2 ranking rejects a candidate key that differs from the pinned participa
     throw new RuntimeException('Expected participant identity mismatch to be rejected.');
 });
 
-$test('P2 score rule validates explicit missing treatment', function () use ($assert): void {
+$test('P2-RANK-011 P2 score rule validates explicit missing treatment', function () use ($assert): void {
     try {
         new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::SCORE);
     } catch (DomainException) { return; }
@@ -527,8 +527,8 @@ foreach ($tests as $name => $fn) {
 }
 $e = new MatchingEngine();
 $hashes = ['candidate-A' => $e->match(matchingInput('candidate-A', null, 'report-A'))->inputSnapshotHash, 'candidate-B' => $e->match(matchingInput('candidate-B', null, 'report-B'))->inputSnapshotHash];
-$report = ['suite' => 'PPAM P1 acceptance and boundary tests', 'suiteVersion' => 'P1-fixtures-v1', 'commitSha' => getenv('PPAM_COMMIT_SHA') ?: (getenv('GITHUB_SHA') ?: 'local'), 'phpVersion' => PHP_VERSION, 'evaluationInstant' => EVALUATION_INSTANT, 'passed' => $passed, 'failed' => $failed, 'skipped' => 0, 'durationMs' => array_sum(array_column($reports, 'durationMs')), 'baselineInputSnapshotHashes' => $hashes, 'scenarios' => $reports];
+$report = ['suite' => 'PPAM P1/P2 acceptance and boundary tests', 'suiteVersion' => 'P2-ranking-v1', 'commitSha' => getenv('PPAM_COMMIT_SHA') ?: (getenv('GITHUB_SHA') ?: 'local'), 'phpVersion' => PHP_VERSION, 'evaluationInstant' => EVALUATION_INSTANT, 'passed' => $passed, 'failed' => $failed, 'skipped' => 0, 'durationMs' => array_sum(array_column($reports, 'durationMs')), 'baselineInputSnapshotHashes' => $hashes, 'scenarios' => $reports];
 @mkdir(__DIR__ . '/../build', 0775, true);
-file_put_contents(__DIR__ . '/../build/ppam-p1-test-report.json', json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+file_put_contents(__DIR__ . '/../build/ppam-test-report.json', json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
 echo "\nResult: {$passed} passed, {$failed} failed\nReport: build/ppam-p1-test-report.json\n";
 exit($failed === 0 ? 0 : 1);
