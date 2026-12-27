@@ -63,7 +63,30 @@ CLM ACL is not assumed to be a complete PPAM permission model. A valid CLM `Acto
 
 The MCP host is Python and the PPAM domain core is PHP. The integration requires one narrow, versioned internal application contract.
 
-The physical bridge (in-process, local process, or internal service) is deliberately **not selected here**. It must be chosen against the actual deployment topology, process lifecycle, failure handling and security model. It must not be guessed by introducing a new public HTTP service or another MCP server.
+### Deployment decision
+
+The initial deployment target is **a separate PHP 8.2 container on the same Docker Compose host as CLM**, not PHP code embedded in the Python container and not a separately managed server.
+
+This follows the current CLM server-pilot deployment scaffold:
+- CLM runs as a Python container;
+- Caddy is the public reverse proxy;
+- Docker Compose provides the deployment boundary and internal bridge network.
+
+For PPAM, the target topology is:
+- add a dedicated PHP 8.2 service/container to the same Compose project;
+- attach CLM and PPAM to a dedicated private Docker network shared only by those two services;
+- keep Caddy outside that PPAM-only network;
+- publish no PPAM host port and add no public Caddy route;
+- let the Python adapter call the fixed PPAM application endpoint by its internal Compose service name;
+- keep PPAM storage and credentials separate from CLM storage and credentials.
+
+The first bridge transport is therefore **private HTTP with versioned JSON DTOs over the dedicated Docker network**. This is service-to-service traffic, not a public PPAM API and not another MCP endpoint. The PPAM service must also authenticate the CLM caller with a dedicated secret (or a later approved stronger workload-identity mechanism); network membership alone is not authentication. Secrets must be injected at deployment and must not be committed.
+
+The Python adapter forwards only server-derived verified external identity (issuer, subject) and correlation metadata. PPAM resolves that identity to its own actor/principal records and applies its own authorization. It must not treat a client-supplied actor ID, CLM role, or raw MCP argument as trusted identity.
+
+The internal endpoint must enforce request-size limits, strict DTO validation, bounded timeouts, safe error mapping and health reporting. Mutating calls require idempotency keys. Automatic retries of mutations are forbidden unless the same idempotency key is reused. The PPAM container has no CLM database credentials and no direct access to CLM tables.
+
+This decision selects the deployment shape and transport for the first implementation. It does not claim that the current pilot scaffold is already a production deployment; the actual host configuration must be checked before rollout.
 
 The contract must have these properties:
 1. Versioned request and response envelopes.
@@ -107,7 +130,8 @@ Tool contracts must be reviewed individually. In particular, profile resolution,
 
 ### P6.1 — Contract and bridge design
 - Approve the operation schemas, bounded DTOs and error taxonomy.
-- Inspect the actual CLM deployment composition and select the internal Python-to-PHP bridge.
+- **Selected for the first deployment:** separate PHP 8.2 container on the same Docker Compose host; private HTTP/JSON over a dedicated CLM↔PPAM network; no published PPAM port.
+- Before rollout, verify the actual host's Compose deployment, network names, secret injection and storage mounts against this design.
 - Define the trusted identity mapping from CLM external identity / ActorContext to PPAM actor and principal identities.
 - Define PPAM authorization policy and its authoritative data source.
 - Define persistence and transaction boundaries for PPAM state.
