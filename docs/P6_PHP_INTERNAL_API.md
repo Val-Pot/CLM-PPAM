@@ -1,0 +1,186 @@
+# P6 — Internal Python-to-PHP Application API v1
+
+**Status:** Contract for the first CI integration; not a production API.
+**Caller:** Python adapter inside the existing CLM application container.
+**Receiver:** Separate PHP 8.2 PPAM service/container on the same Docker Compose host.
+**Transport:** Private HTTP/JSON on a dedicated CLM↔PPAM Docker network.
+**Non-goal:** MCP transport, public API, CLM database access, or CLM economic operations.
+
+## 1. Deployment boundary
+
+The initial service name is `ppam`; the internal base URL is `http://ppam:8080/internal/v1`.
+
+Deployment requirements:
+
+- CLM and PPAM join a dedicated private network such as `ppam-internal`.
+- Caddy and all other public-facing services do not join that network.
+- The PPAM service has no host-published port and no public reverse-proxy route.
+- The PPAM service has its own process, filesystem/runtime boundary, configuration and future persistence.
+- The PPAM container receives no CLM database credentials and cannot connect to the CLM database by application design.
+- The service-to-service credential is injected as a deployment secret. It is not stored in Git or passed to MCP clients.
+- Network membership is not considered authentication. PPAM validates the dedicated service credential on every request.
+- The actual host Compose configuration must be checked before rollout; the repository's server-pilot files are a deployment scaffold, not proof of the live host state.
+
+The Python adapter never forwards the user's bearer token to PHP. It forwards a verified external identity assertion obtained from the authenticated request context.
+
+## 2. HTTP security and common envelope
+
+Every request:
+
+- Uses HTTPS only if traffic ever leaves the same-host private network. The initial same-host Docker bridge may use HTTP because it is not published; service authentication remains mandatory.
+- Sends `Authorization: Bearer <CLM_PPAM_SERVICE_TOKEN>`.
+- Sends `Content-Type: application/json` and a unique `X-Request-ID`.
+- Uses a strict request body limit and operation-specific DTO validation.
+- Is rejected if the service credential is missing, invalid or duplicated.
+- Does not accept actor IDs, principal IDs, roles, authority grants, timestamps, evidence decisions, MatchingResults or draft inclusion decisions as trusted client input.
+
+Common JSON request envelope:
+
+```json
+{
+  "schema_version": "1",
+  "request_id": "opaque-correlation-id",
+  "idempotency_key": "opaque-command-key",
+  "verified_identity": {
+    "issuer": "https://identity.example/",
+    "subject": "provider-subject"
+  },
+  "payload": {}
+}
+```
+
+For read-only queries, `idempotency_key` is omitted. For commands, it is mandatory. The Python adapter constructs this envelope from the authenticated request context; MCP arguments cannot populate or override `verified_identity`.
+
+Success response:
+
+```json
+{
+  "schema_version": "1",
+  "request_id": "opaque-correlation-id",
+  "ok": true,
+  "data": {}
+}
+```
+
+Failure response:
+
+```json
+{
+  "schema_version": "1",
+  "request_id": "opaque-correlation-id",
+  "ok": false,
+  "error": {
+    "code": "STATE_CONFLICT",
+    "message": "The requested state transition is not available.",
+    "retryable": false
+  }
+}
+```
+
+Responses contain JSON values only. They never include stack traces, SQL, filesystem paths, internal exception text, credentials or PHP class names.
+
+## 3. Fixed operation routes
+
+All operations use POST so that filters and command DTOs have one bounded, validated body format. The route is fixed in the Python adapter and in the PHP router. No route accepts a client-selected PHP class, method, function or arbitrary command name.
+
+| Method and path | Kind | Required purpose |
+|---|---|---|
+| `POST /profiles/resolve` | Query | Resolve a published profile snapshot at an explicit evaluation instant |
+| `POST /matching/run` | Command | Create a trusted MatchingRun from server-resolved inputs |
+| `POST /matching/get` | Query | Read a bounded MatchingResult |
+| `POST /ranking/run` | Command | Rank a validated candidate batch |
+| `POST /ranking/get` | Query | Read a bounded RankingRun |
+| `POST /negotiations/start` | Command | Start a session using server-resolved, pinned snapshots |
+| `POST /negotiations/propose` | Command | Propose a contractual term |
+| `POST /negotiations/counterpropose` | Command | Counter-propose a contractual term |
+| `POST /negotiations/accept` | Command | Accept an exact active proposal revision |
+| `POST /negotiations/reject` | Command | Reject an exact active proposal revision |
+| `POST /negotiations/withdraw` | Command | Withdraw an active proposal |
+| `POST /negotiations/complete` | Command | Complete an eligible session whose contractual properties are all agreed |
+| `POST /negotiations/get` | Query | Read session state and event provenance |
+| `POST /drafts/compose` | Command | Compose a deterministic non-binding draft from trusted snapshots |
+| `POST /drafts/get` | Query | Read a bounded draft and validation state |
+
+The route table is a candidate fixed vocabulary for the adapter. An operation is not considered implemented merely because its route exists. Each route must have a strict request DTO, response DTO, authorization rule and acceptance tests before registration in the CLM CI MCP adapter.
+
+## 4. Identity and authorization
+
+The trusted identity path is:
+
+1. CLM MCP bearer middleware verifies the external token.
+2. CLM resolves the verified issuer/subject and creates a request-local ActorContext.
+3. The fixed PPAM Python adapter reads that request-local verified identity; it never reads identity from MCP tool arguments.
+4. The adapter authenticates to PPAM with its service credential and forwards only the verified issuer/subject pair.
+5. PPAM resolves that pair through its own identity mapping to a PPAM actor.
+6. PPAM evaluates project membership, principal participation, operation permissions and representative authority using PPAM-owned policy/data.
+
+The PPAM identity mapping is keyed by the exact `(issuer, subject)` pair and maps to one active PPAM actor. Missing, inactive or ambiguous mappings fail closed.
+
+CLM ActorContext proves the authenticated CLM-side identity; it does not grant PPAM permissions. CLM ACL is not reused as a substitute for PPAM authorization. Principal identity is derived from PPAM project/session state, not accepted from the caller as authority.
+
+Representative authority is checked inside PPAM for the exact principal, actor, action, property scope and validity instant. An authority reference supplied by a client is not proof of authority.
+
+For the CI-only proof, identity mappings and permissions may be deterministic test fixtures. They must be explicitly labelled test-only and must not be promoted as production identity or authorization stores.
+
+## 5. Time, idempotency and errors
+
+- PPAM obtains authoritative command timestamps from its own trusted clock/application boundary.
+- MCP callers cannot submit `createdAt`, event timestamps, disclosure validity outcomes or authority-check timestamps.
+- Evaluation instants are accepted only where the operation's business contract explicitly requires them; they are validated and pinned as part of the run.
+- Every mutating request has an idempotency key scoped to the authenticated PPAM actor and operation.
+- Repeating the same key with the same canonical command returns the original result without a duplicate event.
+- Reusing a key with a different command returns `IDEMPOTENCY_CONFLICT`.
+- A network timeout does not authorize a new key or an unguarded retry.
+- Stale revisions return `STATE_CONFLICT`; domain validation failures return a stable domain error code.
+
+Initial public error mapping:
+
+| HTTP | Code | Meaning |
+|---|---|---|
+| 400 | `INVALID_REQUEST` | Invalid envelope, unknown field or malformed DTO |
+| 401 | `SERVICE_UNAUTHENTICATED` | Missing or invalid CLM-to-PPAM service credential |
+| 403 | `FORBIDDEN` | No PPAM identity mapping or operation is not authorized |
+| 404 | `NOT_FOUND` | Requested PPAM object is not visible or does not exist |
+| 409 | `STATE_CONFLICT` / `IDEMPOTENCY_CONFLICT` | Stale revision or conflicting retry |
+| 422 | `DOMAIN_REJECTED` | Valid DTO but invalid domain transition |
+| 503 | `SERVICE_UNAVAILABLE` | PPAM application is temporarily unavailable |
+
+The Python adapter maps these bounded responses to safe MCP tool errors. Internal exception details remain in protected service logs correlated by request ID.
+
+## 6. Persistence boundary
+
+The PPAM service owns PPAM persistence. It does not read or write CLM tables.
+
+P1–P5 currently use in-memory domain objects and test fixtures. This API contract does not claim persistence is implemented. Before production use, PPAM requires:
+
+- durable profile, requirement, matching and ranking snapshots;
+- durable negotiation sessions and append-only event history;
+- durable identity mapping and PPAM authorization records;
+- atomic state transition plus idempotency record;
+- optimistic concurrency across service processes;
+- transactional draft snapshot creation;
+- recovery and replay tests.
+
+The database engine and schema are intentionally not selected by this transport contract. They must be decided as a separate PPAM persistence design, not inherited from CLM by accident.
+
+## 7. CI integration scope
+
+The first CI proof should expose only the minimum operations needed to demonstrate the real protocol path:
+
+- a deterministic test-only identity resolver for two independent external identities;
+- negotiation start, propose, accept, complete and get;
+- draft compose and get;
+- at least one denied operation proving PPAM authorization is independent of successful CLM authentication;
+- stale revision and idempotent retry cases.
+
+The test fixture may supply a synthetic MatchingResult and immutable profile snapshots internally. MCP clients must not be able to submit those trusted snapshots.
+
+The CI proof must run the PHP service as a separate process/container and call it through the same private HTTP contract used by the Python adapter. The MCP request must travel through the existing CLM SDK server and an actual MCP client. Direct Python function calls alone do not satisfy acceptance.
+
+CI-only tools use a separate test registry. No PPAM tool is added to the production catalog or production allow-list by this work.
+
+## 8. Production exclusions
+
+This contract does not provide production readiness. It does not implement provider-backed identity mapping for PPAM, persistent authorization, durable storage, trusted MatchingRun orchestration, live disclosure revalidation, multi-process atomicity, legal signatures, a binding agreement, or any CLM economic effect.
+
+PPAM remains a separate domain service. It creates no CLM Agreement, AgreementVersion, ACL, reserve, obligation, principal, repayment, settlement or LedgerEntry.
