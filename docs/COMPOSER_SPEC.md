@@ -1,6 +1,6 @@
 # Agreement Draft Composer Specification
 
-**Status:** Draft for P0 review
+**Status:** P4 implementation contract
 
 ## 1. Purpose and boundary
 
@@ -120,6 +120,12 @@ Where a negotiated value does not originate from a profile assignment, provenanc
 - Repeating composition must not create duplicate parameters or mutate the session.
 - A changed negotiation event or pinned input produces a new draft version or a new draft, according to the versioning rule.
 - Previous draft versions remain inspectable.
+
+## 8.1 Current P3 capability boundary
+
+P3 currently permits negotiation of CONTRACTUAL properties only. PREFERRED, OPTIONAL, and INFORMATIONAL properties can receive explicit inclusion decisions in P4, but P4 reports them as unresolved with `NON_CONTRACTUAL_NEGOTIATION_NOT_SUPPORTED` until a separately approved negotiation extension supports their agreement lifecycle. The composer does not infer agreement from matching or inclusion.
+
+The source NegotiationSession must be COMPLETE before the draft may be COMPLETE. A non-complete session can be composed for inspection, but the result remains INCOMPLETE.
 
 ## 8. CLM integration boundary
 

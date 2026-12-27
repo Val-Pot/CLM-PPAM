@@ -22,6 +22,7 @@ The normative domain specification and executable prototype are maintained separ
 - [P1 Implementation Decisions](IMPLEMENTATION_DECISIONS.md)
 - [P1 Implementation Status](P1_IMPLEMENTATION_STATUS.md)
 - [P3 Implementation Status](P3_IMPLEMENTATION_STATUS.md)
+- [P4 Implementation Status](P4_IMPLEMENTATION_STATUS.md)
 - [Repository README](../README.md)
 
 ## Delivery stages
@@ -29,9 +30,9 @@ The normative domain specification and executable prototype are maintained separ
 - **P0 — Specification:** completed and merged.
 - **P1 — Profile resolution and matching:** accepted and merged into `main`.
 - **P2 — Matching expansion and ranking:** accepted and merged into `main`.
-- **P3 — Negotiation:** implemented on the separate `feat/p3-negotiation-engine` branch; awaiting CI and review.
-- **P4 — Agreement Draft Composer:** not implemented.
+- **P3 — Negotiation:** merged into `main` in PR #6.
+- **P4 — Agreement Draft Composer:** implemented on `feat/p4-agreement-draft-composer`; awaiting CI and review.
 - **P5 — PPAM scenario/UI:** not implemented.
 - **P6 — Future integration contract:** not implemented. Any CLM adapter requires a separate approved contract and separately approved CLM changes.
 
-P1–P3 remain standalone in-memory components. They introduce no persistence schema, production API, UI, production identity integration, or CLM dependency.
+P1–P4 remain standalone in-memory components. They introduce no persistence schema, production API, UI, production identity integration, or CLM dependency.
