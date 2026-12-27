@@ -22,14 +22,18 @@ use PPAM\RequirementProfile;
 use PPAM\RequirementProperty;
 use PPAM\RoleAssignment;
 
-function negotiationFixture(Eligibility $eligibility = Eligibility::ELIGIBLE): array
+function negotiationFixture(
+    Eligibility $eligibility = Eligibility::ELIGIBLE,
+    bool $contractualEvidenceRequired = false,
+    PPAM\EvidenceState $contractualEvidenceState = PPAM\EvidenceState::NOT_REQUIRED,
+): array
 {
     $mandatory = new PropertyDefinition('p-experience', 1, 'EXPERIENCE_YEARS', 'INTEGER');
     $rate = new PropertyDefinition('p-rate', 1, 'HOURLY_RATE', 'DECIMAL');
     $hours = new PropertyDefinition('p-hours', 1, 'WEEKLY_HOURS', 'INTEGER');
     $requirements = new RequirementProfile('req-negotiation-v1', 1, 'project-demo', 'role-engineer', 1, [
         new RequirementProperty($mandatory, RequirementLevel::MANDATORY, Comparator::MIN, ['min' => 3]),
-        new RequirementProperty($rate, RequirementLevel::CONTRACTUAL, Comparator::RANGE, ['min' => 20, 'max' => 35], false, true),
+        new RequirementProperty($rate, RequirementLevel::CONTRACTUAL, Comparator::RANGE, ['min' => 20, 'max' => 35], $contractualEvidenceRequired, true),
         new RequirementProperty($hours, RequirementLevel::CONTRACTUAL, Comparator::MIN, ['min' => 10], false, true),
     ]);
     $sorted = $requirements->properties;
@@ -45,7 +49,7 @@ function negotiationFixture(Eligibility $eligibility = Eligibility::ELIGIBLE): a
     $role = new RoleAssignment('role-assignment-candidate-1', 'project-demo', 'candidate-1', 'role-engineer', 1);
     $properties = [
         new PropertyMatchResult('p-experience', 'EXPERIENCE_YEARS', 1, RequirementLevel::MANDATORY, PropertyOutcome::MATCH, 5, 'DECLARED', PPAM\EvidenceState::NOT_REQUIRED, null, null, null, [], 'Satisfied.', [], null),
-        new PropertyMatchResult('p-rate', 'HOURLY_RATE', 1, RequirementLevel::CONTRACTUAL, PropertyOutcome::NEGOTIABLE, 40, 'DECLARED', PPAM\EvidenceState::NOT_REQUIRED, null, null, 'READY', [], 'Negotiable.', [], null),
+        new PropertyMatchResult('p-rate', 'HOURLY_RATE', 1, RequirementLevel::CONTRACTUAL, PropertyOutcome::NEGOTIABLE, 40, 'DECLARED', $contractualEvidenceState, null, null, 'READY', [], 'Negotiable.', [], null),
         new PropertyMatchResult('p-hours', 'WEEKLY_HOURS', 1, RequirementLevel::CONTRACTUAL, PropertyOutcome::NEGOTIABLE, 20, 'DECLARED', PPAM\EvidenceState::NOT_REQUIRED, null, null, 'READY', [], 'Negotiable.', [], null),
     ];
     $matching = new MatchingResult(
@@ -79,9 +83,16 @@ function negotiationThrows(callable $callback, string $messagePart): void
     throw new RuntimeException("Expected exception containing '{$messagePart}'.");
 }
 
-function newNegotiation(Eligibility $eligibility = Eligibility::ELIGIBLE, array $grants = [], ?PPAM\NegotiationSession $prior = null, string $sessionId = 'session-1'): array
+function newNegotiation(
+    Eligibility $eligibility = Eligibility::ELIGIBLE,
+    array $grants = [],
+    ?PPAM\NegotiationSession $prior = null,
+    string $sessionId = 'session-1',
+    bool $contractualEvidenceRequired = false,
+    PPAM\EvidenceState $contractualEvidenceState = PPAM\EvidenceState::NOT_REQUIRED,
+): array
 {
-    [$role, $requirements, $matching] = negotiationFixture($eligibility);
+    [$role, $requirements, $matching] = negotiationFixture($eligibility, $contractualEvidenceRequired, $contractualEvidenceState);
     $clock = new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z'));
     $engine = new NegotiationEngine($clock);
     $session = $engine->startSession($sessionId, 'project-principal', $role, $requirements, $matching, $grants, $prior);
@@ -182,6 +193,30 @@ $tests['P3-NEG-013 session completion requires all contractual terms and ELIGIBL
     $pendingSession = $pendingEngine->accept($pendingSession, 'p-hours', 1, 'candidate-1', 'candidate-1', 1, 'pending-hours-accept');
     negotiationThrows(fn() => $pendingEngine->complete($pendingSession, 'project-principal', 'project-principal', 4, 'pending-complete'), 'mandatory qualifications');
 };
+$tests['P3-NEG-013B completion rejects unverified contractual evidence and leaves session OPEN'] = static function (): void {
+    [$engine, $session] = newNegotiation(
+        Eligibility::ELIGIBLE,
+        [],
+        null,
+        'session-contractual-evidence',
+        true,
+        PPAM\EvidenceState::PENDING_REVIEW,
+    );
+    $session = $engine->propose($session, 'p-rate', 30, 'candidate-1', 'candidate-1', 0, 'evidence-rate-offer');
+    $session = $engine->accept($session, 'p-rate', 1, 'project-principal', 'project-principal', 1, 'evidence-rate-accept');
+    $session = $engine->propose($session, 'p-hours', 20, 'project-principal', 'project-principal', 0, 'evidence-hours-offer');
+    $session = $engine->accept($session, 'p-hours', 1, 'candidate-1', 'candidate-1', 1, 'evidence-hours-accept');
+
+    negotiationThrows(
+        fn() => $engine->complete($session, 'project-principal', 'project-principal', 4, 'evidence-complete'),
+        'required contractual evidence is not VERIFIED',
+    );
+    negotiationAssert($session->replay()->sessionStatus === NegotiationSessionStatus::OPEN,
+        'Rejected completion must leave the negotiation session OPEN.');
+    negotiationAssert(count($session->events) === 4,
+        'Rejected completion must not append a terminal event.');
+};
+
 $tests['P3-NEG-014 a new session pins its own matching context and does not mutate the old session'] = static function (): void {
     [$engine, $session] = newNegotiation();
     $hash = $session->contextSnapshotHash();

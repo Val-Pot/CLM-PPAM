@@ -490,10 +490,22 @@ final class NegotiationEngine
         $authority = $this->authorize($session, $actorId, $principalId, $action, null, $now);
         if ($action === NegotiationAction::COMPLETE) {
             if ($session->matchingResult->eligibility !== Eligibility::ELIGIBLE) throw new DomainException('Session cannot complete until all mandatory qualifications are ELIGIBLE.');
+            $matchingByProperty = [];
+            foreach ($session->matchingResult->properties as $matchingProperty) {
+                $matchingByProperty[$matchingProperty->propertyId] = $matchingProperty;
+            }
             foreach ($session->requirements->properties as $property) {
                 if ($property->level !== RequirementLevel::CONTRACTUAL) continue;
-                $state = $replay->properties[$property->definition->propertyId] ?? null;
-                if ($state === null || $state->status !== NegotiationPropertyStatus::AGREED) throw new DomainException('Session cannot complete while a contractual property is not AGREED.');
+                $propertyId = $property->definition->propertyId;
+                $state = $replay->properties[$propertyId] ?? null;
+                if ($state === null || $state->status !== NegotiationPropertyStatus::AGREED) {
+                    throw new DomainException('Session cannot complete while a contractual property is not AGREED.');
+                }
+                $matchingProperty = $matchingByProperty[$propertyId] ?? null;
+                if ($property->evidenceRequired
+                    && ($matchingProperty === null || $matchingProperty->evidenceState !== EvidenceState::VERIFIED)) {
+                    throw new DomainException('Session cannot complete while required contractual evidence is not VERIFIED.');
+                }
             }
         }
         return $this->append($session, $action, null, null, null, null, $actorId, $principalId, $authority, $reason, null, null, null, 0, $idempotencyKey, $commandHash, $replay->sessionStatus->value, match ($action) {
