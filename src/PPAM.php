@@ -598,6 +598,9 @@ final readonly class RankedCandidate implements \JsonSerializable
     /** @param list<PropertyScoreContribution> $contributions */
     public function __construct(
         public string $participantId,
+        public string $matchingRunId,
+        public string $matchingInputSnapshotHash,
+        public string $matchingRuleSetVersion,
         public RankingStatus $status,
         public Eligibility $eligibility,
         public ?int $rank,
@@ -612,6 +615,9 @@ final readonly class RankedCandidate implements \JsonSerializable
     {
         return [
             'participantId' => $this->participantId,
+            'matchingRunId' => $this->matchingRunId,
+            'matchingInputSnapshotHash' => $this->matchingInputSnapshotHash,
+            'matchingRuleSetVersion' => $this->matchingRuleSetVersion,
             'status' => $this->status->value,
             'eligibility' => $this->eligibility->value,
             'rank' => $this->rank,
@@ -711,7 +717,7 @@ final class RankingEngine
             ];
             if ($result->eligibility !== Eligibility::ELIGIBLE) {
                 $status = $result->eligibility === Eligibility::INELIGIBLE ? RankingStatus::NOT_ELIGIBLE : RankingStatus::PENDING;
-                $unrankable[] = new RankedCandidate($participantId, $status, $result->eligibility, null, null, 0, 0, $configuredWeight, []);
+                $unrankable[] = new RankedCandidate($participantId, $result->runId, $result->inputSnapshotHash, $result->matchingRuleSetVersion, $status, $result->eligibility, null, null, 0, 0, $configuredWeight, []);
                 continue;
             }
             $numerator = 0;
@@ -745,12 +751,12 @@ final class RankingEngine
                 $contributions[] = new PropertyScoreContribution($rule->propertyId, $property->propertyCode, $property->outcome, $rule->weight, $score, $included, $treatment);
             }
             if ($appliedWeight === 0) {
-                $unrankable[] = new RankedCandidate($participantId, RankingStatus::NO_SCOREABLE_PROPERTIES, $result->eligibility, null, null, 0, 0, $configuredWeight, $contributions);
+                $unrankable[] = new RankedCandidate($participantId, $result->runId, $result->inputSnapshotHash, $result->matchingRuleSetVersion, RankingStatus::NO_SCOREABLE_PROPERTIES, $result->eligibility, null, null, 0, 0, $configuredWeight, $contributions);
                 continue;
             }
             $scoreBasisPoints = intdiv(($numerator * 2) + $appliedWeight, 2 * $appliedWeight);
             $coverageBasisPoints = intdiv(($appliedWeight * 20_000) + $configuredWeight, 2 * $configuredWeight);
-            $rankable[] = new RankedCandidate($participantId, RankingStatus::RANKED, $result->eligibility, null, $scoreBasisPoints, $coverageBasisPoints, $appliedWeight, $configuredWeight, $contributions);
+            $rankable[] = new RankedCandidate($participantId, $result->runId, $result->inputSnapshotHash, $result->matchingRuleSetVersion, RankingStatus::RANKED, $result->eligibility, null, $scoreBasisPoints, $coverageBasisPoints, $appliedWeight, $configuredWeight, $contributions);
         }
 
         usort($rankable, static fn(RankedCandidate $a, RankedCandidate $b): int => [$b->scoreBasisPoints, $a->participantId] <=> [$a->scoreBasisPoints, $b->participantId]);
@@ -759,7 +765,7 @@ final class RankingEngine
         $currentRank = 0;
         foreach ($rankable as $index => $candidate) {
             if ($previousScore === null || $candidate->scoreBasisPoints !== $previousScore) $currentRank = $index + 1;
-            $ranked[] = new RankedCandidate($candidate->participantId, $candidate->status, $candidate->eligibility, $currentRank, $candidate->scoreBasisPoints, $candidate->coverageBasisPoints, $candidate->appliedWeight, $candidate->configuredWeight, $candidate->contributions);
+            $ranked[] = new RankedCandidate($candidate->participantId, $candidate->matchingRunId, $candidate->matchingInputSnapshotHash, $candidate->matchingRuleSetVersion, $candidate->status, $candidate->eligibility, $currentRank, $candidate->scoreBasisPoints, $candidate->coverageBasisPoints, $candidate->appliedWeight, $candidate->configuredWeight, $candidate->contributions);
             $previousScore = $candidate->scoreBasisPoints;
         }
         usort($unrankable, static fn(RankedCandidate $a, RankedCandidate $b): int => $a->participantId <=> $b->participantId);
