@@ -29,6 +29,8 @@ jobs:
       - name: Syntax check
         run: php -l src/PPAM.php && php -l bootstrap.php && php -l tests/run.php
       - name: Run acceptance tests
+        env:
+          PPAM_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: php tests/run.php
       - name: Upload test report
         if: always()
