@@ -8,13 +8,13 @@ Standalone Participant Profiles & Agreement Matching prototype.
 - No Composer dependencies
 - No database, network services, UI, or CLM runtime
 
-## Run the P1 acceptance suite
+## Run the PPAM acceptance suite
 
 ```bash
 php tests/run.php
 ```
 
-The test runner executes the eight P1 acceptance scenarios plus boundary tests. It exits non-zero on failure and writes `build/ppam-p1-test-report.json`. The report includes scenario status and duration, PHP version, commit SHA when running in GitHub Actions, evaluation instant, and baseline input snapshot hashes.
+The test runner executes the P1 profile/matching scenarios, P2 ranking scenarios, and boundary tests. It exits non-zero on failure and writes `build/ppam-test-report.json`. The report includes scenario status and duration, PHP version, commit SHA when running in GitHub Actions, evaluation instant, and baseline input snapshot hashes.
 
 ## Implemented
 
@@ -30,13 +30,13 @@ The test runner executes the eight P1 acceptance scenarios plus boundary tests. 
 
 ## Architecture
 
-- `src/PPAM.php` — P1 domain types, disclosure projection, profile resolver, canonical hashing, Matching Engine.
+- `src/PPAM.php` — P1 profile/matching core and P2 deterministic ranking engine.
 - `tests/run.php` — synthetic Candidate A/B fixtures, acceptance scenarios, boundary tests, and test report generation.
 - `bootstrap.php` — source bootstrap.
 - `.github/workflows/ci.yml` — PHP 8.2/8.3/8.4 CI matrix.
 
-See [P1 implementation decisions](docs/IMPLEMENTATION_DECISIONS.md), [implementation status](docs/P1_IMPLEMENTATION_STATUS.md), [pilot scope](docs/P1_PILOT_SCOPE.md), and [acceptance scenarios](docs/P1_ACCEPTANCE_SCENARIOS.md).
+See [P2 ranking specification](docs/P2_RANKING_SPEC.md), [P1 implementation decisions](docs/IMPLEMENTATION_DECISIONS.md), [implementation status](docs/P1_IMPLEMENTATION_STATUS.md), [pilot scope](docs/P1_PILOT_SCOPE.md), and [acceptance scenarios](docs/P1_ACCEPTANCE_SCENARIOS.md).
 
-## Excluded from P1
+## Current boundary
 
-Ranking, negotiation, Composer, representatives, production identity/authorization integration, evidence binary storage, persistence schema, API, UI, and CLM adapter. P1 creates no CLM records or economic effects.
+P2 implements outcome-based ranking for explicitly configured PREFERRED properties. Negotiation, Composer, representatives, numeric preference curves, production identity/authorization integration, evidence binary storage, persistence schema, API, UI, and CLM adapter remain outside the current prototype. PPAM creates no CLM records or economic effects.
