@@ -27,7 +27,7 @@ The normative P0 domain specification and the P1 executable implementation are k
 
 - **P0 — Specification:** completed as documentation in the preceding specification PRs.
 - **P1 — Profile resolution and matching pilot:** accepted and merged into `main`.
-- **P2 — Matching expansion and ranking:** ranking engine and acceptance tests implemented on the active feature branch; pending CI/review.
+- **P2 — Matching expansion and ranking:** ranking engine, coverage threshold, matching-batch validation, and acceptance tests implemented on the active feature branch; pending CI/review.
 - **P3 — Negotiation:** not implemented.
 - **P4 — Composer:** not implemented.
 - **P5 — PPAM scenario:** not implemented.
