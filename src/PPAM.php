@@ -567,7 +567,7 @@ final readonly class RankingProfile
     }
 }
 
-final readonly class PropertyScoreContribution implements \\JsonSerializable
+final readonly class PropertyScoreContribution implements \JsonSerializable
 {
     public function __construct(
         public string $propertyId,
@@ -593,7 +593,7 @@ final readonly class PropertyScoreContribution implements \\JsonSerializable
     }
 }
 
-final readonly class RankedCandidate implements \\JsonSerializable
+final readonly class RankedCandidate implements \JsonSerializable
 {
     /** @param list<PropertyScoreContribution> $contributions */
     public function __construct(
@@ -624,7 +624,7 @@ final readonly class RankedCandidate implements \\JsonSerializable
     }
 }
 
-final readonly class RankingRunResult implements \\JsonSerializable
+final readonly class RankingRunResult implements \JsonSerializable
 {
     /** @param list<RankedCandidate> $candidates */
     public function __construct(
@@ -661,7 +661,7 @@ final class RankingEngine
     public function rank(string $runId, string $createdAt, RankingProfile $profile, array $candidateResults): RankingRunResult
     {
         if ($runId === '' || $createdAt === '' || $candidateResults === []) throw new DomainException('Ranking run metadata and candidate results are required.');
-        new \\DateTimeImmutable($createdAt);
+        new \DateTimeImmutable($createdAt);
         foreach ($candidateResults as $participantId => $result) {
             if (!is_string($participantId) || trim($participantId) === '' || !$result instanceof MatchingResult) throw new DomainException('Candidate results must be MatchingResult values keyed by participant ID.');
             if (($result->inputRefs['requirementProfile']['id'] ?? null) !== $profile->requirementProfileId
