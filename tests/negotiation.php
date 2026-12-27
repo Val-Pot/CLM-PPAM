@@ -169,8 +169,8 @@ $tests['P3-NEG-013 session completion requires all contractual terms and ELIGIBL
     [$engine, $session] = newNegotiation();
     $session = $engine->propose($session, 'p-rate', 30, 'candidate-1', 'candidate-1', 0, 'rate-offer');
     $session = $engine->accept($session, 'p-rate', 1, 'project-principal', 'project-principal', 1, 'rate-accept');
-    $session = $engine->propose($session, 'p-hours', 20, 'project-principal', 'project-principal', 2, 'hours-offer');
-    $session = $engine->accept($session, 'p-hours', 1, 'candidate-1', 'candidate-1', 3, 'hours-accept');
+    $session = $engine->propose($session, 'p-hours', 20, 'project-principal', 'project-principal', 0, 'hours-offer');
+    $session = $engine->accept($session, 'p-hours', 1, 'candidate-1', 'candidate-1', 1, 'hours-accept');
     $session = $engine->complete($session, 'project-principal', 'project-principal', 4, 'complete-all');
     negotiationAssert($session->replay()->sessionStatus === NegotiationSessionStatus::COMPLETE);
     negotiationThrows(fn() => $engine->close($session, 'Already complete', 'project-principal', 'project-principal', 5, 'close-complete'), 'not OPEN');
