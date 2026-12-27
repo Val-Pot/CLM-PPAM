@@ -300,6 +300,11 @@ final readonly class MatchingInput
         foreach ($evidenceRecords as $record) {
             $assignment = $projectedAssignments[$record->assignmentId . ':' . $record->assignmentRevision] ?? null;
             if ($assignment === null || $assignment->propertyId !== $record->propertyId) throw new DomainException('Evidence snapshot contains an item outside the authorized assignment projection.');
+            if (in_array($record->state, [EvidenceState::VERIFIED, EvidenceState::REJECTED], true)
+                && $record->reviewedBy !== null
+                && hash_equals($assignment->participantId, trim($record->reviewedBy))) {
+                throw new DomainException('The participant whose property is evidenced cannot review or decide that evidence, even when another actor submitted it.');
+            }
             $policy = $requirementsById[$record->propertyId] ?? null;
             if ($policy === null || !$policy->evidenceRequired || $record->state === EvidenceState::NOT_REQUIRED) throw new DomainException('Evidence snapshot contains a record not permitted by the effective evidence policy.');
         }
@@ -544,12 +549,7 @@ final class MatchingEngine
             else {
                 $assignment = $resolution->assignment;
                 if ($assignment->definitionVersion !== $definition->version) {
-                    $result = $this->nonValueResult(
-                        $requirement,
-                        PropertyOutcome::UNKNOWN,
-                        'PROPERTY_DEFINITION_VERSION_MISMATCH',
-                        'The disclosed value references an incompatible property definition version and was excluded from comparison.'
-                    );
+                    $result = $this->definitionVersionMismatchResult($requirement);
                 } else {
                     $this->validateValue($definition, $assignment->value);
                     $result = $this->evaluateAssignment($requirement, $assignment, $input);
@@ -628,6 +628,29 @@ final class MatchingEngine
         if ($requirement->level === RequirementLevel::MANDATORY) $eligibilityImpact = $outcome === PropertyOutcome::CONFLICT ? GateConsequence::PENDING->value : $requirement->missingEligibility->value;
         if ($requirement->level === RequirementLevel::CONTRACTUAL) $readinessImpact = AgreementReadiness::BLOCKED->value;
         return new PropertyMatchResult($requirement->definition->propertyId, $requirement->definition->code, $requirement->definition->version, $requirement->level, $outcome, null, 'NOT_PROVIDED', $requirement->evidenceRequired ? EvidenceState::NOT_SUBMITTED : EvidenceState::NOT_REQUIRED, null, $eligibilityImpact, $readinessImpact, [$reason], $explanation, [], null);
+    }
+
+    private function definitionVersionMismatchResult(RequirementProperty $requirement): PropertyMatchResult
+    {
+        $eligibilityImpact = $requirement->level === RequirementLevel::MANDATORY ? GateConsequence::PENDING->value : null;
+        $readinessImpact = $requirement->level === RequirementLevel::CONTRACTUAL ? AgreementReadiness::PENDING->value : null;
+        return new PropertyMatchResult(
+            $requirement->definition->propertyId,
+            $requirement->definition->code,
+            $requirement->definition->version,
+            $requirement->level,
+            PropertyOutcome::UNKNOWN,
+            null,
+            'NOT_PROVIDED',
+            $requirement->evidenceRequired ? EvidenceState::NOT_SUBMITTED : EvidenceState::NOT_REQUIRED,
+            null,
+            $eligibilityImpact,
+            $readinessImpact,
+            ['PROPERTY_DEFINITION_VERSION_MISMATCH'],
+            'The disclosed value references an incompatible property definition version and was excluded from comparison. A catalog version mismatch is an unresolved assessment, not proof that the participant failed the requirement.',
+            [],
+            null,
+        );
     }
 
     private function aggregate(Eligibility $eligibility, AgreementReadiness $readiness, RequirementProperty $requirement, PropertyMatchResult $result): array
