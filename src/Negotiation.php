@@ -461,7 +461,7 @@ final class NegotiationEngine
         } else {
             throw new DomainException('Unsupported property negotiation action.');
         }
-        return $this->append($session, $action, $propertyId, $proposal, $eventValue, $valueHash, $actorId, $principalId, $authority, $reason, $target, $priorSessionId, $priorEventSequence, $expectedRevision, $idempotencyKey, $commandHash, $stateBefore, $stateAfter);
+        return $this->append($session, $action, $propertyId, $proposal, $eventValue, $valueHash, $actorId, $principalId, $authority, $reason, $target, $priorSessionId, $priorEventSequence, $expectedRevision, $idempotencyKey, $commandHash, $stateBefore, $stateAfter, $now);
     }
 
     private function sessionCommand(NegotiationSession $session, NegotiationAction $action, string $actorId, string $principalId, int $expectedRevision, string $idempotencyKey, ?string $reason): NegotiationSession
@@ -487,16 +487,17 @@ final class NegotiationEngine
             NegotiationAction::CANCEL => NegotiationSessionStatus::CANCELLED->value,
             NegotiationAction::CLOSE => NegotiationSessionStatus::CLOSED->value,
             default => throw new DomainException('Unsupported session action.'),
-        });
+        }, $now);
     }
 
     private function append(
         NegotiationSession $session, NegotiationAction $action, ?string $propertyId, ?int $proposalRevision, mixed $value, ?string $valueHash,
         string $actorId, string $principalId, ?string $authority, ?string $reason, ?int $targetSequence, ?string $priorSessionId,
-        ?int $priorEventSequence, int $expectedPropertyRevision, string $idempotencyKey, string $commandHash, string $stateBefore, string $stateAfter
+        ?int $priorEventSequence, int $expectedPropertyRevision, string $idempotencyKey, string $commandHash, string $stateBefore, string $stateAfter,
+        \DateTimeImmutable $occurredAt
     ): NegotiationSession {
         if ($idempotencyKey === '' || trim($idempotencyKey) !== $idempotencyKey) throw new DomainException('A non-empty normalized idempotency key is required.');
-        $occurredAt = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.u\Z');
+        $occurredAt = $occurredAt->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\\TH:i:s.u\\Z');
         if ($session->events !== [] && new \DateTimeImmutable($occurredAt) < new \DateTimeImmutable($session->events[array_key_last($session->events)]->occurredAt)) {
             throw new DomainException('Negotiation event time cannot move backwards.');
         }
