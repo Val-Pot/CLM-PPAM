@@ -193,6 +193,16 @@ $tests['P3-NEG-013 session completion requires all contractual terms and ELIGIBL
     $pendingSession = $pendingEngine->accept($pendingSession, 'p-hours', 1, 'candidate-1', 'candidate-1', 1, 'pending-hours-accept');
     negotiationThrows(fn() => $pendingEngine->complete($pendingSession, 'project-principal', 'project-principal', 4, 'pending-complete'), 'mandatory qualifications');
 };
+$tests['P3-NEG-013A session start warns when pinned contractual evidence is not VERIFIED'] = static function (): void {
+    [, $session] = newNegotiation(Eligibility::ELIGIBLE, [], null, 'session-start-evidence-warning', true, PPAM\\EvidenceState::PENDING_REVIEW);
+    $warnings = $session->startupWarnings();
+    negotiationAssert(count($warnings) === 1, 'Session start must expose one warning for the unverified required evidence.');
+    negotiationAssert($warnings[0]['code'] === 'REQUIRED_CONTRACTUAL_EVIDENCE_NOT_VERIFIED');
+    negotiationAssert($warnings[0]['propertyId'] === 'p-rate');
+    negotiationAssert($warnings[0]['evidenceState'] === PPAM\\EvidenceState::PENDING_REVIEW->value);
+    negotiationAssert(str_contains($warnings[0]['recommendedAction'], 'NEW_MATCHING_RUN'));
+};
+
 $tests['P3-NEG-013B completion rejects unverified contractual evidence and leaves session OPEN'] = static function (): void {
     [$engine, $session] = newNegotiation(
         Eligibility::ELIGIBLE,
@@ -215,6 +225,18 @@ $tests['P3-NEG-013B completion rejects unverified contractual evidence and leave
         'Rejected completion must leave the negotiation session OPEN.');
     negotiationAssert(count($session->events) === 4,
         'Rejected completion must not append a terminal event.');
+};
+
+$tests['P3-NEG-013C completion succeeds when required contractual evidence is VERIFIED'] = static function (): void {
+    [$engine, $session] = newNegotiation(Eligibility::ELIGIBLE, [], null, 'session-verified-contractual-evidence', true, PPAM\\EvidenceState::VERIFIED);
+    negotiationAssert($session->startupWarnings() === [], 'Verified required evidence must not produce a startup warning.');
+    $session = $engine->propose($session, 'p-rate', 30, 'candidate-1', 'candidate-1', 0, 'verified-rate-offer');
+    $session = $engine->accept($session, 'p-rate', 1, 'project-principal', 'project-principal', 1, 'verified-rate-accept');
+    $session = $engine->propose($session, 'p-hours', 20, 'project-principal', 'project-principal', 0, 'verified-hours-offer');
+    $session = $engine->accept($session, 'p-hours', 1, 'candidate-1', 'candidate-1', 1, 'verified-hours-accept');
+    $session = $engine->complete($session, 'project-principal', 'project-principal', 4, 'verified-evidence-complete');
+    negotiationAssert($session->replay()->sessionStatus === NegotiationSessionStatus::COMPLETE,
+        'Session with VERIFIED required contractual evidence must complete.');
 };
 
 $tests['P3-NEG-014 a new session pins its own matching context and does not mutate the old session'] = static function (): void {
