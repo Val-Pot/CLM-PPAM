@@ -1,0 +1,164 @@
+# P6 — Integration with the existing CLM Universal MCP
+
+**Status:** Integration boundary specified; implementation is gated by the CLM production-exposure and PPAM application-readiness requirements.  
+**Scope:** Connect PPAM as a domain module through the existing CLM MCP runtime.  
+**Non-goal:** Create a second MCP server, duplicate MCP transport/authentication, or let PPAM write CLM economic records.
+
+## 1. Architecture decision
+
+PPAM will not own an MCP server or MCP transport.
+
+The existing CLM MCP layer remains the only MCP host:
+- official Python MCP SDK and Streamable HTTP runtime;
+- bearer-token verification on every request;
+- external issuer/subject identity verification and resolution;
+- request-scoped trusted `ActorContext`;
+- fixed tool registration and allow-list;
+- `CommandEndpoint` / `QueryEndpoint` dispatch;
+- Core authorization, transaction/locking, audit and bounded error handling.
+
+PPAM remains a PHP 8.2 domain module. It owns participant-profile, matching, ranking, negotiation and draft semantics. The MCP layer is an adapter, not a second PPAM application layer.
+
+## 2. Verified state of the CLM repository
+
+The current CLM `main` implementation has reusable MCP infrastructure, but it is not yet an approved production tool host:
+
+- `tools/mcp_server/runtime.py` provides the SDK Streamable HTTP app and authenticated composition.
+- `tools/mcp_server/auth.py` defines the verified external identity, token-verifier and identity-resolver boundaries. The middleware creates a request-local `ActorContext`; client tool arguments do not supply actor or role identity.
+- `tools/mcp_server/catalog_business_server.py` and `contract_business_server.py` contain fixed, operation-specific CI adapters using the shared command/query application surfaces.
+- `tools/mcp_server/pilot_application.py` composes an authenticated SQLite pilot.
+- `tools/mcp_server/runtime.py:create_local_mcp_server()` intentionally creates an empty tool registry.
+- `docs/mcp_tool_catalog.v1.json` currently declares 44 operations, 0 approved, 44 blocked, and an empty `production_mcp_allowlist`. It explicitly prohibits generic client-selected operation names and client-supplied actor/role fields.
+
+Consequently, P6 must not register PPAM tools in a production registry, change the CLM allow-list, or treat CI pilot composition as production approval. Reusing the runtime does not waive the existing exposure gate.
+
+## 3. Domain ownership and security boundaries
+
+### CLM MCP host owns
+- network transport and MCP protocol lifecycle;
+- bearer authentication and verified external identity;
+- creation of request-scoped trusted actor context;
+- fixed tool-name registry and exposure policy;
+- routing to application endpoints;
+- transport-level error mapping and request correlation.
+
+### PPAM owns
+- PPAM participant and principal identity mapping after the trusted boundary;
+- PPAM-specific authorization and representative authority;
+- profile snapshot and disclosure rules;
+- matching/ranking orchestration and freshness;
+- negotiation state transitions, revisions, idempotency and event history;
+- draft inclusion and composition;
+- PPAM persistence and concurrency guarantees.
+
+CLM ACL is not assumed to be a complete PPAM permission model. A valid CLM `ActorContext` is authentication context, not automatic permission to perform every PPAM action. PPAM must authorize each domain operation against its own policy.
+
+### Strict separation
+- PPAM tools must not create or modify CLM Agreement, AgreementVersion, ACL, reserves, obligations, principal, repayments, settlements or LedgerEntry.
+- PPAM draft output is a non-binding PPAM artifact. It is not a CLM agreement and does not trigger CLM economic effects.
+- No direct SQL access from the MCP adapter to either domain.
+- No generic CRUD wrappers or client-selected command dispatch.
+
+## 4. Python-to-PHP application boundary
+
+The MCP host is Python and the PPAM domain core is PHP. The integration requires one narrow, versioned internal application contract.
+
+The physical bridge (in-process, local process, or internal service) is deliberately **not selected here**. It must be chosen against the actual deployment topology, process lifecycle, failure handling and security model. It must not be guessed by introducing a new public HTTP service or another MCP server.
+
+The contract must have these properties:
+1. Versioned request and response envelopes.
+2. Fixed operation identifiers; no arbitrary PHP class, method, function or command names from the client.
+3. Strict operation-specific input DTOs; unknown fields rejected.
+4. Trusted actor/principal context supplied only by the authenticated application boundary, never copied from MCP arguments.
+5. PPAM-specific authorization executed inside the PPAM application/domain boundary.
+6. Explicit request/correlation ID and idempotency key where the operation mutates state.
+7. Bounded JSON-only values and deterministic serialization.
+8. Explicit domain error codes mapped to safe MCP errors; no stack traces or internal exception text.
+9. No caller-controlled clock, authorization grant, evidence decision, matching result, or draft inclusion decision.
+10. No direct database access by the bridge.
+
+The current P5 harness is not this boundary: it uses synthetic fixtures, in-memory objects and a fixed test clock. It must not be promoted or relabelled as a production application service.
+
+## 5. Candidate fixed MCP tools
+
+The following names are a candidate vocabulary, not registered tools and not an approved production allow-list:
+
+| Tool | Endpoint | Purpose |
+|---|---|---|
+| `ppam.profile.resolve` | Query | Resolve a published profile snapshot for an explicit evaluation instant |
+| `ppam.matching.run` | Command | Create a trusted, immutable MatchingRun |
+| `ppam.matching.get` | Query | Read a bounded MatchingResult |
+| `ppam.ranking.run` | Command | Rank a validated candidate batch |
+| `ppam.ranking.get` | Query | Read a bounded RankingRun |
+| `ppam.negotiation.start` | Command | Start a session pinned to trusted matching/profile snapshots |
+| `ppam.negotiation.propose` | Command | Propose a contractual term |
+| `ppam.negotiation.counterpropose` | Command | Counter-propose a contractual term |
+| `ppam.negotiation.accept` | Command | Accept an exact active proposal revision |
+| `ppam.negotiation.reject` | Command | Reject an exact active proposal revision |
+| `ppam.negotiation.withdraw` | Command | Withdraw an active proposal |
+| `ppam.negotiation.complete` | Command | Complete only an eligible session with every contractual property agreed |
+| `ppam.negotiation.get` | Query | Read session state and event provenance |
+| `ppam.draft.compose` | Command | Compose a deterministic non-binding draft from trusted snapshots |
+| `ppam.draft.get` | Query | Read a bounded draft and its validation state |
+
+Tool contracts must be reviewed individually. In particular, profile resolution, matching and ranking cannot trust client-supplied snapshots or a raw score. Negotiation commands cannot trust client-supplied actor/principal identity or representative authority. Draft composition cannot trust caller-fabricated inclusion decisions.
+
+## 6. Required implementation sequence
+
+### P6.1 — Contract and bridge design
+- Approve the operation schemas, bounded DTOs and error taxonomy.
+- Inspect the actual CLM deployment composition and select the internal Python-to-PHP bridge.
+- Define the trusted identity mapping from CLM external identity / ActorContext to PPAM actor and principal identities.
+- Define PPAM authorization policy and its authoritative data source.
+- Define persistence and transaction boundaries for PPAM state.
+
+### P6.2 — CI-only integration proof
+- Add PPAM as a fixed CI-only adapter to the existing CLM MCP SDK runtime; do not create a second MCP server.
+- Exercise the actual MCP client/server request path, not only a direct Python function call.
+- Route each command/query to a named PPAM application service through the bridge.
+- Test two independent authenticated identities and request isolation.
+- Test missing/invalid bearer, missing transport scope, unmapped identity, PPAM authorization denial, unknown tool, unknown fields, stale revisions, idempotency and bounded errors.
+- Verify that all mutations pass through the PPAM application boundary and that no CLM economic records are created or changed.
+- Keep CI registration separate from the production registry.
+
+### P6.3 — Production readiness review
+Production exposure remains disabled until all of the following are demonstrated:
+- trusted provider-backed identity verification and PPAM identity mapping;
+- PPAM-specific authorization and externally verifiable representative authority;
+- trusted server-side MatchingRun creation and current disclosure revalidation;
+- durable immutable snapshots and append-only negotiation history;
+- atomic writes, optimistic concurrency and idempotency across processes;
+- operation-specific input/output DTOs, cross-project/object-scope tests and audit coverage;
+- actual MCP end-to-end tests through the shared runtime;
+- explicit approval of each PPAM operation in the CLM production exposure policy.
+
+## 7. Acceptance criteria
+
+P6 is not accepted merely because a Python adapter can call a PHP script or because the P5 harness passes.
+
+Acceptance requires:
+1. No new PPAM MCP server/runtime or duplicate authentication middleware.
+2. Fixed PPAM tool registrations in the existing CLM MCP host only.
+3. Actual MCP protocol E2E through the existing shared runtime.
+4. Trusted request-scoped identity, two-identity isolation and PPAM authorization tests.
+5. PHP domain operations reached only through the approved internal application bridge.
+6. No client-supplied actor, principal, role, authority grant, timestamp or trusted snapshot.
+7. No SQL bypass and no CLM economic side effects.
+8. CI-only registration remains separate from production exposure until an explicit approval gate is passed.
+
+## 8. Current implementation status
+
+| Area | Status |
+|---|---|
+| Existing CLM MCP SDK/runtime | Exists |
+| Shared bearer authentication and request-scoped identity boundary | Exists as infrastructure |
+| Fixed CLM CI MCP adapters | Exist |
+| CLM production tool allow-list | Empty; all 44 catalogued operations blocked |
+| PPAM PHP domain core | P1–P5 prototype |
+| PPAM trusted application orchestration | Not implemented |
+| PPAM durable persistence/concurrency | Not implemented |
+| Python-to-PHP bridge | Not implemented; contract required |
+| PPAM tools registered in CLM CI MCP runtime | Not implemented |
+| PPAM production MCP exposure | Prohibited until explicit approval |
+
+**Decision:** reuse the CLM MCP host; add PPAM as a separately authorized domain adapter only after the PPAM application boundary and CI end-to-end proof exist. Do not create a parallel MCP server and do not weaken the CLM default-deny policy.
