@@ -4,6 +4,20 @@
 **Base:** `docs/ppam-p0-review-remediation`  
 **Status:** Implemented; GitHub Actions matrix is green; awaiting independent review.
 
+## Trust-boundary remediation (stacked PR)
+
+A follow-up remediation branch is being validated on top of P1. It addresses six review findings before P1 acceptance:
+
+- Disclosure revocation is checked against MatchingRun creation time, preventing callers from replaying an earlier evaluation instant to regain access.
+- Evidence submitters cannot make the final verification decision on their own submissions.
+- Project-facing matching JSON omits evidence references, content hashes, reviewer identity, decision timestamp, and rejection reason; BR-085 records the visibility boundary.
+- A property-definition version mismatch produces a property-level UNKNOWN result and does not abort the candidate run.
+- Canonical hashing sorts SET values and normalizes integral DECIMAL representations.
+- CI runs on pushes to main and on pull requests targeting main, in addition to the active stacked branches.
+
+The remediation remains a separate draft PR; P1 is not accepted until its CI matrix and independent review are complete.
+
+
 ## Delivered
 
 - Three-context profile resolver with explicit precedence and same-level conflict handling.
