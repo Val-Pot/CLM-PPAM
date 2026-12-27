@@ -9,7 +9,7 @@ Validate the highest-risk domain core before building negotiation, draft composi
 
 ## 2. Included scope
 
-- One RoleTemplate and one RoleAssignment.
+- One RoleTemplate and one RoleAssignment per candidate (two RoleAssignments total, one for each candidate).
 - One ProjectRequirementProfile with several properties and explicit effective policies.
 - Two synthetic candidates.
 - Three profile contexts: ParticipantProfile, ProjectParticipantProfile, RoleContextProfile.
