@@ -194,12 +194,12 @@ $tests['P3-NEG-013 session completion requires all contractual terms and ELIGIBL
     negotiationThrows(fn() => $pendingEngine->complete($pendingSession, 'project-principal', 'project-principal', 4, 'pending-complete'), 'mandatory qualifications');
 };
 $tests['P3-NEG-013A session start warns when pinned contractual evidence is not VERIFIED'] = static function (): void {
-    [, $session] = newNegotiation(Eligibility::ELIGIBLE, [], null, 'session-start-evidence-warning', true, PPAM\\EvidenceState::PENDING_REVIEW);
+    [, $session] = newNegotiation(Eligibility::ELIGIBLE, [], null, 'session-start-evidence-warning', true, PPAM\EvidenceState::PENDING_REVIEW);
     $warnings = $session->startupWarnings();
     negotiationAssert(count($warnings) === 1, 'Session start must expose one warning for the unverified required evidence.');
     negotiationAssert($warnings[0]['code'] === 'REQUIRED_CONTRACTUAL_EVIDENCE_NOT_VERIFIED');
     negotiationAssert($warnings[0]['propertyId'] === 'p-rate');
-    negotiationAssert($warnings[0]['evidenceState'] === PPAM\\EvidenceState::PENDING_REVIEW->value);
+    negotiationAssert($warnings[0]['evidenceState'] === PPAM\EvidenceState::PENDING_REVIEW->value);
     negotiationAssert(str_contains($warnings[0]['recommendedAction'], 'NEW_MATCHING_RUN'));
 };
 
@@ -228,7 +228,7 @@ $tests['P3-NEG-013B completion rejects unverified contractual evidence and leave
 };
 
 $tests['P3-NEG-013C completion succeeds when required contractual evidence is VERIFIED'] = static function (): void {
-    [$engine, $session] = newNegotiation(Eligibility::ELIGIBLE, [], null, 'session-verified-contractual-evidence', true, PPAM\\EvidenceState::VERIFIED);
+    [$engine, $session] = newNegotiation(Eligibility::ELIGIBLE, [], null, 'session-verified-contractual-evidence', true, PPAM\EvidenceState::VERIFIED);
     negotiationAssert($session->startupWarnings() === [], 'Verified required evidence must not produce a startup warning.');
     $session = $engine->propose($session, 'p-rate', 30, 'candidate-1', 'candidate-1', 0, 'verified-rate-offer');
     $session = $engine->accept($session, 'p-rate', 1, 'project-principal', 'project-principal', 1, 'verified-rate-accept');
