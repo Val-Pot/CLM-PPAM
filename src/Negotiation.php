@@ -1,0 +1,580 @@
+<?php
+declare(strict_types=1);
+
+namespace PPAM;
+
+enum NegotiationPropertyStatus: string
+{
+    case NOT_STARTED = 'NOT_STARTED';
+    case PROPOSED = 'PROPOSED';
+    case COUNTERPROPOSED = 'COUNTERPROPOSED';
+    case AGREED = 'AGREED';
+    case REJECTED = 'REJECTED';
+    case WITHDRAWN = 'WITHDRAWN';
+}
+
+enum NegotiationSessionStatus: string
+{
+    case OPEN = 'OPEN';
+    case COMPLETE = 'COMPLETE';
+    case CANCELLED = 'CANCELLED';
+    case CLOSED = 'CLOSED';
+}
+
+enum NegotiationAction: string
+{
+    case PROPOSE = 'PROPOSE';
+    case COUNTERPROPOSE = 'COUNTERPROPOSE';
+    case ACCEPT = 'ACCEPT';
+    case REJECT = 'REJECT';
+    case WITHDRAW = 'WITHDRAW';
+    case REPROPOSE_PRIOR_TERM = 'REPROPOSE_PRIOR_TERM';
+    case COMPLETE = 'SESSION_COMPLETE';
+    case CANCEL = 'SESSION_CANCEL';
+    case CLOSE = 'SESSION_CLOSE';
+}
+
+interface NegotiationClock
+{
+    public function now(): \DateTimeImmutable;
+}
+
+final class SystemNegotiationClock implements NegotiationClock
+{
+    public function now(): \DateTimeImmutable
+    {
+        return new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+    }
+}
+
+final class FixedNegotiationClock implements NegotiationClock
+{
+    public function __construct(private \DateTimeImmutable $instant) {}
+
+    public function now(): \DateTimeImmutable
+    {
+        return $this->instant;
+    }
+
+    public function set(\DateTimeImmutable $instant): void
+    {
+        $this->instant = $instant;
+    }
+}
+
+final readonly class NegotiationAuthorityGrant
+{
+    /** @param list<NegotiationAction> $actions @param list<string> $propertyIds */
+    public function __construct(
+        public string $actorId,
+        public string $principalId,
+        public string $authorityReference,
+        public array $actions,
+        public array $propertyIds,
+        public string $validFrom,
+        public ?string $validUntil = null,
+    ) {
+        if ($actorId === '' || $principalId === '' || $actorId === $principalId || $authorityReference === '') {
+            throw new DomainException('A representative authority grant requires distinct actor and principal identities and a reference.');
+        }
+        if ($actions === [] || !array_is_list($actions) || !array_is_list($propertyIds)) {
+            throw new DomainException('Authority actions and property scope must be explicit lists.');
+        }
+        foreach ($actions as $action) if (!$action instanceof NegotiationAction) throw new DomainException('Invalid authority action.');
+        foreach ($propertyIds as $propertyId) if (!is_string($propertyId) || $propertyId === '') throw new DomainException('Invalid authority property scope.');
+        if (count($actions) !== count(array_unique(array_map(static fn(NegotiationAction $a): string => $a->value, $actions)))) throw new DomainException('Duplicate authority action.');
+        if (count($propertyIds) !== count(array_unique($propertyIds))) throw new DomainException('Duplicate authority property scope.');
+        $from = new \DateTimeImmutable($validFrom);
+        if ($validUntil !== null && new \DateTimeImmutable($validUntil) <= $from) throw new DomainException('Authority validity interval must be positive.');
+    }
+
+    public function permits(string $actorId, string $principalId, NegotiationAction $action, ?string $propertyId, \DateTimeImmutable $at): bool
+    {
+        return $this->actorId === $actorId
+            && $this->principalId === $principalId
+            && in_array($action, $this->actions, true)
+            && ($propertyId === null ? $this->propertyIds === [] : in_array($propertyId, $this->propertyIds, true))
+            && new \DateTimeImmutable($this->validFrom) <= $at
+            && ($this->validUntil === null || $at < new \DateTimeImmutable($this->validUntil));
+    }
+}
+
+final readonly class NegotiationPropertyState
+{
+    public function __construct(
+        public string $propertyId,
+        public NegotiationPropertyStatus $status,
+        public int $revision,
+        public int $lastProposalRevision,
+        public ?int $activeProposalRevision,
+        public ?int $activeProposalSequence,
+        public ?string $activeProposerPrincipalId,
+        public mixed $activeValue,
+        public ?string $activeValueHash,
+        public mixed $agreedValue,
+        public ?int $agreedProposalRevision,
+    ) {}
+}
+
+final readonly class NegotiationEvent
+{
+    public function __construct(
+        public int $sequence,
+        public string $eventId,
+        public NegotiationAction $type,
+        public ?string $propertyId,
+        public ?int $proposalRevision,
+        public mixed $value,
+        public ?string $valueHash,
+        public string $actorId,
+        public string $principalId,
+        public ?string $authorityReference,
+        public string $occurredAt,
+        public ?string $reason,
+        public ?int $targetSequence,
+        public ?string $priorSessionId,
+        public ?int $priorEventSequence,
+        public int $expectedPropertyRevision,
+        public string $idempotencyKey,
+        public string $commandHash,
+        public string $stateBefore,
+        public string $stateAfter,
+    ) {}
+}
+
+final readonly class NegotiationReplayResult
+{
+    /** @param array<string, NegotiationPropertyState> $properties */
+    public function __construct(
+        public array $properties,
+        public NegotiationSessionStatus $sessionStatus,
+        public int $sessionRevision,
+    ) {}
+}
+
+final readonly class NegotiationSession
+{
+    /** @param list<NegotiationAuthorityGrant> $authorityGrants @param list<NegotiationEvent> $events */
+    public function __construct(
+        public string $sessionId,
+        public string $projectId,
+        public string $roleAssignmentId,
+        public string $projectPrincipalId,
+        public string $candidatePrincipalId,
+        public string $matchingRunId,
+        public string $matchingCreatedAt,
+        public string $evaluationInstant,
+        public string $matchingInputSnapshotHash,
+        public string $requirementProfileId,
+        public int $requirementProfileVersion,
+        public string $requirementProfileHash,
+        public string $roleTemplateId,
+        public int $roleTemplateVersion,
+        public array $profileSnapshotRefs,
+        public string $disclosureSnapshotId,
+        public array $disclosureGrantRevisions,
+        public RequirementProfile $requirements,
+        public MatchingResult $matchingResult,
+        public RoleAssignment $roleAssignment,
+        public array $authorityGrants,
+        public ?string $priorSessionId,
+        public array $events = [],
+    ) {
+        if ($sessionId === '' || $projectId === '' || $roleAssignmentId === '' || $projectPrincipalId === '' || $candidatePrincipalId === '' || $projectPrincipalId === $candidatePrincipalId) {
+            throw new DomainException('Invalid negotiation session identity or principal parties.');
+        }
+        if (!array_is_list($authorityGrants) || !array_is_list($events)) throw new DomainException('Negotiation grants and events must be lists.');
+        foreach ($authorityGrants as $grant) if (!$grant instanceof NegotiationAuthorityGrant) throw new DomainException('Invalid negotiation authority snapshot.');
+        foreach ($events as $index => $event) {
+            if (!$event instanceof NegotiationEvent || $event->sequence !== $index + 1) throw new DomainException('Negotiation events must be append-only and sequential.');
+        }
+    }
+
+    public function replay(): NegotiationReplayResult
+    {
+        return NegotiationProjector::replay($this);
+    }
+
+    public function contextSnapshotHash(): string
+    {
+        return CanonicalJson::hash([
+            'sessionId' => $this->sessionId,
+            'projectId' => $this->projectId,
+            'roleAssignmentId' => $this->roleAssignmentId,
+            'projectPrincipalId' => $this->projectPrincipalId,
+            'candidatePrincipalId' => $this->candidatePrincipalId,
+            'matchingRunId' => $this->matchingRunId,
+            'matchingCreatedAt' => $this->matchingCreatedAt,
+            'evaluationInstant' => $this->evaluationInstant,
+            'matchingInputSnapshotHash' => $this->matchingInputSnapshotHash,
+            'requirementProfileId' => $this->requirementProfileId,
+            'requirementProfileVersion' => $this->requirementProfileVersion,
+            'requirementProfileHash' => $this->requirementProfileHash,
+            'roleTemplateId' => $this->roleTemplateId,
+            'roleTemplateVersion' => $this->roleTemplateVersion,
+            'profileSnapshotRefs' => $this->profileSnapshotRefs,
+            'disclosureSnapshotId' => $this->disclosureSnapshotId,
+            'disclosureGrantRevisions' => $this->disclosureGrantRevisions,
+            'authorityGrants' => $this->authorityGrants,
+        ]);
+    }
+}
+
+final class NegotiationProjector
+{
+    public static function replay(NegotiationSession $session): NegotiationReplayResult
+    {
+        $properties = [];
+        $status = NegotiationSessionStatus::OPEN;
+        foreach ($session->events as $event) {
+            if ($event->propertyId === null) {
+                $status = match ($event->type) {
+                    NegotiationAction::COMPLETE => NegotiationSessionStatus::COMPLETE,
+                    NegotiationAction::CANCEL => NegotiationSessionStatus::CANCELLED,
+                    NegotiationAction::CLOSE => NegotiationSessionStatus::CLOSED,
+                    default => throw new DomainException('Property event is missing its property ID.'),
+                };
+                continue;
+            }
+            $old = $properties[$event->propertyId] ?? new NegotiationPropertyState(
+                $event->propertyId, NegotiationPropertyStatus::NOT_STARTED, 0, 0, null, null, null, null, null, null, null
+            );
+            $proposalRevision = $event->proposalRevision ?? $old->lastProposalRevision;
+            $next = match ($event->type) {
+                NegotiationAction::PROPOSE, NegotiationAction::REPROPOSE_PRIOR_TERM => new NegotiationPropertyState(
+                    $event->propertyId, NegotiationPropertyStatus::PROPOSED, $old->revision + 1, $proposalRevision,
+                    $proposalRevision, $event->sequence, $event->principalId, $event->value, $event->valueHash, null, null
+                ),
+                NegotiationAction::COUNTERPROPOSE => new NegotiationPropertyState(
+                    $event->propertyId, NegotiationPropertyStatus::COUNTERPROPOSED, $old->revision + 1, $proposalRevision,
+                    $proposalRevision, $event->sequence, $event->principalId, $event->value, $event->valueHash, null, null
+                ),
+                NegotiationAction::ACCEPT => new NegotiationPropertyState(
+                    $event->propertyId, NegotiationPropertyStatus::AGREED, $old->revision + 1, $old->lastProposalRevision,
+                    null, null, null, null, null, $event->value, $proposalRevision
+                ),
+                NegotiationAction::REJECT => new NegotiationPropertyState(
+                    $event->propertyId, NegotiationPropertyStatus::REJECTED, $old->revision + 1, $old->lastProposalRevision,
+                    null, null, null, null, null, null, null
+                ),
+                NegotiationAction::WITHDRAW => new NegotiationPropertyState(
+                    $event->propertyId, NegotiationPropertyStatus::WITHDRAWN, $old->revision + 1, $old->lastProposalRevision,
+                    null, null, null, null, null, null, null
+                ),
+                default => throw new DomainException('Session event cannot carry a property ID.'),
+            };
+            $properties[$event->propertyId] = $next;
+        }
+        ksort($properties);
+        return new NegotiationReplayResult($properties, $status, count($session->events));
+    }
+}
+
+final class NegotiationEngine
+{
+    public function __construct(private readonly NegotiationClock $clock = new SystemNegotiationClock()) {}
+
+    /** @param list<NegotiationAuthorityGrant> $authorityGrants */
+    public function startSession(
+        string $sessionId,
+        string $projectPrincipalId,
+        RoleAssignment $roleAssignment,
+        RequirementProfile $requirements,
+        MatchingResult $matchingResult,
+        array $authorityGrants = [],
+        ?NegotiationSession $priorSession = null,
+    ): NegotiationSession {
+        $candidatePrincipalId = $roleAssignment->participantId;
+        if ($sessionId === '' || $projectPrincipalId === '' || $projectPrincipalId === $candidatePrincipalId) throw new DomainException('A session requires two distinct principal parties.');
+        if ($requirements->projectId !== $roleAssignment->projectId
+            || $requirements->roleTemplateId !== $roleAssignment->roleTemplateId
+            || $requirements->roleTemplateVersion !== $roleAssignment->roleTemplateVersion) {
+            throw new DomainException('Negotiation requirement snapshot does not match the role assignment.');
+        }
+        $refs = $matchingResult->inputRefs;
+        if (($refs['participantId'] ?? null) !== $candidatePrincipalId
+            || ($refs['roleAssignmentId'] ?? null) !== $roleAssignment->roleAssignmentId
+            || ($refs['requirementProfile']['id'] ?? null) !== $requirements->profileId
+            || ($refs['requirementProfile']['version'] ?? null) !== $requirements->version) {
+            throw new DomainException('MatchingRun does not pin the supplied candidate, role assignment, or requirement profile.');
+        }
+        $sorted = $requirements->properties;
+        usort($sorted, static fn(RequirementProperty $a, RequirementProperty $b): int => $a->definition->propertyId <=> $b->definition->propertyId);
+        $expectedHash = CanonicalJson::hash([
+            'profileId' => $requirements->profileId, 'version' => $requirements->version,
+            'projectId' => $requirements->projectId, 'roleTemplateId' => $requirements->roleTemplateId,
+            'roleTemplateVersion' => $requirements->roleTemplateVersion, 'properties' => $sorted,
+        ]);
+        $pinnedHash = $refs['requirementProfileHash'] ?? null;
+        if (!is_string($pinnedHash) || !hash_equals($expectedHash, $pinnedHash)) throw new DomainException('MatchingRun requirement profile content does not match the supplied immutable requirement snapshot.');
+        $resultsByProperty = [];
+        foreach ($matchingResult->properties as $propertyResult) {
+            if (!$propertyResult instanceof PropertyMatchResult || isset($resultsByProperty[$propertyResult->propertyId])) throw new DomainException('MatchingRun property results are invalid or duplicated.');
+            $resultsByProperty[$propertyResult->propertyId] = $propertyResult;
+        }
+        foreach ($requirements->properties as $property) {
+            $result = $resultsByProperty[$property->definition->propertyId] ?? null;
+            if ($result === null || $result->definitionVersion !== $property->definition->version || $result->requirementLevel !== $property->level) {
+                throw new DomainException('MatchingRun does not contain the exact property definition and policy snapshot.');
+            }
+        }
+        foreach ($authorityGrants as $grant) if (!$grant instanceof NegotiationAuthorityGrant) throw new DomainException('Invalid authority grant.');
+        if ($priorSession !== null && ($priorSession->projectId !== $roleAssignment->projectId || $priorSession->candidatePrincipalId !== $candidatePrincipalId)) {
+            throw new DomainException('Prior session must belong to the same project and candidate principal.');
+        }
+        return new NegotiationSession(
+            $sessionId, $roleAssignment->projectId, $roleAssignment->roleAssignmentId, $projectPrincipalId, $candidatePrincipalId,
+            $matchingResult->runId, $matchingResult->createdAt, $matchingResult->evaluationInstant, $matchingResult->inputSnapshotHash,
+            $requirements->profileId, $requirements->version, $expectedHash, $requirements->roleTemplateId, $requirements->roleTemplateVersion,
+            $refs['profileSnapshots'] ?? [], (string) ($refs['disclosureSnapshotId'] ?? ''),
+            $refs['disclosureGrantRevisions'] ?? [], $requirements, $matchingResult, $roleAssignment, array_values($authorityGrants),
+            $priorSession?->sessionId, []
+        );
+    }
+
+    public function propose(NegotiationSession $session, string $propertyId, mixed $value, string $actorId, string $principalId, int $expectedPropertyRevision, string $idempotencyKey): NegotiationSession
+    {
+        return $this->propertyCommand($session, NegotiationAction::PROPOSE, $propertyId, $value, $actorId, $principalId, $expectedPropertyRevision, $idempotencyKey, null, null);
+    }
+
+    public function counterPropose(NegotiationSession $session, string $propertyId, mixed $value, string $actorId, string $principalId, int $expectedPropertyRevision, string $idempotencyKey): NegotiationSession
+    {
+        return $this->propertyCommand($session, NegotiationAction::COUNTERPROPOSE, $propertyId, $value, $actorId, $principalId, $expectedPropertyRevision, $idempotencyKey, null, null);
+    }
+
+    public function accept(NegotiationSession $session, string $propertyId, int $proposalRevision, string $actorId, string $principalId, int $expectedPropertyRevision, string $idempotencyKey): NegotiationSession
+    {
+        return $this->propertyCommand($session, NegotiationAction::ACCEPT, $propertyId, null, $actorId, $principalId, $expectedPropertyRevision, $idempotencyKey, $proposalRevision, null);
+    }
+
+    public function reject(NegotiationSession $session, string $propertyId, string $reason, string $actorId, string $principalId, int $expectedPropertyRevision, string $idempotencyKey): NegotiationSession
+    {
+        if (trim($reason) === '') throw new DomainException('A rejection reason is required.');
+        return $this->propertyCommand($session, NegotiationAction::REJECT, $propertyId, null, $actorId, $principalId, $expectedPropertyRevision, $idempotencyKey, null, trim($reason));
+    }
+
+    public function withdraw(NegotiationSession $session, string $propertyId, string $actorId, string $principalId, int $expectedPropertyRevision, string $idempotencyKey): NegotiationSession
+    {
+        return $this->propertyCommand($session, NegotiationAction::WITHDRAW, $propertyId, null, $actorId, $principalId, $expectedPropertyRevision, $idempotencyKey, null, null);
+    }
+
+    public function reproposePriorTerm(NegotiationSession $session, NegotiationSession $priorSession, string $propertyId, string $actorId, string $principalId, int $expectedPropertyRevision, string $idempotencyKey): NegotiationSession
+    {
+        if ($session->priorSessionId === null || $session->priorSessionId !== $priorSession->sessionId) throw new DomainException('The new session does not explicitly reference this prior session.');
+        $priorState = $priorSession->replay()->properties[$propertyId] ?? null;
+        if ($priorState === null || $priorState->status !== NegotiationPropertyStatus::AGREED || $priorState->agreedProposalRevision === null) {
+            throw new DomainException('Only a previously agreed property can be explicitly re-proposed.');
+        }
+        $priorEvent = null;
+        foreach ($priorSession->events as $event) {
+            if ($event->propertyId === $propertyId && $event->type === NegotiationAction::ACCEPT && $event->proposalRevision === $priorState->agreedProposalRevision) $priorEvent = $event;
+        }
+        if ($priorEvent === null || $priorEvent->targetSequence === null) throw new DomainException('Prior agreement provenance is incomplete.');
+        $priorProposal = $priorSession->events[$priorEvent->targetSequence - 1] ?? null;
+        if ($priorProposal === null || $priorProposal->principalId !== $principalId) throw new DomainException('Only the original proposer may explicitly re-propose the prior term.');
+        $this->propertyCommand($session, NegotiationAction::REPROPOSE_PRIOR_TERM, $propertyId, $priorState->agreedValue, $actorId, $principalId, $expectedPropertyRevision, $idempotencyKey, null, null, $priorSession->sessionId, $priorProposal->sequence);
+        return $this->propertyCommand($session, NegotiationAction::REPROPOSE_PRIOR_TERM, $propertyId, $priorState->agreedValue, $actorId, $principalId, $expectedPropertyRevision, $idempotencyKey, null, null, $priorSession->sessionId, $priorProposal->sequence);
+    }
+
+    public function complete(NegotiationSession $session, string $actorId, string $principalId, int $expectedSessionRevision, string $idempotencyKey): NegotiationSession
+    {
+        return $this->sessionCommand($session, NegotiationAction::COMPLETE, $actorId, $principalId, $expectedSessionRevision, $idempotencyKey, null);
+    }
+
+    public function cancel(NegotiationSession $session, string $reason, string $actorId, string $principalId, int $expectedSessionRevision, string $idempotencyKey): NegotiationSession
+    {
+        if (trim($reason) === '') throw new DomainException('A cancellation reason is required.');
+        return $this->sessionCommand($session, NegotiationAction::CANCEL, $actorId, $principalId, $expectedSessionRevision, $idempotencyKey, trim($reason));
+    }
+
+    public function close(NegotiationSession $session, string $reason, string $actorId, string $principalId, int $expectedSessionRevision, string $idempotencyKey): NegotiationSession
+    {
+        if (trim($reason) === '') throw new DomainException('A closure reason is required.');
+        return $this->sessionCommand($session, NegotiationAction::CLOSE, $actorId, $principalId, $expectedSessionRevision, $idempotencyKey, trim($reason));
+    }
+
+    private function propertyCommand(
+        NegotiationSession $session, NegotiationAction $action, string $propertyId, mixed $value, string $actorId, string $principalId,
+        int $expectedRevision, string $idempotencyKey, ?int $proposalRevision, ?string $reason,
+        ?string $priorSessionId = null, ?int $priorEventSequence = null
+    ): NegotiationSession {
+        $payload = compact('action', 'propertyId', 'value', 'actorId', 'principalId', 'expectedRevision', 'proposalRevision', 'reason', 'priorSessionId', 'priorEventSequence');
+        $commandHash = CanonicalJson::hash($payload);
+        if ($existing = $this->idempotentReplay($session, $idempotencyKey, $commandHash)) return $existing;
+        $this->assertOpen($session);
+        $property = $this->contractualProperty($session, $propertyId);
+        $state = $session->replay()->properties[$propertyId] ?? new NegotiationPropertyState($propertyId, NegotiationPropertyStatus::NOT_STARTED, 0, 0, null, null, null, null, null, null, null);
+        if ($expectedRevision !== $state->revision) throw new DomainException('STALE_PROPERTY_REVISION: reload the property state before retrying.');
+        $now = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'));
+        $authority = $this->authorize($session, $actorId, $principalId, $action, $propertyId, $now);
+        $proposal = null;
+        $target = null;
+        $eventValue = null;
+        $valueHash = null;
+        $stateBefore = $state->status->value;
+        $stateAfter = $stateBefore;
+        if ($action === NegotiationAction::PROPOSE) {
+            if (!in_array($state->status, [NegotiationPropertyStatus::NOT_STARTED, NegotiationPropertyStatus::REJECTED, NegotiationPropertyStatus::WITHDRAWN], true)) throw new DomainException('A new proposal is allowed only for a not-started, rejected, or withdrawn property.');
+            $this->validateTerm($property, $value);
+            $proposal = $state->lastProposalRevision + 1;
+            $eventValue = $value;
+            $valueHash = CanonicalJson::hash($value);
+            $stateAfter = NegotiationPropertyStatus::PROPOSED->value;
+        } elseif ($action === NegotiationAction::COUNTERPROPOSE) {
+            if (!in_array($state->status, [NegotiationPropertyStatus::PROPOSED, NegotiationPropertyStatus::COUNTERPROPOSED], true) || $state->activeProposerPrincipalId === $principalId) throw new DomainException('Only the other principal may counter an active proposal.');
+            $this->validateTerm($property, $value);
+            $proposal = $state->lastProposalRevision + 1;
+            $eventValue = $value;
+            $valueHash = CanonicalJson::hash($value);
+            $target = $state->activeProposalSequence;
+            $stateAfter = NegotiationPropertyStatus::COUNTERPROPOSED->value;
+        } elseif ($action === NegotiationAction::ACCEPT) {
+            if (!in_array($state->status, [NegotiationPropertyStatus::PROPOSED, NegotiationPropertyStatus::COUNTERPROPOSED], true) || $state->activeProposerPrincipalId === $principalId) throw new DomainException('Only the recipient of the active proposal may accept it.');
+            if ($proposalRevision === null || $proposalRevision !== $state->activeProposalRevision) throw new DomainException('STALE_PROPOSAL_REVISION: acceptance must name the exact active proposal revision.');
+            $proposalEvent = $session->events[$state->activeProposalSequence - 1] ?? null;
+            if ($proposalEvent === null) throw new DomainException('Active proposal event is missing.');
+            $proposal = $state->activeProposalRevision;
+            $eventValue = $state->activeValue;
+            $valueHash = $state->activeValueHash;
+            $target = $state->activeProposalSequence;
+            $stateAfter = NegotiationPropertyStatus::AGREED->value;
+        } elseif ($action === NegotiationAction::REJECT) {
+            if (!in_array($state->status, [NegotiationPropertyStatus::PROPOSED, NegotiationPropertyStatus::COUNTERPROPOSED], true) || $state->activeProposerPrincipalId === $principalId) throw new DomainException('Only the recipient of the active proposal may reject it.');
+            $proposal = $state->activeProposalRevision;
+            $eventValue = $state->activeValue;
+            $valueHash = $state->activeValueHash;
+            $target = $state->activeProposalSequence;
+            $stateAfter = NegotiationPropertyStatus::REJECTED->value;
+        } elseif ($action === NegotiationAction::WITHDRAW) {
+            if (!in_array($state->status, [NegotiationPropertyStatus::PROPOSED, NegotiationPropertyStatus::COUNTERPROPOSED], true) || $state->activeProposerPrincipalId !== $principalId) throw new DomainException('Only the principal who made the active proposal may withdraw it.');
+            $proposal = $state->activeProposalRevision;
+            $eventValue = $state->activeValue;
+            $valueHash = $state->activeValueHash;
+            $target = $state->activeProposalSequence;
+            $stateAfter = NegotiationPropertyStatus::WITHDRAWN->value;
+        } elseif ($action === NegotiationAction::REPROPOSE_PRIOR_TERM) {
+            if ($state->status !== NegotiationPropertyStatus::NOT_STARTED) throw new DomainException('A prior term can be re-proposed only before this property has current-session events.');
+            $this->validateTerm($property, $value);
+            $proposal = $state->lastProposalRevision + 1;
+            $eventValue = $value;
+            $valueHash = CanonicalJson::hash($value);
+            $stateAfter = NegotiationPropertyStatus::PROPOSED->value;
+        } else {
+            throw new DomainException('Unsupported property negotiation action.');
+        }
+        return $this->append($session, $action, $propertyId, $proposal, $eventValue, $valueHash, $actorId, $principalId, $authority, $reason, $target, $priorSessionId, $priorEventSequence, $expectedRevision, $idempotencyKey, $commandHash, $stateBefore, $stateAfter);
+    }
+
+    private function sessionCommand(NegotiationSession $session, NegotiationAction $action, string $actorId, string $principalId, int $expectedRevision, string $idempotencyKey, ?string $reason): NegotiationSession
+    {
+        $payload = compact('action', 'actorId', 'principalId', 'expectedRevision', 'reason');
+        $commandHash = CanonicalJson::hash($payload);
+        if ($existing = $this->idempotentReplay($session, $idempotencyKey, $commandHash)) return $existing;
+        $this->assertOpen($session);
+        $replay = $session->replay();
+        if ($expectedRevision !== $replay->sessionRevision) throw new DomainException('STALE_SESSION_REVISION: reload the session before retrying.');
+        $now = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'));
+        $authority = $this->authorize($session, $actorId, $principalId, $action, null, $now);
+        if ($action === NegotiationAction::COMPLETE) {
+            if ($session->matchingResult->eligibility !== Eligibility::ELIGIBLE) throw new DomainException('Session cannot complete until all mandatory qualifications are ELIGIBLE.');
+            foreach ($session->requirements->properties as $property) {
+                if ($property->level !== RequirementLevel::CONTRACTUAL) continue;
+                $state = $replay->properties[$property->definition->propertyId] ?? null;
+                if ($state === null || $state->status !== NegotiationPropertyStatus::AGREED) throw new DomainException('Session cannot complete while a contractual property is not AGREED.');
+            }
+        }
+        return $this->append($session, $action, null, null, null, null, $actorId, $principalId, $authority, $reason, null, null, null, 0, $idempotencyKey, $commandHash, $replay->sessionStatus->value, match ($action) {
+            NegotiationAction::COMPLETE => NegotiationSessionStatus::COMPLETE->value,
+            NegotiationAction::CANCEL => NegotiationSessionStatus::CANCELLED->value,
+            NegotiationAction::CLOSE => NegotiationSessionStatus::CLOSED->value,
+            default => throw new DomainException('Unsupported session action.'),
+        });
+    }
+
+    private function append(
+        NegotiationSession $session, NegotiationAction $action, ?string $propertyId, ?int $proposalRevision, mixed $value, ?string $valueHash,
+        string $actorId, string $principalId, ?string $authority, ?string $reason, ?int $targetSequence, ?string $priorSessionId,
+        ?int $priorEventSequence, int $expectedPropertyRevision, string $idempotencyKey, string $commandHash, string $stateBefore, string $stateAfter
+    ): NegotiationSession {
+        if ($idempotencyKey === '' || trim($idempotencyKey) !== $idempotencyKey) throw new DomainException('A non-empty normalized idempotency key is required.');
+        $occurredAt = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.u\Z');
+        if ($session->events !== [] && new \DateTimeImmutable($occurredAt) < new \DateTimeImmutable($session->events[array_key_last($session->events)]->occurredAt)) {
+            throw new DomainException('Negotiation event time cannot move backwards.');
+        }
+        $sequence = count($session->events) + 1;
+        $event = new NegotiationEvent(
+            $sequence, $session->sessionId . ':event:' . $sequence, $action, $propertyId, $proposalRevision, $value, $valueHash,
+            $actorId, $principalId, $authority, $occurredAt, $reason, $targetSequence, $priorSessionId, $priorEventSequence,
+            $expectedPropertyRevision, $idempotencyKey, $commandHash, $stateBefore, $stateAfter
+        );
+        return new NegotiationSession(
+            $session->sessionId, $session->projectId, $session->roleAssignmentId, $session->projectPrincipalId, $session->candidatePrincipalId,
+            $session->matchingRunId, $session->matchingCreatedAt, $session->evaluationInstant, $session->matchingInputSnapshotHash,
+            $session->requirementProfileId, $session->requirementProfileVersion, $session->requirementProfileHash,
+            $session->roleTemplateId, $session->roleTemplateVersion, $session->profileSnapshotRefs, $session->disclosureSnapshotId,
+            $session->disclosureGrantRevisions, $session->requirements, $session->matchingResult, $session->roleAssignment,
+            $session->authorityGrants, $session->priorSessionId, [...$session->events, $event]
+        );
+    }
+
+    private function authorize(NegotiationSession $session, string $actorId, string $principalId, NegotiationAction $action, ?string $propertyId, \DateTimeImmutable $at): ?string
+    {
+        if (!in_array($principalId, [$session->projectPrincipalId, $session->candidatePrincipalId], true) || $actorId === '' || $principalId === '') {
+            throw new DomainException('Actor must act for one of the two session principals.');
+        }
+        if ($actorId === $principalId) return null;
+        foreach ($session->authorityGrants as $grant) {
+            if ($grant->permits($actorId, $principalId, $action, $propertyId, $at)) return $grant->authorityReference;
+        }
+        throw new DomainException('Actor has no valid authority to act for this principal, action, and property.');
+    }
+
+    private function contractualProperty(NegotiationSession $session, string $propertyId): RequirementProperty
+    {
+        foreach ($session->requirements->properties as $property) {
+            if ($property->definition->propertyId === $propertyId && $property->level === RequirementLevel::CONTRACTUAL) return $property;
+        }
+        throw new DomainException('Only CONTRACTUAL properties are negotiable in P3.');
+    }
+
+    private function validateTerm(RequirementProperty $property, mixed $value): void
+    {
+        $definition = $property->definition;
+        $validType = match ($definition->valueType) {
+            'DECIMAL' => is_int($value) || is_float($value),
+            'INTEGER' => is_int($value),
+            'STRING' => is_string($value),
+            'BOOLEAN' => is_bool($value),
+            'ENUM' => is_string($value) && ($definition->allowedValues === [] || in_array($value, $definition->allowedValues, true)),
+            'SET' => is_array($value) && array_is_list($value) && count($value) === count(array_unique($value)) && array_reduce($value, static fn(bool $ok, mixed $v): bool => $ok && is_string($v) && ($definition->allowedValues === [] || in_array($v, $definition->allowedValues, true)), true),
+            default => false,
+        };
+        if (!$validType) throw new DomainException('Negotiated value does not match the exact PropertyDefinition type.');
+        $constraint = $property->constraint;
+        $matches = match ($property->comparator) {
+            Comparator::MIN => is_numeric($value) && $value >= $constraint['min'],
+            Comparator::MAX => is_numeric($value) && $value <= $constraint['max'],
+            Comparator::RANGE => is_numeric($value) && $value >= $constraint['min'] && $value <= $constraint['max'],
+            Comparator::EXACT => in_array($definition->valueType, ['DECIMAL', 'INTEGER'], true) ? is_numeric($value) && is_numeric($constraint['value']) && (float) $value === (float) $constraint['value'] : $value === $constraint['value'],
+            Comparator::ANY_OF => is_array($value) && array_intersect($value, $constraint['values']) !== [],
+            Comparator::ALL_OF => is_array($value) && array_diff($constraint['values'], $value) === [],
+        };
+        if (!$matches) throw new DomainException('Negotiated value does not satisfy the pinned contractual requirement.');
+    }
+
+    private function assertOpen(NegotiationSession $session): void
+    {
+        if ($session->replay()->sessionStatus !== NegotiationSessionStatus::OPEN) throw new DomainException('Negotiation session is not OPEN.');
+    }
+
+    private function idempotentReplay(NegotiationSession $session, string $key, string $commandHash): ?NegotiationSession
+    {
+        if ($key === '') throw new DomainException('An idempotency key is required.');
+        foreach ($session->events as $event) {
+            if ($event->idempotencyKey !== $key) continue;
+            if (!hash_equals($event->commandHash, $commandHash)) throw new DomainException('IDEMPOTENCY_KEY_REUSED: the key already belongs to a different command.');
+            return $session;
+        }
+        return null;
+    }
+}
