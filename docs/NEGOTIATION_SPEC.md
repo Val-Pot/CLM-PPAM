@@ -1,31 +1,34 @@
 # Negotiation Engine Specification
 
-**Status:** Draft for P0 review
+**Status:** P3 implementation contract  
+**Depends on:** accepted P0, P1, and P2  
+**Boundary:** standalone PPAM; in-memory prototype; no persistence, API, UI, or CLM integration
 
-## 1. Purpose
+## 1. Purpose and scope
 
-Negotiation turns matching findings and unresolved contractual values into explicit, auditable decisions between parties. It operates per property and does not create a legal agreement or CLM record.
+Negotiation converts contractual property requirements and matching findings into explicit, auditable decisions between two principals. It is property-level and does not create a legal agreement, AgreementDraft, or CLM record.
 
-## 2. Session context
+P3 negotiates **CONTRACTUAL** properties only. MANDATORY properties remain qualification gates and are never negotiated as a substitute for eligibility. PREFERRED, OPTIONAL, and INFORMATIONAL terms may be considered later through the separately specified draft-inclusion workflow; P3 does not silently turn them into contractual terms.
 
-A NegotiationSession references:
+## 2. Immutable session context
 
-- project and RoleAssignment;
-- participant and counterparty identities;
-- authority/representation context for each actor;
-- originating MatchingRun;
-- pinned ProjectRequirementProfile and RoleTemplate versions;
-- initial resolved profile snapshots, including ProjectParticipantProfile;
-- evidence-decision and disclosure snapshots used by the originating MatchingRun;
-- session status and revision.
+A NegotiationSession pins:
 
-The session's context is immutable. P0 supports exactly two principal parties: the project-side party and the candidate participant. A representative is an actor acting for one of those principals, not a third principal.
+- session, project, RoleAssignment, project-side principal, and candidate principal;
+- originating MatchingRun ID, creation timestamp, evaluation instant, input snapshot hash, and rule-set version through the pinned result;
+- exact RequirementProfile ID, version, and canonical content hash;
+- RoleTemplate ID and version;
+- profile snapshot references, disclosure snapshot ID and grant revisions, and evidence provenance through the MatchingResult snapshot;
+- authority grants supplied by the trusted application boundary;
+- optional prior session reference used only for explicit fresh re-proposal.
 
-Any material ProjectRequirementProfile change requires a new MatchingRun and a new NegotiationSession. Profile changes likewise do not replace the session's pinned values. The old session remains inspectable and unchanged. Prior acceptances are not carried into a new session automatically.
+There are exactly two principal parties: the project-side principal and the candidate participant. An agent or representative is an actor for one principal, not a third principal.
 
-## 3. Property negotiation state
+A new assessment that should reflect changed requirements, profiles, evidence, or disclosure requires a new MatchingRun and NegotiationSession. An existing session never changes its pinned context. Prior acceptances are not copied to the new session.
 
-Suggested states:
+## 3. Property state
+
+Property state is derived from append-only events:
 
 - NOT_STARTED
 - PROPOSED
@@ -34,11 +37,11 @@ Suggested states:
 - REJECTED
 - WITHDRAWN
 
-The state is per property and derived from its event history. Session-level state is separate.
+Each property has its own optimistic revision and proposal revision. Session revision is separate. Agreement on one property does not imply agreement on another property or completion of the session.
 
-## 4. Events
+## 4. Commands and events
 
-Minimum event types:
+Supported commands/events:
 
 - PROPOSE
 - COUNTERPROPOSE
@@ -50,88 +53,93 @@ Minimum event types:
 - SESSION_CANCEL
 - SESSION_CLOSE
 
-Each event records:
+Every event records a sequential event number/ID, idempotency key and command hash, session/property IDs, proposal revision and value where applicable, canonical value hash, actor, represented principal, authority reference, server-assigned timestamp, reason, superseded/answered event reference, expected property revision, and before/after states.
 
-- unique event ID and idempotency key;
-- session and property IDs where applicable;
-- proposal revision and value;
-- actor and represented participant, if any;
-- actor authority reference;
-- timestamp;
-- reason/comment where required;
-- event being answered or superseded;
-- prior state and resulting state.
-
-Events are append-only. A correction is a new event, not an edit to history. REPROPOSE_PRIOR_TERM records the prior session and agreed term being reintroduced, the original proposer, the new proposal revision, and the actor explicitly initiating the fresh offer.
+Events are immutable and append-only. Corrections are new events. The event stream is the source of truth; the projector deterministically reconstructs property and session state.
 
 ## 5. Transition rules
 
 ### PROPOSE
-Allowed when the property is NOT_STARTED, REJECTED, or WITHDRAWN. Creates a new proposal revision and sets PROPOSED. A new proposal does not erase the earlier terminal event or its history.
+
+Allowed when a contractual property is NOT_STARTED, REJECTED, or WITHDRAWN. The proposer is deemed to assent to that exact offer revision. A new offer increments the proposal revision and does not erase prior history.
 
 ### COUNTERPROPOSE
-Allowed in response to an active proposal. Creates a new revision, references the proposal it counters, and sets COUNTERPROPOSED. The previous proposal remains in history but is no longer the active offer.
+
+Allowed only for the principal receiving the active offer. It creates a new proposal revision and supersedes the previous active offer. The counterproposer is deemed to assent to the new counterproposal.
 
 ### ACCEPT
-Accepts one exact active proposal revision. In P0, the proposer is deemed to assent to the offer by submitting it; the other principal party must accept it. On acceptance by that counterparty, the property becomes AGREED.
 
-For a counterproposal, the counterproposer is deemed to assent to its own counterproposal; the original proposer must accept it. An acceptance of revision N does not accept revision N+1. A representative may accept only on behalf of the principal whose authority is recorded and valid for the property/action.
+Allowed only for the recipient of the active proposal. It must name the exact active proposal revision. Acceptance of revision N cannot accept revision N+1. The property becomes AGREED only after the recipient accepts the exact offer.
 
 ### REJECT
-Rejects the referenced active proposal. The reason is required when the property policy requires it. The property becomes REJECTED; other property states are unchanged.
+
+Allowed only for the recipient of the active proposal. P3 requires a non-empty rejection reason. The property becomes REJECTED; other properties remain unchanged.
 
 ### WITHDRAW
-Withdraws the actor's own active proposal or counterproposal. The property becomes WITHDRAWN unless another active proposal is created by a subsequent event.
 
-### Reopening agreed terms
-There is no REOPEN event in P0. An agreed term cannot be changed in place. Changing an agreed term requires a new MatchingRun and NegotiationSession.
+Allowed only for the principal who made the active proposal. The property becomes WITHDRAWN.
+
+### Value validation
+
+Every proposed value must match the exact pinned PropertyDefinition type and cardinality and satisfy the pinned contractual comparator/constraint. No cross-version conversion, inferred unit conversion, or implicit normalization is performed. A value outside the effective contractual constraint is rejected rather than treated as an agreed exception.
+
+### Agreed terms
+
+There is no REOPEN or in-place amendment command. An AGREED property is terminal in its session. Changing an agreed term requires a new MatchingRun and NegotiationSession.
 
 ### REPROPOSE_PRIOR_TERM
-Allowed only in a new NegotiationSession that references a prior session and a specific previously AGREED property. The original proposer must explicitly initiate this event. It creates a new proposal revision in the new session, using the prior agreed value only if it remains valid under the new requirement and profile snapshots. The other principal must ACCEPT the exact new revision. The old acceptance is provenance only and does not count as current-session acceptance. If either party changes the value, use an ordinary PROPOSE/COUNTERPROPOSE flow.
 
-## 6. Concurrency and idempotency
+Allowed only in a new session explicitly referencing the prior session and a property that was AGREED there. The original proposer must explicitly initiate it. The new MatchingRun and current requirement snapshot must still contain the exact property definition version, and the prior value must satisfy the new pinned contractual constraint. The event references the prior session and accepted offer. It creates a new proposal revision; the other principal must freshly accept it. The prior acceptance is provenance only.
 
-- Commands include an expected property revision or expected state version.
-- A command based on a stale revision is rejected with a conflict response; the client must reload and decide again.
-- An idempotency key prevents duplicate processing of retried commands.
-- Events are ordered by a server-assigned sequence within the session.
-- Two concurrent proposals cannot both silently become the active offer for the same property.
-- Acceptance is bound to the exact proposal revision and value hash.
+## 6. Identity, authority, concurrency, and idempotency
 
-## 7. Session completion
+- A principal may act for itself.
+- A representative may act only under a pinned authority grant matching actor, represented principal, action, property scope, and validity interval.
+- The authority grant is an input from a trusted application boundary; this in-memory prototype does not verify signatures, external identity, or legal authority.
+- Every property command carries an expected property revision. Session commands carry an expected session revision. Stale commands fail with a conflict and must be retried only after reloading current state.
+- Every command requires an idempotency key. Repeating the same key and same command returns the existing session without appending a duplicate event. Reusing a key for a different command is rejected.
+- Event sequence is assigned by the engine. Durable multi-process use must enforce append and expected-revision checks atomically in persistence.
 
-A session may be marked complete only when:
+The engine assigns event timestamps through an injected clock; callers cannot pass timestamps in individual commands. Production must supply a trusted server clock.
 
-1. all required parties and authority checks are satisfied;
-2. all properties required for draft readiness are AGREED;
-3. all mandatory requirements that need verification are satisfied;
-4. no unresolved policy or value conflicts remain;
-5. the completion action is explicitly recorded.
+## 7. Session completion and terminal outcomes
 
-A session may be cancelled or closed with unresolved items, but the resulting status must clearly indicate that no complete draft was achieved.
+SESSION_COMPLETE is allowed only when:
 
-Partial agreement is valid and visible. Agreement on one property never implies agreement on another property or on the entire draft.
+1. the originating MatchingResult has ELIGIBLE status (all mandatory qualifications are satisfied);
+2. every CONTRACTUAL property in the pinned RequirementProfile is AGREED;
+3. the completing actor is one of the two principals or has explicit session-scoped authority;
+4. the completion event is appended with the current expected session revision.
 
-## 8. Profile and requirement changes during negotiation
+A session may instead be cancelled or closed with unresolved properties. CANCEL and CLOSE require a reason and never imply a complete agreement or draft.
 
-A profile, evidence, disclosure, or requirement update does not alter the active session's pinned values. If an update is intended to affect the assessment, create a new MatchingRun and NegotiationSession. The previous session remains immutable and prior acceptances do not transfer automatically.
+Matching agreement-readiness is not party consent. Only the exact proposal acceptance events establish AGREED.
 
-To avoid needlessly re-negotiating unchanged terms, a party may explicitly re-propose a previously agreed term in the new session using REPROPOSE_PRIOR_TERM. This is a fresh offer, not automatic carry-forward: the original proposer must take the explicit action and the other principal must freshly accept the new revision. The new run must first confirm that the term remains valid and in scope.
+## 8. Deliberate implementation boundaries
 
-## 9. Required tests
+P3 is an in-memory domain prototype. It does not implement durable event storage, database transactions, multi-process locking, production identity, external authority validation, trusted MatchingRun creation, current disclosure revalidation, API, UI, legal agreement generation, draft inclusion, or CLM integration.
 
-- proposal and acceptance;
-- counterproposal then acceptance;
-- acceptance of stale proposal revision rejected;
-- rejection with required reason;
-- withdrawal;
-- independent agreement on multiple properties;
-- partial agreement and incomplete session;
-- unauthorized actor and invalid representation;
-- duplicate idempotency key;
-- concurrent commands using same expected revision;
-- session completion with unresolved contractual property;
-- profile/evidence/disclosure update during session leaves the pinned session unchanged;
-- prior agreed term is not transferred automatically;
-- explicit REPROPOSE_PRIOR_TERM creates a new revision and requires fresh counterparty acceptance;
-- event history replay produces the same property and session states.
+Before API or persistence exposure, a trusted application service must validate current identity and authority, create MatchingRuns with server-assigned immutable timestamps, revalidate current disclosure grants, and persist session/event append operations atomically with optimistic concurrency. A replayed entire old MatchingRun batch is not made fresh merely because a new NegotiationSession is created.
+
+## 9. Acceptance tests
+
+P3 covers:
+
+1. proposal and exact-revision acceptance;
+2. counterproposal and acceptance of the counterproposal;
+3. stale proposal revision rejection;
+4. rejection reason and property isolation;
+5. proposer-only withdrawal;
+6. independent property states and partial agreement;
+7. unauthorized actor rejection;
+8. representative authority scope and validity;
+9. idempotent retry and conflicting key reuse;
+10. concurrent commands using the same expected revision;
+11. rejection of non-CONTRACTUAL properties;
+12. exact type and requirement-constraint validation;
+13. completion only after all contractual terms are agreed and mandatory eligibility is ELIGIBLE;
+14. immutable pinned session context;
+15. no automatic carry-forward of prior terms;
+16. explicit re-proposal by the original proposer with fresh acceptance;
+17. deterministic event replay;
+18. cancellation and closure without implying completion.
