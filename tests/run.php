@@ -294,7 +294,7 @@ $test('role-specific grant does not disclose another role', function () use ($as
     $f = candidateFixture('candidate-A'); $role = new RoleAssignment('other-role', PROJECT_ID, 'candidate-A', ROLE_TEMPLATE_ID, 1);
     $grant = new DisclosureGrant('role-only', 1, 'candidate-A', PROJECT_ID, $f['role']->roleAssignmentId, ['prop-experience'], [DisclosurePurpose::MATCHING], '2026-01-01T00:00:00Z', null, 'candidate-A');
     $profiles = [$f['profiles'][0], $f['profiles'][1], new ProfileSnapshot('other-role-profile', 1, ContextType::ROLE, 'candidate-A', 'other-role', [])];
-    $projection = (new DisclosureProjector())->project($role, $profiles, new DisclosureSnapshot('role-only-snapshot', [$grant]), ['prop-experience'], EVALUATION_INSTANT);
+    $projection = (new DisclosureProjector())->project($role, $profiles, new DisclosureSnapshot('role-only-snapshot', [$grant]), ['prop-experience'], EVALUATION_INSTANT, CREATED_AT);
     $assert($projection->assignments === []);
 });
 
