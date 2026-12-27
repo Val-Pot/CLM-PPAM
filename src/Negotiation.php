@@ -372,7 +372,6 @@ final class NegotiationEngine
         if ($priorEvent === null || $priorEvent->targetSequence === null) throw new DomainException('Prior agreement provenance is incomplete.');
         $priorProposal = $priorSession->events[$priorEvent->targetSequence - 1] ?? null;
         if ($priorProposal === null || $priorProposal->principalId !== $principalId) throw new DomainException('Only the original proposer may explicitly re-propose the prior term.');
-        $this->propertyCommand($session, NegotiationAction::REPROPOSE_PRIOR_TERM, $propertyId, $priorState->agreedValue, $actorId, $principalId, $expectedPropertyRevision, $idempotencyKey, null, null, $priorSession->sessionId, $priorProposal->sequence);
         return $this->propertyCommand($session, NegotiationAction::REPROPOSE_PRIOR_TERM, $propertyId, $priorState->agreedValue, $actorId, $principalId, $expectedPropertyRevision, $idempotencyKey, null, null, $priorSession->sessionId, $priorProposal->sequence);
     }
 
