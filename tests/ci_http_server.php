@@ -150,15 +150,26 @@ if ($serviceToken === '' || !str_starts_with($authorization, 'Bearer ')
 }
 
 $body = [];
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    ci_json_response(405, ['ok' => false, 'error' => ['code' => 'METHOD_NOT_ALLOWED']]);
+}
 $raw = file_get_contents('php://input');
 if ($raw === false || strlen($raw) > 16384) {
     ci_json_response(400, ['ok' => false, 'error' => ['code' => 'INVALID_REQUEST']]);
 }
 try {
     $body = json_decode($raw, true, 16, JSON_THROW_ON_ERROR);
-    if (!is_array($body) || ($body['schema_version'] ?? null) !== '1'
+    $allowedEnvelopeKeys = ['schema_version', 'request_id', 'idempotency_key', 'verified_identity', 'payload'];
+    if (!is_array($body) || array_is_list($body)
+        || array_diff(array_keys($body), $allowedEnvelopeKeys) !== []
+        || ($body['schema_version'] ?? null) !== '1'
         || !is_string($body['request_id'] ?? null) || $body['request_id'] === ''
-        || !is_array($body['verified_identity'] ?? null)) {
+        || !hash_equals($body['request_id'], (string) ($_SERVER['HTTP_X_REQUEST_ID'] ?? ''))
+        || !is_array($body['verified_identity'] ?? null)
+        || array_is_list($body['verified_identity'])
+        || array_diff(array_keys($body['verified_identity']), ['issuer', 'subject']) !== []
+        || !is_string($body['verified_identity']['issuer'] ?? null)
+        || !is_string($body['verified_identity']['subject'] ?? null)) {
         throw new DomainException('INVALID_REQUEST');
     }
     $identity = $body['verified_identity'];
@@ -251,9 +262,10 @@ try {
 } catch (DomainException $error) {
     if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
     $message = $error->getMessage();
-    $status = str_contains($message, 'STALE_') ? 409
+    $status = in_array($message, ['INVALID_REQUEST', 'UNKNOWN_ARGUMENT', 'IDEMPOTENCY_KEY_REQUIRED'], true) ? 400
+        : (str_contains($message, 'STALE_') ? 409
         : (in_array($message, ['FORBIDDEN', 'PPAM_IDENTITY_NOT_MAPPED'], true) ? 403
-        : ($message === 'NOT_FOUND' || $message === 'DRAFT_NOT_FOUND' ? 404 : 422));
+        : ($message === 'NOT_FOUND' || $message === 'DRAFT_NOT_FOUND' ? 404 : 422)));
     $code = $status === 409 ? 'STATE_CONFLICT'
         : ($status === 403 ? 'FORBIDDEN'
         : ($status === 404 ? 'NOT_FOUND' : 'DOMAIN_REJECTED'));
