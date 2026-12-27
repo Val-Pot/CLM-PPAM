@@ -18,7 +18,9 @@ A NegotiationSession references:
 - initial resolved profile snapshots;
 - session status and revision.
 
-The session's context is immutable. If requirements change materially, the application must create an explicit amendment or a new session according to a rule approved before implementation. It must never silently replace the pinned requirements.
+The session's context is immutable. P0 supports exactly two principal parties: the project-side party and the candidate participant. A representative is an actor acting for one of those principals, not a third principal.
+
+Any material ProjectRequirementProfile change requires a new MatchingRun and a new NegotiationSession. Profile changes likewise do not replace the session's pinned values. The old session remains inspectable and unchanged. Prior acceptances are not carried into a new session automatically.
 
 ## 3. Property negotiation state
 
@@ -70,9 +72,9 @@ Allowed when the property is NOT_STARTED, or when the current policy permits a n
 Allowed in response to an active proposal. Creates a new revision, references the proposal it counters, and sets COUNTERPROPOSED. The previous proposal remains in history but is no longer the active offer.
 
 ### ACCEPT
-Accepts one exact active proposal revision. The accepting actor must be a required party other than the proposer, unless the policy explicitly supports multi-party acknowledgement. The state becomes AGREED only when all required parties have accepted the same effective revision.
+Accepts one exact active proposal revision. In P0, the proposer is deemed to assent to the offer by submitting it; the other principal party must accept it. On acceptance by that counterparty, the property becomes AGREED.
 
-An acceptance of revision N does not accept revision N+1.
+For a counterproposal, the counterproposer is deemed to assent to its own counterproposal; the original proposer must accept it. An acceptance of revision N does not accept revision N+1. A representative may accept only on behalf of the principal whose authority is recorded and valid for the property/action.
 
 ### REJECT
 Rejects the referenced active proposal. The reason is required when the property policy requires it. The property becomes REJECTED; other property states are unchanged.
@@ -81,7 +83,7 @@ Rejects the referenced active proposal. The reason is required when the property
 Withdraws the actor's own active proposal or counterproposal. The property becomes WITHDRAWN unless another active proposal is created by a subsequent event.
 
 ### REOPEN
-If allowed, reopens a previously agreed/rejected property through an explicit event, reason, and new revision. Existing acceptance history remains intact. Whether reopening is permitted after session completion is an open P0 decision.
+REOPEN is not supported in P0. An agreed term cannot be changed in place. A rejected or withdrawn term may be negotiated again through a new PROPOSE event and a new proposal revision. Changing an agreed term requires a new MatchingRun and NegotiationSession.
 
 ## 6. Concurrency and idempotency
 
@@ -110,7 +112,7 @@ Partial agreement is valid and visible. Agreement on one property never implies 
 
 A profile update does not silently alter the session's pinned values.
 
-A change that affects the active negotiation must be represented as an explicit event or amendment that references the new profile/requirement version and explains its effect. P0 must decide whether material requirement changes force a new MatchingRun and a new NegotiationSession. The safe default is to preserve the old session and start a new run/session for materially changed requirements.
+A profile update does not alter the active session's pinned values. A material requirement change requires a new MatchingRun and a new NegotiationSession. To use changed participant profile values, create a new MatchingRun and session. The previous session remains immutable and its acceptances are not automatically carried forward.
 
 ## 9. Required tests
 
