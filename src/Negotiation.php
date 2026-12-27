@@ -497,7 +497,7 @@ final class NegotiationEngine
         \DateTimeImmutable $occurredAt
     ): NegotiationSession {
         if ($idempotencyKey === '' || trim($idempotencyKey) !== $idempotencyKey) throw new DomainException('A non-empty normalized idempotency key is required.');
-        $occurredAt = $occurredAt->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\\TH:i:s.u\\Z');
+        $occurredAt = $occurredAt->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.u\Z');
         if ($session->events !== [] && new \DateTimeImmutable($occurredAt) < new \DateTimeImmutable($session->events[array_key_last($session->events)]->occurredAt)) {
             throw new DomainException('Negotiation event time cannot move backwards.');
         }
