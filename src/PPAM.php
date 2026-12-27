@@ -526,6 +526,224 @@ final readonly class MatchingResult implements \JsonSerializable
     }
 }
 
+
+enum MissingScoreTreatment: string { case EXCLUDE = 'EXCLUDE'; case SCORE = 'SCORE'; }
+enum RankingStatus: string { case RANKED = 'RANKED'; case NOT_ELIGIBLE = 'NOT_ELIGIBLE'; case PENDING = 'PENDING'; case NO_SCOREABLE_PROPERTIES = 'NO_SCOREABLE_PROPERTIES'; }
+
+final readonly class PropertyScoreRule
+{
+    public function __construct(
+        public string $propertyId,
+        public int $weight,
+        public int $matchScoreBasisPoints,
+        public int $mismatchScoreBasisPoints,
+        public MissingScoreTreatment $missingTreatment,
+        public ?int $missingScoreBasisPoints = null,
+    ) {
+        if ($propertyId === '' || $weight < 1 || $weight > 1_000_000) throw new DomainException('Invalid property scoring identity or weight.');
+        foreach ([$matchScoreBasisPoints, $mismatchScoreBasisPoints] as $score) if ($score < 0 || $score > 10_000) throw new DomainException('Property scores must be between 0 and 10000 basis points.');
+        if ($missingTreatment === MissingScoreTreatment::EXCLUDE && $missingScoreBasisPoints !== null) throw new DomainException('EXCLUDE missing treatment must not define a missing score.');
+        if ($missingTreatment === MissingScoreTreatment::SCORE && ($missingScoreBasisPoints === null || $missingScoreBasisPoints < 0 || $missingScoreBasisPoints > 10_000)) throw new DomainException('SCORE missing treatment requires a score between 0 and 10000 basis points.');
+    }
+}
+
+final readonly class RankingProfile
+{
+    /** @param list<PropertyScoreRule> $rules */
+    public function __construct(
+        public string $profileId,
+        public int $version,
+        public string $requirementProfileId,
+        public int $requirementProfileVersion,
+        public array $rules,
+    ) {
+        if ($profileId === '' || $version < 1 || $requirementProfileId === '' || $requirementProfileVersion < 1 || $rules === [] || !array_is_list($rules)) throw new DomainException('Invalid ranking profile.');
+        $seen = [];
+        foreach ($rules as $rule) {
+            if (!$rule instanceof PropertyScoreRule) throw new DomainException('Ranking rules must be PropertyScoreRule values.');
+            if (isset($seen[$rule->propertyId])) throw new DomainException('A ranking profile may define one score rule per property.');
+            $seen[$rule->propertyId] = true;
+        }
+    }
+}
+
+final readonly class PropertyScoreContribution implements \\JsonSerializable
+{
+    public function __construct(
+        public string $propertyId,
+        public string $propertyCode,
+        public PropertyOutcome $outcome,
+        public int $weight,
+        public ?int $scoreBasisPoints,
+        public bool $included,
+        public string $treatment,
+    ) {}
+
+    public function jsonSerialize(): array
+    {
+        return [
+            'propertyId' => $this->propertyId,
+            'propertyCode' => $this->propertyCode,
+            'outcome' => $this->outcome->value,
+            'weight' => $this->weight,
+            'scoreBasisPoints' => $this->scoreBasisPoints,
+            'included' => $this->included,
+            'treatment' => $this->treatment,
+        ];
+    }
+}
+
+final readonly class RankedCandidate implements \\JsonSerializable
+{
+    /** @param list<PropertyScoreContribution> $contributions */
+    public function __construct(
+        public string $participantId,
+        public RankingStatus $status,
+        public Eligibility $eligibility,
+        public ?int $rank,
+        public ?int $scoreBasisPoints,
+        public int $coverageBasisPoints,
+        public int $appliedWeight,
+        public int $configuredWeight,
+        public array $contributions,
+    ) {}
+
+    public function jsonSerialize(): array
+    {
+        return [
+            'participantId' => $this->participantId,
+            'status' => $this->status->value,
+            'eligibility' => $this->eligibility->value,
+            'rank' => $this->rank,
+            'scoreBasisPoints' => $this->scoreBasisPoints,
+            'coverageBasisPoints' => $this->coverageBasisPoints,
+            'appliedWeight' => $this->appliedWeight,
+            'configuredWeight' => $this->configuredWeight,
+            'contributions' => $this->contributions,
+        ];
+    }
+}
+
+final readonly class RankingRunResult implements \\JsonSerializable
+{
+    /** @param list<RankedCandidate> $candidates */
+    public function __construct(
+        public string $runId,
+        public string $createdAt,
+        public string $rankingProfileId,
+        public int $rankingProfileVersion,
+        public string $requirementProfileId,
+        public int $requirementProfileVersion,
+        public string $inputSnapshotHash,
+        public array $candidates,
+    ) {}
+
+    public function jsonSerialize(): array
+    {
+        return [
+            'runId' => $this->runId,
+            'createdAt' => $this->createdAt,
+            'rankingProfileId' => $this->rankingProfileId,
+            'rankingProfileVersion' => $this->rankingProfileVersion,
+            'requirementProfileId' => $this->requirementProfileId,
+            'requirementProfileVersion' => $this->requirementProfileVersion,
+            'inputSnapshotHash' => $this->inputSnapshotHash,
+            'candidates' => $this->candidates,
+        ];
+    }
+}
+
+final class RankingEngine
+{
+    /**
+     * @param array<string, MatchingResult> $candidateResults keyed by participant ID
+     */
+    public function rank(string $runId, string $createdAt, RankingProfile $profile, array $candidateResults): RankingRunResult
+    {
+        if ($runId === '' || $createdAt === '' || $candidateResults === []) throw new DomainException('Ranking run metadata and candidate results are required.');
+        new \\DateTimeImmutable($createdAt);
+        foreach ($candidateResults as $participantId => $result) {
+            if (!is_string($participantId) || trim($participantId) === '' || !$result instanceof MatchingResult) throw new DomainException('Candidate results must be MatchingResult values keyed by participant ID.');
+            if (($result->inputRefs['requirementProfile']['id'] ?? null) !== $profile->requirementProfileId
+                || ($result->inputRefs['requirementProfile']['version'] ?? null) !== $profile->requirementProfileVersion) {
+                throw new DomainException('Candidate matching result does not use the ranking profile requirement snapshot.');
+            }
+        }
+
+        $rules = $profile->rules;
+        usort($rules, static fn(PropertyScoreRule $a, PropertyScoreRule $b): int => $a->propertyId <=> $b->propertyId);
+        $configuredWeight = array_sum(array_map(static fn(PropertyScoreRule $r): int => $r->weight, $rules));
+        $rankable = [];
+        $unrankable = [];
+        $hashCandidates = [];
+        foreach ($candidateResults as $participantId => $result) {
+            $hashCandidates[$participantId] = $result->inputSnapshotHash;
+            if ($result->eligibility !== Eligibility::ELIGIBLE) {
+                $status = $result->eligibility === Eligibility::INELIGIBLE ? RankingStatus::NOT_ELIGIBLE : RankingStatus::PENDING;
+                $unrankable[] = new RankedCandidate($participantId, $status, $result->eligibility, null, null, 0, 0, $configuredWeight, []);
+                continue;
+            }
+            $propertyResults = [];
+            foreach ($result->properties as $property) $propertyResults[$property->propertyId] = $property;
+            $numerator = 0;
+            $appliedWeight = 0;
+            $contributions = [];
+            foreach ($rules as $rule) {
+                $property = $propertyResults[$rule->propertyId] ?? null;
+                if (!$property instanceof PropertyMatchResult) throw new DomainException('Ranking profile references a property absent from a candidate matching result.');
+                if ($property->requirementLevel !== RequirementLevel::PREFERRED) throw new DomainException('P2 default ranking may score only PREFERRED properties.');
+                if ($property->outcome === PropertyOutcome::MATCH) {
+                    $score = $rule->matchScoreBasisPoints;
+                    $included = true;
+                    $treatment = 'MATCH_SCORE';
+                } elseif ($property->outcome === PropertyOutcome::MISMATCH) {
+                    $score = $rule->mismatchScoreBasisPoints;
+                    $included = true;
+                    $treatment = 'MISMATCH_SCORE';
+                } elseif ($rule->missingTreatment === MissingScoreTreatment::SCORE) {
+                    $score = $rule->missingScoreBasisPoints;
+                    $included = true;
+                    $treatment = 'EXPLICIT_MISSING_SCORE';
+                } else {
+                    $score = null;
+                    $included = false;
+                    $treatment = 'EXCLUDED_FROM_DENOMINATOR';
+                }
+                if ($included) {
+                    $numerator += $score * $rule->weight;
+                    $appliedWeight += $rule->weight;
+                }
+                $contributions[] = new PropertyScoreContribution($rule->propertyId, $property->propertyCode, $property->outcome, $rule->weight, $score, $included, $treatment);
+            }
+            if ($appliedWeight === 0) {
+                $unrankable[] = new RankedCandidate($participantId, RankingStatus::NO_SCOREABLE_PROPERTIES, $result->eligibility, null, null, 0, 0, $configuredWeight, $contributions);
+                continue;
+            }
+            $scoreBasisPoints = intdiv(($numerator * 2) + $appliedWeight, 2 * $appliedWeight);
+            $coverageBasisPoints = intdiv(($appliedWeight * 20_000) + $configuredWeight, 2 * $configuredWeight);
+            $rankable[] = new RankedCandidate($participantId, RankingStatus::RANKED, $result->eligibility, null, $scoreBasisPoints, $coverageBasisPoints, $appliedWeight, $configuredWeight, $contributions);
+        }
+
+        usort($rankable, static fn(RankedCandidate $a, RankedCandidate $b): int => [$b->scoreBasisPoints, $a->participantId] <=> [$a->scoreBasisPoints, $b->participantId]);
+        $ranked = [];
+        $previousScore = null;
+        $currentRank = 0;
+        foreach ($rankable as $index => $candidate) {
+            if ($previousScore === null || $candidate->scoreBasisPoints !== $previousScore) $currentRank = $index + 1;
+            $ranked[] = new RankedCandidate($candidate->participantId, $candidate->status, $candidate->eligibility, $currentRank, $candidate->scoreBasisPoints, $candidate->coverageBasisPoints, $candidate->appliedWeight, $candidate->configuredWeight, $candidate->contributions);
+            $previousScore = $candidate->scoreBasisPoints;
+        }
+        usort($unrankable, static fn(RankedCandidate $a, RankedCandidate $b): int => $a->participantId <=> $b->participantId);
+        $ordered = [...$ranked, ...$unrankable];
+        ksort($hashCandidates);
+        $hashPayload = [
+            'rankingProfile' => ['id' => $profile->profileId, 'version' => $profile->version, 'requirementProfileId' => $profile->requirementProfileId, 'requirementProfileVersion' => $profile->requirementProfileVersion, 'rules' => $rules],
+            'candidateMatchingInputHashes' => $hashCandidates,
+        ];
+        return new RankingRunResult($runId, $createdAt, $profile->profileId, $profile->version, $profile->requirementProfileId, $profile->requirementProfileVersion, CanonicalJson::hash($hashPayload), $ordered);
+    }
+}
+
 final class MatchingEngine
 {
     public function __construct(private readonly ProfileResolver $resolver = new ProfileResolver()) {}
