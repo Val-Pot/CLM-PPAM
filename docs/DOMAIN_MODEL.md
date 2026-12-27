@@ -72,9 +72,11 @@ A reusable definition of a role, including:
 - role identifier and version;
 - role name and description;
 - included PropertyDefinitions;
-- default PropertyRequirementPolicy for each property;
+- default PropertyRequirementPolicy fields for each property;
 - optional accepted value constraints or preference alternatives;
 - template lifecycle status.
+
+The RoleTemplate supplies defaults. The ProjectRequirementProfile applies explicit field-level overrides; unspecified fields inherit. The effective policy must be materialized and version-pinned in the requirement profile snapshot.
 
 A template does not itself assign a participant to a project.
 
@@ -94,7 +96,7 @@ A versioned snapshot manifest of property assignments specific to one RoleAssign
 
 ### 2.9 ProjectRequirementProfile
 
-A versioned set of requirements for a project and role context. It references a RoleTemplate version and defines project-specific requested properties, constraints, requirement policies, and any allowed alternatives.
+A versioned set of requirements for a project and role context. It references a RoleTemplate version and defines project-specific requested properties, constraints, field-level overrides to default requirement policies, and any allowed alternatives. Each property must resolve to exactly one effective policy; missing or contradictory policies invalidate the profile.
 
 It is distinct from a project process profile: it describes what a role needs, not how project work is executed.
 
