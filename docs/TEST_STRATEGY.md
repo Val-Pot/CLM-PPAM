@@ -180,16 +180,19 @@ Fixtures must be deterministic. Avoid real personal data and real identity docum
 - deferred technology/infrastructure choices are explicitly identified as implementation decisions;
 - every normative rule has at least one test scenario.
 
-### Gate P1 — Profiles
-- all profile and property validation tests pass;
-- context resolution is deterministic and traceable;
-- old versions remain retrievable.
+### Gate P1 — Profile resolution and matching pilot
+- the three-context resolver and property validation pass for the defined pilot fixtures;
+- the two-candidate scenarios in [P1_ACCEPTANCE_SCENARIOS.md](P1_ACCEPTANCE_SCENARIOS.md) all pass;
+- eligibility and pre-negotiation readiness aggregation are correct;
+- evidence and disclosure snapshots are pinned and reproducible;
+- no ranking, UI, CLM, or production persistence is required.
 
-### Gate P2 — Matching
-- all mandatory, contractual, preferred, optional, and informational cases pass;
+### Gate P2 — Matching expansion and ranking
+- broader mandatory, contractual, preferred, optional, and informational cases pass;
+- ranking, weights, tie handling, and missing-value scoring are explicit and tested;
 - no hidden scoring;
 - identical snapshots produce identical results;
-- matching is executable without UI, database, or CLM.
+- expanded matching remains executable without CLM.
 
 ### Gate P3 — Negotiation
 - every permitted transition is tested;
@@ -230,25 +233,11 @@ CI must run on pull requests and pushes to the working branches. P0 may initiall
 No CLM workflow is invoked from PPAM CI.
 
 
-## 9. First implementation pilot — deliberately narrow
+## 9. First implementation pilot
 
-The first executable PPAM slice is limited to profile resolution and matching. It is not the full lifecycle implementation.
+The pilot's scope and acceptance criteria are maintained in two focused documents to avoid duplication:
 
-Scope:
-- one RoleTemplate and one RoleAssignment;
-- one ProjectRequirementProfile with several properties;
-- three profile contexts (global ParticipantProfile, ProjectParticipantProfile, RoleContextProfile);
-- two synthetic candidates;
-- matching without ranking or score weights;
-- evidence and disclosure snapshots sufficient to test deterministic outcomes;
-- no representatives, negotiation, AgreementDraft composition, CLM adapter, or CLM side effects.
+- [P1_PILOT_SCOPE.md](P1_PILOT_SCOPE.md) — implementation boundary and exit gate.
+- [P1_ACCEPTANCE_SCENARIOS.md](P1_ACCEPTANCE_SCENARIOS.md) — synthetic fixtures and exact expected results.
 
-Acceptance scenarios:
-1. Candidate A satisfies all mandatory requirements.
-2. Candidate B has a declared mandatory mismatch where evidence is NOT_REQUIRED.
-3. Candidate B's required-but-unverified property has outcome UNVERIFIED (with any claim comparison kept provisional); the overall candidate eligibility is PENDING if no other mandatory failure exists.
-4. A project-specific value overrides the global value; a role-context value overrides the project value.
-5. A hidden property is UNKNOWN to the project and does not leak its private value or withholding status.
-6. Re-running the same immutable inputs produces byte-for-byte equivalent normalized results.
-
-Only after these scenarios are accepted should negotiation and Composer be implemented. The broader P0 specification remains the target architecture, but these later lifecycle components are outside the first pilot's executable scope.
+These two documents are the single source of detail for P1. This test strategy defines the test layers and acceptance gates; it does not duplicate the pilot scenarios.
