@@ -616,13 +616,13 @@ $test('P2-RANK-016 UNVERIFIED and EVIDENCE_REJECTED contributions cannot bypass 
         foreach ($original->properties as $property) {
             if ($property->propertyId !== 'prop-commitments') { $properties[] = $property; continue; }
             $evidenceState = $outcome === PropertyOutcome::EVIDENCE_REJECTED ? EvidenceState::REJECTED : EvidenceState::PENDING_REVIEW;
-            $properties[] = new PPAM\\PropertyMatchResult(
+            $properties[] = new PPAM\PropertyMatchResult(
                 $property->propertyId, $property->propertyCode, $property->definitionVersion, $property->requirementLevel,
                 $outcome, $property->resolvedValue, $property->valueState, $evidenceState, $property->claimComparison,
                 null, null, [$outcome->value], 'Evidence is not a scoreable verified match.', $property->provenance, null
             );
         }
-        $results['candidate-B'] = new PPAM\\MatchingResult(
+        $results['candidate-B'] = new PPAM\MatchingResult(
             $original->runId, $original->createdAt, $original->evaluationInstant, $original->inputSnapshotHash,
             $original->matchingRuleSetVersion, $original->eligibility, $original->agreementReadiness, $properties,
             $original->auditTrace, $original->inputRefs
