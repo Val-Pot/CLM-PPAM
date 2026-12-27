@@ -500,6 +500,17 @@ $test('P2 ranking hash and ordering are independent of candidate input order', f
     $assert(array_map(static fn($candidate): string => $candidate->participantId, $second->candidates) === ['candidate-A', 'candidate-B']);
 });
 
+$test('P2 ranking rejects a candidate key that differs from the pinned participant', function () use ($assert): void {
+    $results = rankingResults(['PHP', 'Python']);
+    $profile = new RankingProfile('ranking-identity-v1', 1, 'requirements-backend-v1', 1, [
+        new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::EXCLUDE)
+    ]);
+    try {
+        (new RankingEngine())->rank('ranking-run-identity', CREATED_AT, $profile, ['some-other-participant' => $results['candidate-A']]);
+    } catch (DomainException) { return; }
+    throw new RuntimeException('Expected participant identity mismatch to be rejected.');
+});
+
 $test('P2 score rule validates explicit missing treatment', function () use ($assert): void {
     try {
         new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::SCORE);
