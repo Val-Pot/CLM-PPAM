@@ -39,4 +39,4 @@ See [P2 ranking specification](docs/P2_RANKING_SPEC.md), [P1 implementation deci
 
 ## Current boundary
 
-P2 implements outcome-based ranking for explicitly configured PREFERRED properties. Negotiation, Composer, representatives, numeric preference curves, production identity/authorization integration, evidence binary storage, persistence schema, API, UI, and CLM adapter remain outside the current prototype. PPAM creates no CLM records or economic effects.
+P2 implements outcome-based ranking for explicitly configured PREFERRED properties, with a mandatory profile-level minimum coverage threshold and same-batch evaluation-time validation. Negotiation, Composer, representatives, numeric preference curves, production identity/authorization integration, evidence binary storage, persistence schema, API, UI, and CLM adapter remain outside the current prototype. PPAM creates no CLM records or economic effects.
