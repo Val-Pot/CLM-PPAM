@@ -152,6 +152,35 @@ function rankingResults(array $requiredStackValues = ['PHP', 'Python'], bool $hi
     return $results;
 }
 
+function rankingResultsWithCommitments(): array
+{
+    $base = requirements();
+    $d = definitions();
+    $requirementProfile = new RequirementProfile(
+        $base->profileId,
+        $base->version,
+        $base->projectId,
+        $base->roleTemplateId,
+        $base->roleTemplateVersion,
+        [
+            new RequirementProperty($d['stack'], RequirementLevel::PREFERRED, Comparator::ANY_OF, ['values' => ['PHP', 'Python']]),
+            new RequirementProperty($d['commitments'], RequirementLevel::PREFERRED, Comparator::EXACT, ['value' => 'none']),
+        ]
+    );
+    $engine = new MatchingEngine();
+    $results = [];
+    foreach (['candidate-A', 'candidate-B'] as $candidate) {
+        $fixture = candidateFixture($candidate);
+        $fixture['requirements'] = $requirementProfile;
+        $grant = $fixture['disclosure']->grants[0];
+        $fixture['disclosure'] = new DisclosureSnapshot('ranking-commitments-' . $candidate, [
+            new DisclosureGrant($grant->grantId, $grant->revision + 1, $grant->participantId, $grant->projectId, null, ['prop-stack', 'prop-commitments'], [DisclosurePurpose::MATCHING], $grant->validFrom, $grant->validUntil, $grant->grantor)
+        ]);
+        $results[$candidate] = $engine->match(matchingInput($candidate, $fixture, 'ranking-commitments-' . $candidate));
+    }
+    return $results;
+}
+
 $tests = [];
 $test = static function (string $name, callable $fn) use (&$tests): void { $tests[$name] = $fn; };
 $assert = static function (bool $ok, string $message = 'Assertion failed.'): void { if (!$ok) throw new RuntimeException($message); };
@@ -385,17 +414,19 @@ $test('missing contractual value blocks readiness but not eligibility', function
 });
 
 
-$test('P2-RANK-001 P2 ranking orders eligible candidates by explicit weighted score', function () use ($assert): void {
-    $results = rankingResults(['PHP']);
-    $profile = new RankingProfile('ranking-stack-v1', 1, 'requirements-backend-v1', 1, [
-        new PropertyScoreRule('prop-stack', 3, 10000, 2500, MissingScoreTreatment::EXCLUDE)
+$test('P2-RANK-001 P2 ranking orders candidates by explicit weighted multi-property score', function () use ($assert): void {
+    $results = rankingResultsWithCommitments();
+    $profile = new RankingProfile('ranking-weighted-v1', 1, 'requirements-backend-v1', 1, [
+        new PropertyScoreRule('prop-stack', 1, 10000, 2500, MissingScoreTreatment::EXCLUDE),
+        new PropertyScoreRule('prop-commitments', 3, 10000, 0, MissingScoreTreatment::EXCLUDE),
     ]);
     $ranked = (new RankingEngine())->rank('ranking-run-1', CREATED_AT, $profile, $results);
     $a = $ranked->candidates[0]; $b = $ranked->candidates[1];
     $assert($a->participantId === 'candidate-A' && $a->rank === 1 && $a->scoreBasisPoints === 10000);
     $assert($b->participantId === 'candidate-B' && $b->rank === 2 && $b->scoreBasisPoints === 2500);
     $assert($a->coverageBasisPoints === 10000 && $b->coverageBasisPoints === 10000);
-    $assert($a->contributions[0]->treatment === 'MATCH_SCORE' && $b->contributions[0]->treatment === 'MISMATCH_SCORE');
+    $assert($a->contributions[0]->treatment === 'MATCH_SCORE' && $b->contributions[1]->treatment === 'MISMATCH_SCORE');
+    $assert($a->matchingRunId === $results['candidate-A']->runId && $a->matchingInputSnapshotHash === $results['candidate-A']->inputSnapshotHash);
 });
 
 $test('P2-RANK-002 P2 equal scores remain tied with competition ranking', function () use ($assert): void {
