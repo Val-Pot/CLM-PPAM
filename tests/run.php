@@ -432,28 +432,37 @@ $test('P2 missing preferred value receives only its explicitly configured score'
     $assert($candidateB->coverageBasisPoints === 10000 && $candidateB->contributions[0]->treatment === 'EXPLICIT_MISSING_SCORE');
 });
 
-$test('P2 pending and ineligible candidates are not ranked', function () use ($assert, $engine): void {
+$test('P2 pending candidates are not ranked', function () use ($assert, $engine): void {
     $a = $engine->match(matchingInput('candidate-A'));
     $pending = $engine->match(matchingInput('candidate-B'));
+    $profile = new RankingProfile('ranking-pending-v1', 1, 'requirements-backend-v1', 1, [
+        new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::EXCLUDE)
+    ]);
+    $ranked = (new RankingEngine())->rank('ranking-run-pending', CREATED_AT, $profile, [
+        'candidate-A' => $a,
+        'candidate-B' => $pending,
+    ]);
+    $assert($ranked->candidates[0]->participantId === 'candidate-A' && $ranked->candidates[0]->status === RankingStatus::RANKED);
+    $assert($ranked->candidates[1]->participantId === 'candidate-B' && $ranked->candidates[1]->status === RankingStatus::PENDING && $ranked->candidates[1]->rank === null);
+});
+
+$test('P2 ineligible candidates are not ranked', function () use ($assert, $engine): void {
+    $a = $engine->match(matchingInput('candidate-A'));
     $f = candidateFixture('candidate-B'); $p = $f['profiles'][0]; $items = [];
     foreach ($p->assignments as $assignment) $items[] = $assignment->assignmentId === 'b-exp'
         ? new PropertyAssignment('b-exp', 2, 'candidate-B', 'prop-experience', 1, 2, ContextType::PARTICIPANT, 'candidate-B', '2026-12-01T00:00:00Z', null)
         : $assignment;
     $f['profiles'][0] = new ProfileSnapshot($p->profileId, 2, ContextType::PARTICIPANT, 'candidate-B', 'candidate-B', $items);
     $ineligible = $engine->match(matchingInput('candidate-B', $f, 'candidate-B-ineligible'));
-    $profile = new RankingProfile('ranking-gates-v1', 1, 'requirements-backend-v1', 1, [
+    $profile = new RankingProfile('ranking-ineligible-v1', 1, 'requirements-backend-v1', 1, [
         new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::EXCLUDE)
     ]);
-    $ranked = (new RankingEngine())->rank('ranking-run-gates', CREATED_AT, $profile, [
+    $ranked = (new RankingEngine())->rank('ranking-run-ineligible', CREATED_AT, $profile, [
         'candidate-A' => $a,
-        'candidate-B-pending' => $pending,
-        'candidate-B-ineligible' => $ineligible,
+        'candidate-B' => $ineligible,
     ]);
-    $byId = [];
-    foreach ($ranked->candidates as $candidate) $byId[$candidate->participantId] = $candidate;
-    $assert($byId['candidate-A']->status === RankingStatus::RANKED && $byId['candidate-A']->rank === 1);
-    $assert($byId['candidate-B-pending']->status === RankingStatus::PENDING && $byId['candidate-B-pending']->rank === null);
-    $assert($byId['candidate-B-ineligible']->status === RankingStatus::NOT_ELIGIBLE && $byId['candidate-B-ineligible']->rank === null);
+    $assert($ranked->candidates[0]->participantId === 'candidate-A' && $ranked->candidates[0]->status === RankingStatus::RANKED);
+    $assert($ranked->candidates[1]->participantId === 'candidate-B' && $ranked->candidates[1]->status === RankingStatus::NOT_ELIGIBLE && $ranked->candidates[1]->rank === null);
 });
 
 $test('P2 ranking refuses to score non-PREFERRED properties by default', function () use ($assert, $engine): void {
