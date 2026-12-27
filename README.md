@@ -1,6 +1,6 @@
-# CLM-PPAM — P1 profile resolution and matching core
+# CLM-PPAM — Participant Profiles & Agreement Matching
 
-Standalone Participant Profiles & Agreement Matching prototype.
+Standalone PPAM domain prototype. PPAM is independent of CLM and does not create CLM records or economic effects.
 
 ## Runtime
 
@@ -8,35 +8,32 @@ Standalone Participant Profiles & Agreement Matching prototype.
 - No Composer dependencies
 - No database, network services, UI, or CLM runtime
 
-## Run the PPAM acceptance suite
+## Run the acceptance suites
 
 ```bash
 php tests/run.php
+php tests/negotiation.php
 ```
 
-The test runner executes the P1 profile/matching scenarios, P2 ranking scenarios, and boundary tests. It exits non-zero on failure and writes `build/ppam-test-report.json`. The report includes scenario status and duration, PHP version, commit SHA when running in GitHub Actions, evaluation instant, and baseline input snapshot hashes.
+The P1/P2 runner executes profile resolution, matching, ranking, and boundary scenarios. The P3 runner executes the negotiation event and transition scenarios. Both runners exit non-zero on failure. The P1/P2 runner writes `build/ppam-test-report.json`.
 
-## Implemented
+## Implemented domain slices
 
-- Three-context profile resolution: RoleContextProfile > ProjectParticipantProfile > ParticipantProfile.
-- Immutable in-memory profile and assignment snapshots.
-- Property/project/role/purpose/time-scoped disclosure projection before matching.
-- Evidence-aware matching with pinned evidence decisions and immutable references/hashes.
-- MATCH, MISMATCH, NEGOTIABLE, UNKNOWN, UNVERIFIED, EVIDENCE_REJECTED, and CONFLICT outcomes.
-- Independent eligibility and pre-negotiation agreement-readiness aggregation.
-- ANY_OF set comparison for BACKEND_STACK.
-- Deterministic result ordering and SHA-256 input snapshot hashing.
-- Project-facing JSON excludes internal resolver audit trace.
+- **P1 — Profile resolution and matching:** three-context precedence, scoped disclosure projection, evidence-aware outcomes, eligibility, and pre-negotiation readiness.
+- **P2 — Deterministic ranking:** explicit PREFERRED-property scoring, minimum coverage, same-batch validation, stable ranking hashes, and competition ties.
+- **P3 — Negotiation engine:** immutable session context, two-principal negotiation, exact-revision offers and acceptance, counterproposals, rejection, withdrawal, scoped representative authority, idempotency, optimistic revision checks, append-only event replay, and explicit prior-term re-proposal.
 
-## Architecture
+## Architecture and boundaries
 
-- `src/PPAM.php` — P1 profile/matching core and P2 deterministic ranking engine.
-- `tests/run.php` — synthetic Candidate A/B fixtures, acceptance scenarios, boundary tests, and test report generation.
+- `src/PPAM.php` — P1 matching core and P2 ranking engine.
+- `src/Negotiation.php` — standalone P3 negotiation engine.
+- `tests/run.php` — P1/P2 acceptance and boundary scenarios.
+- `tests/negotiation.php` — P3 negotiation acceptance scenarios.
 - `bootstrap.php` — source bootstrap.
-- `.github/workflows/ci.yml` — PHP 8.2/8.3/8.4 CI matrix.
+- `.github/workflows/ci.yml` — PHP CI matrix.
 
-See [P2 ranking specification](docs/P2_RANKING_SPEC.md), [P1 implementation decisions](docs/IMPLEMENTATION_DECISIONS.md), [implementation status](docs/P1_IMPLEMENTATION_STATUS.md), [pilot scope](docs/P1_PILOT_SCOPE.md), and [acceptance scenarios](docs/P1_ACCEPTANCE_SCENARIOS.md).
+See [P2 ranking specification](docs/P2_RANKING_SPEC.md), [P3 negotiation specification](docs/NEGOTIATION_SPEC.md), [P3 implementation status](docs/P3_IMPLEMENTATION_STATUS.md), and [P1 implementation decisions](docs/IMPLEMENTATION_DECISIONS.md).
 
 ## Current boundary
 
-P2 implements outcome-based ranking for explicitly configured PREFERRED properties, with a mandatory profile-level minimum coverage threshold and same-batch evaluation-time validation. Negotiation, Composer, representatives, numeric preference curves, production identity/authorization integration, evidence binary storage, persistence schema, API, UI, and CLM adapter remain outside the current prototype. PPAM creates no CLM records or economic effects.
+P1–P3 are standalone in-memory prototypes. There is no persistence schema, production API, UI, production identity integration, trusted server-side MatchingRun creation/orchestration, or CLM adapter. The negotiation engine receives immutable MatchingResult and requirement snapshots; its clock and authority grants are supplied by the application boundary. Production use requires trusted identity/authority validation, server-side time, atomic persistence and concurrency control, and durable append-only event storage. PPAM creates no CLM Agreement, AgreementVersion, ACL, obligation, reserve, repayment, or ledger entry.
