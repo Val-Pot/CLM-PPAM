@@ -74,11 +74,12 @@ A RankingRun accepts candidate MatchingResults keyed by participant ID and valid
 
 - each key equals the participant ID pinned in that MatchingResult;
 - each role-assignment ID is unique in the run;
-- all candidates use the exact RequirementProfile ID/version named by the RankingProfile;
+- all candidates use the exact RequirementProfile ID/version named by the RankingProfile and the same canonical hash of its full content;
 - all candidates use the same matching rule-set version;
+- the participant key matches the participant pinned in the MatchingResult, and role-assignment IDs are unique;
 - every scored property exists in every eligible candidate result and is PREFERRED.
 
-The ranking input hash covers the RankingProfile ID/version, exact requirement-profile reference, all scoring rules, and each participant's MatchingResult input snapshot hash. Candidate and rule collections are normalized into stable order. Run ID and creation timestamp are metadata and do not change the input hash.
+The ranking input hash covers the RankingProfile ID/version, exact requirement-profile reference, all scoring rules, each participant's MatchingResult input snapshot hash, and the normalized MatchingResult eligibility/readiness/property outcomes actually consumed by ranking. This prevents a changed or substituted result from retaining the same RankingRun hash merely because its input hash field was reused. Candidate, property, and rule collections are normalized into stable order. Run ID and creation timestamp are metadata and do not change the input hash.
 
 The same RankingProfile and same set of MatchingResult input hashes must produce the same candidate scores, ranks, coverage, and input hash, regardless of input array order.
 
@@ -109,9 +110,10 @@ P2 must test:
 5. PENDING and INELIGIBLE candidates are not ranked;
 6. only PREFERRED properties may be scored by the default engine;
 7. a candidate key cannot mislabel another participant's MatchingResult;
-8. a ranking profile cannot be applied to a different requirement-profile snapshot;
+8. a ranking profile cannot be applied to a different requirement-profile snapshot or divergent requirement content under the same ID/version;
 9. candidate input order does not change output ordering or hash;
-10. invalid missing-score policy is rejected.
+10. a changed MatchingResult output changes the RankingRun hash even if its input hash field is unchanged;
+11. invalid missing-score policy is rejected.
 
 ## 9. Boundary
 
