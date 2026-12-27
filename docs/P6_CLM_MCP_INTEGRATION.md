@@ -1,6 +1,6 @@
 # P6 — Integration with the existing CLM Universal MCP
 
-**Status:** Shared-host deployment and private Python-to-PHP API contract specified; CI integration and production readiness remain pending.  
+**Status:** Deployment shape and common private API envelope specified; operation DTOs, trusted application orchestration, CI integration and production readiness remain pending.  
 **Scope:** Connect PPAM as a domain module through the existing CLM MCP runtime.  
 **Non-goal:** Create a second MCP server, duplicate MCP transport/authentication, or let PPAM write CLM economic records.
 
@@ -106,7 +106,7 @@ The current P5 harness is not this boundary: it uses synthetic fixtures, in-memo
 
 The selected deployment and wire contract are specified separately in [P6 PHP Internal API v1](P6_PHP_INTERNAL_API.md). That document defines the private Docker network, service authentication, verified identity forwarding, fixed routes, request/response envelopes, idempotency, error mapping and CI-only scope. It does not authorize production exposure.
 
-## 5. Candidate fixed MCP tools
+## 6. Candidate fixed MCP tools
 
 The following names are a candidate vocabulary, not registered tools and not an approved production allow-list:
 
@@ -130,15 +130,15 @@ The following names are a candidate vocabulary, not registered tools and not an 
 
 Tool contracts must be reviewed individually. In particular, profile resolution, matching and ranking cannot trust client-supplied snapshots or a raw score. Negotiation commands cannot trust client-supplied actor/principal identity or representative authority. Draft composition cannot trust caller-fabricated inclusion decisions.
 
-## 6. Required implementation sequence
+## 7. Required implementation sequence
 
 ### P6.1 — Contract and bridge design
-- Approve the operation schemas, bounded DTOs and error taxonomy.
+- Define and review operation-specific request/response DTOs, bounded field rules and the domain error taxonomy. The current API v1 document defines the common envelope and candidate routes, not every operation DTO.
 - **Selected for the first deployment:** separate PHP 8.2 container on the same Docker Compose host; private HTTP/JSON over a dedicated CLM↔PPAM network; no published PPAM port.
 - Before rollout, verify the actual host's Compose deployment, network names, secret injection and storage mounts against this design.
-- Define the trusted identity mapping from CLM external identity / ActorContext to PPAM actor and principal identities.
-- Define PPAM authorization policy and its authoritative data source.
-- Define persistence and transaction boundaries for PPAM state.
+- Define the production PPAM identity mapping from verified issuer/subject to PPAM actor, and the separate derivation of principal identity from PPAM project/session state.
+- Define PPAM authorization policy and its authoritative data source; do not substitute CLM ACL.
+- Define PPAM-owned persistence, atomic transaction and idempotency boundaries without inheriting CLM tables or database credentials.
 
 ### P6.2 — CI-only integration proof
 - Add PPAM as a fixed CI-only adapter to the existing CLM MCP SDK runtime; do not create a second MCP server.
@@ -160,7 +160,7 @@ Production exposure remains disabled until all of the following are demonstrated
 - actual MCP end-to-end tests through the shared runtime;
 - explicit approval of each PPAM operation in the CLM production exposure policy.
 
-## 7. Acceptance criteria
+## 8. Acceptance criteria
 
 P6 is not accepted merely because a Python adapter can call a PHP script or because the P5 harness passes.
 
@@ -174,7 +174,7 @@ Acceptance requires:
 7. No SQL bypass and no CLM economic side effects.
 8. CI-only registration remains separate from production exposure until an explicit approval gate is passed.
 
-## 8. Current implementation status
+## 9. Current implementation status
 
 | Area | Status |
 |---|---|
@@ -185,7 +185,7 @@ Acceptance requires:
 | PPAM PHP domain core | P1–P5 prototype |
 | PPAM trusted application orchestration | Not implemented |
 | PPAM durable persistence/concurrency | Not implemented |
-| Python-to-PHP bridge | Deployment shape and API v1 contract specified; runtime not implemented |
+| Python-to-PHP bridge | Deployment shape and common API envelope specified; runtime and operation DTOs not implemented |
 | PPAM tools registered in CLM CI MCP runtime | Not implemented |
 | PPAM production MCP exposure | Prohibited until explicit approval |
 
