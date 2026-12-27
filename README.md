@@ -26,6 +26,7 @@ The P1/P2 runner executes profile resolution, matching, ranking, and boundary sc
 - **P3 — Negotiation engine:** immutable session context, two-principal negotiation, exact-revision offers and acceptance, counterproposals, rejection, withdrawal, scoped representative authority, idempotency, optimistic revision checks, append-only event replay, and explicit prior-term re-proposal.
 - **P4 — Agreement Draft Composer:** deterministic non-binding draft composition, mandatory qualification section, contractual term provenance, explicit inclusion snapshots, completeness diagnostics, and immutable content hashes.
 - **P5 — Agent scenario contract:** structured command names and envelopes, revision-aware state handoff, agent-style end-to-end negotiation-to-draft tests, and explicit production boundaries.
+- **P6 — Shared CLM MCP integration contract:** architecture decision and gated integration sequence. This is a design contract, not a live adapter or production MCP registration.
 
 ## Architecture and boundaries
 
@@ -37,11 +38,13 @@ The P1/P2 runner executes profile resolution, matching, ranking, and boundary sc
 - `tests/composer.php` — P4 composition acceptance scenarios.
 - `tests/agent_scenarios.php` — P5 in-process agent command contract harness.
 - `docs/AGENT_TOOL_CONTRACT.md` — P5 command contract and production boundary.
+- `docs/P6_CLM_MCP_INTEGRATION.md` — P6 shared CLM MCP integration contract and production gates.
+- `docs/P6_PHP_INTERNAL_API.md` — P6 private Python-to-PHP application API v1 contract.
 - `bootstrap.php` — source bootstrap.
 - `.github/workflows/ci.yml` — single-target PHP 8.2 CI.
 
-See [P5 Agent Tool Contract](docs/AGENT_TOOL_CONTRACT.md), [P5 implementation status](docs/P5_IMPLEMENTATION_STATUS.md), [P4 Composer specification](docs/COMPOSER_SPEC.md), [P2 ranking specification](docs/P2_RANKING_SPEC.md), [P3 negotiation specification](docs/NEGOTIATION_SPEC.md), and [P1 implementation decisions](docs/IMPLEMENTATION_DECISIONS.md).
+See [P5 Agent Tool Contract](docs/AGENT_TOOL_CONTRACT.md), [P5 implementation status](docs/P5_IMPLEMENTATION_STATUS.md), [P6 CLM MCP Integration](docs/P6_CLM_MCP_INTEGRATION.md), [P4 Composer specification](docs/COMPOSER_SPEC.md), [P2 ranking specification](docs/P2_RANKING_SPEC.md), [P3 negotiation specification](docs/NEGOTIATION_SPEC.md), and [P1 implementation decisions](docs/IMPLEMENTATION_DECISIONS.md).
 
 ## Current boundary
 
-P1–P5 are standalone in-memory prototypes. There is no persistence schema, production API/MCP server, UI, production identity integration, trusted server-side MatchingRun creation/orchestration, or CLM adapter. P5's agent harness is test-only and uses synthetic fixtures. Production use requires trusted identity/authority validation, server-side time, current disclosure revalidation, atomic persistence and concurrency control, and durable append-only event storage. PPAM creates no CLM Agreement, AgreementVersion, ACL, obligation, reserve, repayment, or ledger entry.
+P1–P5 are standalone in-memory prototypes. P6 specifies how PPAM must connect to the existing CLM MCP host, but does not implement the bridge or register tools. There is no persistence schema, production API/MCP server, UI, production identity integration, trusted server-side MatchingRun creation/orchestration, or CLM adapter. P5's agent harness is test-only and uses synthetic fixtures. Production use requires trusted identity/authority validation, server-side time, current disclosure revalidation, atomic persistence and concurrency control, and durable append-only event storage. PPAM creates no CLM Agreement, AgreementVersion, ACL, obligation, reserve, repayment, or ledger entry.
