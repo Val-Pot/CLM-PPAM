@@ -452,7 +452,7 @@ $test('P2-RANK-002 minimum coverage prevents a 100-point sparse profile from out
     $assert($complete->participantId === 'candidate-A' && $complete->scoreBasisPoints === 7500 && $complete->coverageBasisPoints === 10000 && $complete->rank === 1);
     $assert($sparse->participantId === 'candidate-B' && $sparse->scoreBasisPoints === 10000 && $sparse->coverageBasisPoints === 2500);
     $assert($sparse->status === RankingStatus::BELOW_MINIMUM_COVERAGE && $sparse->rank === null);
-    $assert($ranked->evaluationInstant === EVALUATION_INSTANT);
+    $assert($ranked->evaluationInstant === '2026-12-20T12:00:00.000000Z');
 });
 
 $test('P2-RANK-003 P2 equal scores remain tied with competition ranking', function () use ($assert): void {
