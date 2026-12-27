@@ -690,20 +690,30 @@ final class RankingEngine
         $unrankable = [];
         $hashCandidates = [];
         foreach ($candidateResults as $participantId => $result) {
+            $normalizedProperties = $result->properties;
+            usort($normalizedProperties, static fn(PropertyMatchResult $a, PropertyMatchResult $b): int => $a->propertyId <=> $b->propertyId);
+            $propertyResults = [];
+            foreach ($normalizedProperties as $property) {
+                if (isset($propertyResults[$property->propertyId])) throw new DomainException('Matching result contains duplicate property outcomes.');
+                $propertyResults[$property->propertyId] = $property;
+            }
+            foreach ($rules as $rule) {
+                $property = $propertyResults[$rule->propertyId] ?? null;
+                if (!$property instanceof PropertyMatchResult) throw new DomainException('Ranking profile references a property absent from a candidate matching result.');
+                if ($property->requirementLevel !== RequirementLevel::PREFERRED) throw new DomainException('P2 default ranking may score only PREFERRED properties.');
+            }
             $hashCandidates[$participantId] = [
                 'inputSnapshotHash' => $result->inputSnapshotHash,
                 'matchingRuleSetVersion' => $result->matchingRuleSetVersion,
                 'eligibility' => $result->eligibility->value,
                 'agreementReadiness' => $result->agreementReadiness->value,
-                'properties' => array_map(static fn(PropertyMatchResult $property): array => $property->toArray(), $result->properties),
+                'properties' => array_map(static fn(PropertyMatchResult $property): array => $property->toArray(), $normalizedProperties),
             ];
             if ($result->eligibility !== Eligibility::ELIGIBLE) {
                 $status = $result->eligibility === Eligibility::INELIGIBLE ? RankingStatus::NOT_ELIGIBLE : RankingStatus::PENDING;
                 $unrankable[] = new RankedCandidate($participantId, $status, $result->eligibility, null, null, 0, 0, $configuredWeight, []);
                 continue;
             }
-            $propertyResults = [];
-            foreach ($result->properties as $property) $propertyResults[$property->propertyId] = $property;
             $numerator = 0;
             $appliedWeight = 0;
             $contributions = [];
@@ -757,7 +767,7 @@ final class RankingEngine
         ksort($hashCandidates);
         $hashPayload = [
             'rankingProfile' => ['id' => $profile->profileId, 'version' => $profile->version, 'requirementProfileId' => $profile->requirementProfileId, 'requirementProfileVersion' => $profile->requirementProfileVersion, 'rules' => $rules],
-            'candidateMatchingInputHashes' => $hashCandidates,
+            'candidateMatchingResults' => $hashCandidates,
         ];
         return new RankingRunResult($runId, $createdAt, $profile->profileId, $profile->version, $profile->requirementProfileId, $profile->requirementProfileVersion, CanonicalJson::hash($hashPayload), $ordered);
     }
