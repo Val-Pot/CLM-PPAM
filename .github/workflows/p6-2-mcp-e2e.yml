@@ -26,6 +26,9 @@ jobs:
           ref: feat/p6-2-ppam-mcp-e2e
           path: clm
 
+      - name: Verify pinned shared CLM adapter revision
+        run: test "$(git -C clm rev-parse HEAD)" = "9bd38e2ce8d28b15c4eaef8fc13989befb61f6c8"
+
       - name: Set up PHP 8.2
         uses: shivammathur/setup-php@v2
         with:
