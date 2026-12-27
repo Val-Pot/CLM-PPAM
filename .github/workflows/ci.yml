@@ -1,0 +1,45 @@
+name: PPAM P1 CI
+
+on:
+  push:
+    branches:
+      - main
+      - feat/p1-profile-resolution-matching
+      - fix/p1-trust-boundaries
+  pull_request:
+    branches:
+      - main
+      - docs/ppam-p0-review-remediation
+      - feat/p1-profile-resolution-matching
+
+permissions:
+  contents: read
+
+jobs:
+  php-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ['8.2', '8.3', '8.4']
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          coverage: none
+      - name: Syntax check
+        run: php -l src/PPAM.php && php -l bootstrap.php && php -l tests/run.php
+      - name: Run acceptance tests
+        env:
+          PPAM_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: php tests/run.php
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ppam-p1-test-report-php-${{ matrix.php-version }}
+          path: build/ppam-p1-test-report.json
+          if-no-files-found: ignore

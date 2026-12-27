@@ -186,3 +186,7 @@ Evidence State:
 **BR-083.** Revoking a disclosure grant prevents use in future matching/negotiation snapshots. It does not erase the immutable historical snapshot or rewrite a prior decision.
 
 **BR-084.** Matching-stage agreement readiness is not party consent. READY means contractual inputs are sufficiently resolved to begin negotiation; it does not mean that any term is AGREED or that an AgreementDraft is COMPLETE. Agreement requires the exact-revision negotiation process and the draft's inclusion rules.
+
+**BR-085.** Project-facing matching output may expose the evidence state and the resulting property outcome, but must not expose evidence document references, content hashes, submitter/reviewer identities, decision timestamps, rejection reasons, or verifier-only metadata. Such details remain restricted to the participant, the verifier assigned to the evidence, and separately authorized audit roles. Access to a property disclosure grant does not grant access to its evidence record.
+
+**BR-086.** MatchingRun.createdAt is assigned by the trusted run-creation boundary and is immutable run metadata. Callers must not supply or replay an arbitrary creation timestamp. Disclosure revocation is checked against this trusted timestamp for future-run access control; evaluationInstant remains the explicit business-time input for evaluating grant and assignment validity.
