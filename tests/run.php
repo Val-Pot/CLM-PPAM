@@ -27,6 +27,12 @@ use PPAM\RequirementProperty;
 use PPAM\RoleAssignment;
 use PPAM\Eligibility;
 
+use PPAM\MissingScoreTreatment;
+use PPAM\PropertyScoreRule;
+use PPAM\RankingEngine;
+use PPAM\RankingProfile;
+use PPAM\RankingStatus;
+
 const PROJECT_ID = 'project-agadir-pilot';
 const ROLE_TEMPLATE_ID = 'role-backend-developer';
 const EVALUATION_INSTANT = '2026-12-20T12:00:00Z';
