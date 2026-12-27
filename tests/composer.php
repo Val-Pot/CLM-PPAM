@@ -232,7 +232,7 @@ $tests['P4-CMP-010 repeated composition is deterministic and idempotent'] = stat
     $session = composerAgreeAll($engine, $session);
     $one = $composer->compose('draft-1', 1, $session, composerSnapshot(), $rules);
     $two = $composer->compose('draft-1', 1, $session, composerSnapshot(), $rules);
-    composerAssert($one->contentHash === $two->contentHash && PPAM\CanonicalJson::hash($one) === PPAM\\CanonicalJson::hash($two));
+    composerAssert($one->contentHash === $two->contentHash && PPAM\CanonicalJson::hash($one) === PPAM\CanonicalJson::hash($two));
 };
 
 $tests['P4-CMP-011 prior draft remains immutable when a later session snapshot is composed'] = static function () use ($composer, $rules): void {
