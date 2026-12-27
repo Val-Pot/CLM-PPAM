@@ -235,6 +235,37 @@ $test('evidence submitter cannot approve their own evidence', function () use ($
     throw new RuntimeException('Expected self-review to be rejected.');
 });
 
+$test('participant cannot review own property evidence submitted by an intermediary', function () use ($assert): void {
+    $base = matchingInput('candidate-A');
+    $evidence = [new EvidenceRecord(
+        'intermediary-submitted-evidence', 1, 'a-avail-role', 1, 'prop-availability',
+        EvidenceState::VERIFIED, 'evidence://candidate-a/intermediary', str_repeat('f', 64),
+        'project-coordinator', '2026-01-02T00:00:00Z', 'candidate-A', '2026-01-03T00:00:00Z'
+    )];
+    try {
+        new PPAM\\MatchingInput($base->runId, $base->createdAt, $base->evaluationInstant, $base->requirements, $base->roleAssignment, $base->projection, $base->disclosureSnapshot, $evidence);
+    } catch (DomainException) { return; }
+    throw new RuntimeException('Expected participant self-review to be rejected even when an intermediary submitted the evidence.');
+});
+
+$test('definition version mismatch stays PENDING when ordinary missing-value policy is FAIL', function () use ($engine, $assert, $get): void {
+    $f = candidateFixture('candidate-A'); $p = $f['profiles'][0]; $items = [];
+    foreach ($p->assignments as $a) $items[] = $a->assignmentId === 'a-exp'
+        ? new PropertyAssignment('a-exp', 1, 'candidate-A', 'prop-experience', 2, 5, ContextType::PARTICIPANT, 'candidate-A', '2026-01-01T00:00:00Z', null) : $a;
+    $f['profiles'][0] = new ProfileSnapshot($p->profileId, 2, ContextType::PARTICIPANT, 'candidate-A', 'candidate-A', $items);
+    $baseRequirements = requirements(); $properties = [];
+    foreach ($baseRequirements->properties as $property) {
+        $properties[] = $property->definition->code === 'EXPERIENCE_YEARS'
+            ? new RequirementProperty($property->definition, $property->level, $property->comparator, $property->constraint, $property->evidenceRequired, $property->negotiable, GateConsequence::FAIL, $property->unverifiedEligibility, $property->rejectedEligibility)
+            : $property;
+    }
+    $f['requirements'] = new RequirementProfile($baseRequirements->profileId, $baseRequirements->version, $baseRequirements->projectId, $baseRequirements->roleTemplateId, $baseRequirements->roleTemplateVersion, $properties);
+    $r = $engine->match(matchingInput('candidate-A', $f));
+    $experience = $get($r, 'EXPERIENCE_YEARS');
+    $assert($experience->outcome === PropertyOutcome::UNKNOWN && $experience->eligibilityImpact === 'PENDING');
+    $assert($r->eligibility === Eligibility::PENDING, 'A catalog version mismatch must not make a participant INELIGIBLE.');
+});
+
 $test('set member order does not change the canonical input hash', function () use ($engine, $assert): void {
     $original = $engine->match(matchingInput('candidate-A'));
     $f = candidateFixture('candidate-A'); $p = $f['profiles'][1]; $items = [];
