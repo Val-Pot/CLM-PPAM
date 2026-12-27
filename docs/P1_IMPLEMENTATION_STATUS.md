@@ -2,7 +2,7 @@
 
 **Implementation branch:** `feat/p1-profile-resolution-matching`  
 **Base:** `docs/ppam-p0-review-remediation`  
-**Status:** Implemented in the feature branch; awaiting GitHub Actions validation and review.
+**Status:** Implemented; GitHub Actions matrix is green; awaiting independent review.
 
 ## Delivered
 
@@ -28,8 +28,7 @@ The test runner writes `build/ppam-p1-test-report.json`, containing test names/s
 
 ## Not yet established
 
-- GitHub Actions matrix results on PHP 8.2, 8.3, and 8.4.
 - Acceptance of P1 by independent review.
 - Persistence or durable MatchingRun storage.
 
-A local green run is not a substitute for CI on the exact PR commit. P1 should not be marked accepted until the workflow is green and the implementation has been reviewed.
+GitHub Actions run [#52129889288](https://github.com/Val-Pot/CLM-PPAM/actions/runs/52129889288) passed on PHP 8.2, 8.3, and 8.4 for commit `75644bcc1b21f394849bdd69187ac13c08e57a4f`; each matrix job passed all 18 tests and uploaded its report. P1 should not be marked accepted until the implementation has also been independently reviewed.
