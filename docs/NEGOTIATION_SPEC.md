@@ -44,7 +44,6 @@ Minimum event types:
 - ACCEPT
 - REJECT
 - WITHDRAW
-- REOPEN (only if explicitly allowed by policy)
 - SESSION_COMPLETE
 - SESSION_CANCEL
 - SESSION_CLOSE
@@ -66,7 +65,7 @@ Events are append-only. A correction is a new event, not an edit to history.
 ## 5. Transition rules
 
 ### PROPOSE
-Allowed when the property is NOT_STARTED, or when the current policy permits a new proposal after a prior terminal state. Creates a new proposal revision and sets PROPOSED.
+Allowed when the property is NOT_STARTED, REJECTED, or WITHDRAWN. Creates a new proposal revision and sets PROPOSED. A new proposal does not erase the earlier terminal event or its history.
 
 ### COUNTERPROPOSE
 Allowed in response to an active proposal. Creates a new revision, references the proposal it counters, and sets COUNTERPROPOSED. The previous proposal remains in history but is no longer the active offer.
@@ -82,8 +81,8 @@ Rejects the referenced active proposal. The reason is required when the property
 ### WITHDRAW
 Withdraws the actor's own active proposal or counterproposal. The property becomes WITHDRAWN unless another active proposal is created by a subsequent event.
 
-### REOPEN
-REOPEN is not supported in P0. An agreed term cannot be changed in place. A rejected or withdrawn term may be negotiated again through a new PROPOSE event and a new proposal revision. Changing an agreed term requires a new MatchingRun and NegotiationSession.
+### Reopening agreed terms
+There is no REOPEN event in P0. An agreed term cannot be changed in place. Changing an agreed term requires a new MatchingRun and NegotiationSession.
 
 ## 6. Concurrency and idempotency
 
