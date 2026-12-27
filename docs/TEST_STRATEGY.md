@@ -77,8 +77,9 @@ Every accepted defect and approved business scenario becomes a stable regression
 - missing values;
 - expired and withdrawn assignments;
 - definition version changes;
-- role-context override;
-- same-level conflicting assignments;
+- role-context override over participant profile;
+- same-level conflicting assignments produce CONFLICT, not last-write-wins;
+- exact PropertyDefinition version mismatch is rejected;
 - participant with multiple roles;
 - historical profile retrieval.
 
@@ -117,14 +118,19 @@ Every accepted defect and approved business scenario becomes a stable regression
 - duplicate command idempotency;
 - stale revision conflict;
 - concurrent commands;
-- profile/requirement amendment;
+- profile updates leave the current session pinned;
+- material requirement change starts a new MatchingRun and NegotiationSession;
+- proposer assent and counterparty acceptance;
+- counterproposal and acceptance of the exact new revision;
+- agreed terms cannot be reopened in place;
 - event replay and session completion.
 
 ### E. Composer
 - complete and incomplete draft;
 - unresolved contractual value;
-- mandatory evidence not satisfied;
-- proposal without acceptance;
+- mandatory qualification evidence not satisfied;
+- mandatory qualifications recorded separately from negotiated terms;
+- proposal without counterparty acceptance;
 - superseded proposal;
 - missing provenance;
 - negotiated value without profile assignment;
@@ -157,9 +163,9 @@ Fixtures must be deterministic. Avoid real personal data and real identity docum
 ## 6. Acceptance gates
 
 ### Gate P0 — Specification
-- no unresolved contradiction among documents;
-- all key state and version rules defined;
-- all open decisions listed with an owner/decision point;
+- no unresolved domain contradiction among documents;
+- all P0 domain decisions are fixed in P0_DECISIONS.md;
+- deferred technology/infrastructure choices are explicitly identified as implementation decisions;
 - every normative rule has at least one test scenario.
 
 ### Gate P1 — Profiles
