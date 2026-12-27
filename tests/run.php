@@ -523,7 +523,7 @@ foreach ($tests as $name => $fn) {
     $start = hrtime(true);
     try { $fn(); $passed++; $status = 'PASS'; echo "PASS {$name}\n"; }
     catch (Throwable $e) { $failed++; $status = 'FAIL'; fwrite(STDERR, "FAIL {$name}\n  " . get_class($e) . ': ' . $e->getMessage() . "\n"); }
-    $reports[] = ['scenario' => preg_match('/^(P1-MATCH-\d+)/', $name, $m) ? $m[1] : 'BOUNDARY', 'name' => $name, 'status' => $status, 'durationMs' => round((hrtime(true) - $start) / 1_000_000, 3)];
+    $reports[] = ['scenario' => preg_match('/^(P[12]-[A-Z]+-\d+)/', $name, $m) ? $m[1] : 'BOUNDARY', 'name' => $name, 'status' => $status, 'durationMs' => round((hrtime(true) - $start) / 1_000_000, 3)];
 }
 $e = new MatchingEngine();
 $hashes = ['candidate-A' => $e->match(matchingInput('candidate-A', null, 'report-A'))->inputSnapshotHash, 'candidate-B' => $e->match(matchingInput('candidate-B', null, 'report-B'))->inputSnapshotHash];
