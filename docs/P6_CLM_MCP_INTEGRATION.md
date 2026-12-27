@@ -1,6 +1,6 @@
 # P6 — Integration with the existing CLM Universal MCP
 
-**Status:** Integration boundary specified; implementation is gated by the CLM production-exposure and PPAM application-readiness requirements.  
+**Status:** Shared-host deployment and private Python-to-PHP API contract specified; CI integration and production readiness remain pending.  
 **Scope:** Connect PPAM as a domain module through the existing CLM MCP runtime.  
 **Non-goal:** Create a second MCP server, duplicate MCP transport/authentication, or let PPAM write CLM economic records.
 
@@ -185,7 +185,7 @@ Acceptance requires:
 | PPAM PHP domain core | P1–P5 prototype |
 | PPAM trusted application orchestration | Not implemented |
 | PPAM durable persistence/concurrency | Not implemented |
-| Python-to-PHP bridge | Not implemented; contract required |
+| Python-to-PHP bridge | Deployment shape and API v1 contract specified; runtime not implemented |
 | PPAM tools registered in CLM CI MCP runtime | Not implemented |
 | PPAM production MCP exposure | Prohibited until explicit approval |
 
