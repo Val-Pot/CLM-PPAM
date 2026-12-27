@@ -8,6 +8,7 @@ on:
       - fix/p1-trust-boundaries
       - feat/p2-ranking-engine
       - feat/p3-negotiation-engine
+      - feat/p4-agreement-draft-composer
   pull_request:
     branches:
       - main
@@ -33,11 +34,11 @@ jobs:
           php-version: ${{ matrix.php-version }}
           coverage: none
       - name: Syntax check
-        run: php -l src/PPAM.php && php -l src/Negotiation.php && php -l bootstrap.php && php -l tests/run.php && php -l tests/negotiation.php
+        run: php -l src/PPAM.php && php -l src/Negotiation.php && php -l src/AgreementDraft.php && php -l bootstrap.php && php -l tests/run.php && php -l tests/negotiation.php && php -l tests/composer.php
       - name: Run acceptance tests
         env:
           PPAM_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: php tests/run.php && php tests/negotiation.php
+        run: php tests/run.php && php tests/negotiation.php && php tests/composer.php
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4

@@ -468,6 +468,24 @@ final readonly class PropertyMatchResult implements \JsonSerializable
         private ?array $evidenceDecision,
     ) {}
 
+    /** Internal composer access; deliberately excluded from project-facing JSON. */
+    public function evidenceProvenance(): ?array
+    {
+        if ($this->evidenceDecision === null) return null;
+        return [
+            'evidenceId' => $this->evidenceDecision['evidenceId'] ?? null,
+            'revision' => $this->evidenceDecision['revision'] ?? null,
+            'assignmentId' => $this->evidenceDecision['assignmentId'] ?? null,
+            'assignmentRevision' => $this->evidenceDecision['assignmentRevision'] ?? null,
+            'state' => $this->evidenceDecision['state'] ?? null,
+            'contentHash' => $this->evidenceDecision['contentHash'] ?? null,
+            'verificationRuleVersion' => $this->evidenceDecision['verificationRuleVersion'] ?? null,
+            'reviewedBy' => $this->evidenceDecision['reviewedBy'] ?? null,
+            'decisionAt' => $this->evidenceDecision['decisionAt'] ?? null,
+            'reason' => $this->evidenceDecision['reason'] ?? null,
+        ];
+    }
+
     public function jsonSerialize(): array { return $this->toArray(); }
 
     public function toArray(): array
