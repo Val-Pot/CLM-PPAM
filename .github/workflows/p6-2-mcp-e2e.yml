@@ -1,0 +1,98 @@
+name: PPAM P6.2 MCP E2E
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - feat/p6-2-ppam-ci-http-service
+
+permissions:
+  contents: read
+
+jobs:
+  mcp-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout PPAM
+        uses: actions/checkout@v4
+
+      - name: Checkout shared CLM MCP host
+        uses: actions/checkout@v4
+        with:
+          repository: Val-Pot/CLM
+          ref: main
+          path: clm
+          fetch-depth: 0
+
+      - name: Verify shared CLM adapter is merged into main
+        run: git -C clm merge-base --is-ancestor 58165d7c9955ac4aeafc3758f0fe1d649745d314 HEAD
+
+      - name: Set up PHP 8.2
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install shared CLM MCP runtime dependencies
+        run: python -m pip install -r clm/requirements-mcp-pilot.txt httpx
+
+      - name: Validate PHP CI adapter syntax
+        run: php -l tests/ci_http_server.php
+
+      - name: Validate shared CLM Python adapter and MCP client test
+        env:
+          PYTHONPATH: clm
+        run: python -m compileall -q clm/tools/mcp_server/ppam_ci_server.py clm/tests/test_ppam_mcp_e2e.py
+
+      - name: Start PHP PPAM domain service
+        env:
+          PPAM_CI_SERVICE_TOKEN: ci-only-ppam-service-token
+        run: |
+          mkdir -p /tmp/ppam-php-sessions
+          php -d session.save_path=/tmp/ppam-php-sessions -S 127.0.0.1:8081 tests/ci_http_server.php > /tmp/ppam-php.log 2>&1 &
+          echo $! > /tmp/ppam-php.pid
+          for attempt in $(seq 1 30); do
+            status=$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8081/health || true)
+            if [ "$status" != "000" ]; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/ppam-php.log
+          exit 1
+
+      - name: Start CI-only PPAM adapter on the shared CLM MCP runtime
+        env:
+          PYTHONPATH: clm
+          PPAM_INTERNAL_URL: http://127.0.0.1:8081/internal/v1
+          PPAM_CI_SERVICE_TOKEN: ci-only-ppam-service-token
+        run: |
+          python -m tools.mcp_server.ppam_ci_server > /tmp/ppam-mcp.log 2>&1 &
+          echo $! > /tmp/ppam-mcp.pid
+          for attempt in $(seq 1 30); do
+            status=$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8765/mcp || true)
+            if [ "$status" != "000" ]; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/ppam-mcp.log
+          exit 1
+
+      - name: Run real MCP client/server E2E
+        env:
+          PYTHONPATH: clm
+          PPAM_MCP_URL: http://127.0.0.1:8765/mcp
+        run: python clm/tests/test_ppam_mcp_e2e.py
+
+      - name: Show service logs on failure
+        if: failure()
+        run: |
+          echo '--- PHP PPAM ---'
+          cat /tmp/ppam-php.log || true
+          echo '--- CLM MCP ---'
+          cat /tmp/ppam-mcp.log || true
