@@ -429,7 +429,33 @@ $test('P2-RANK-001 P2 ranking orders candidates by explicit weighted multi-prope
     $assert($a->matchingRunId === $results['candidate-A']->runId && $a->matchingInputSnapshotHash === $results['candidate-A']->inputSnapshotHash);
 });
 
-$test('P2-RANK-002 P2 equal scores remain tied with competition ranking', function () use ($assert): void {
+$test('P2-RANK-002 minimum coverage prevents a 100-point sparse profile from outranking a 75-point complete profile', function () use ($assert): void {
+    $base = requirements(); $d = definitions(); $engine = new MatchingEngine(); $results = [];
+    $req = new RequirementProfile($base->profileId, $base->version, $base->projectId, $base->roleTemplateId, $base->roleTemplateVersion, [
+        new RequirementProperty($d['stack'], RequirementLevel::PREFERRED, Comparator::ANY_OF, ['values' => ['Python']]),
+        new RequirementProperty($d['commitments'], RequirementLevel::PREFERRED, Comparator::EXACT, ['value' => 'none']),
+    ]);
+    foreach (['candidate-A', 'candidate-B'] as $candidate) {
+        $fixture = candidateFixture($candidate); $fixture['requirements'] = $req; $grant = $fixture['disclosure']->grants[0];
+        $propertyIds = $candidate === 'candidate-A' ? ['prop-stack', 'prop-commitments'] : ['prop-stack'];
+        $fixture['disclosure'] = new DisclosureSnapshot('coverage-' . $candidate, [
+            new DisclosureGrant($grant->grantId, $grant->revision + 1, $grant->participantId, $grant->projectId, null, $propertyIds, $grant->purposes, $grant->validFrom, $grant->validUntil, $grant->grantor)
+        ]);
+        $results[$candidate] = $engine->match(matchingInput($candidate, $fixture, 'coverage-' . $candidate));
+    }
+    $profile = new RankingProfile('ranking-min-coverage-v1', 1, 'requirements-backend-v1', 1, [
+        new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::EXCLUDE),
+        new PropertyScoreRule('prop-commitments', 3, 10000, 0, MissingScoreTreatment::EXCLUDE),
+    ], 5000);
+    $ranked = (new RankingEngine())->rank('ranking-min-coverage', CREATED_AT, $profile, $results);
+    $complete = $ranked->candidates[0]; $sparse = $ranked->candidates[1];
+    $assert($complete->participantId === 'candidate-A' && $complete->scoreBasisPoints === 7500 && $complete->coverageBasisPoints === 10000 && $complete->rank === 1);
+    $assert($sparse->participantId === 'candidate-B' && $sparse->scoreBasisPoints === 10000 && $sparse->coverageBasisPoints === 2500);
+    $assert($sparse->status === RankingStatus::BELOW_MINIMUM_COVERAGE && $sparse->rank === null);
+    $assert($ranked->evaluationInstant === EVALUATION_INSTANT);
+});
+
+$test('P2-RANK-003 P2 equal scores remain tied with competition ranking', function () use ($assert): void {
     $results = rankingResults(['PHP', 'Python']);
     $profile = new RankingProfile('ranking-tie-v1', 1, 'requirements-backend-v1', 1, [
         new PropertyScoreRule('prop-stack', 7, 8750, 1000, MissingScoreTreatment::EXCLUDE)
@@ -440,7 +466,7 @@ $test('P2-RANK-002 P2 equal scores remain tied with competition ranking', functi
     $assert($ranked->candidates[0]->scoreBasisPoints === 8750 && $ranked->candidates[1]->scoreBasisPoints === 8750);
 });
 
-$test('P2-RANK-003 P2 missing preferred value is excluded from denominator when configured', function () use ($assert): void {
+$test('P2-RANK-004 P2 missing preferred value is excluded from denominator when configured', function () use ($assert): void {
     $results = rankingResults(['PHP', 'Python'], true);
     $profile = new RankingProfile('ranking-missing-exclude-v1', 1, 'requirements-backend-v1', 1, [
         new PropertyScoreRule('prop-stack', 4, 10000, 0, MissingScoreTreatment::EXCLUDE)
@@ -452,7 +478,7 @@ $test('P2-RANK-003 P2 missing preferred value is excluded from denominator when 
     $assert($candidateB->contributions[0]->treatment === 'EXCLUDED_FROM_DENOMINATOR');
 });
 
-$test('P2-RANK-004 P2 missing preferred value receives only its explicitly configured score', function () use ($assert): void {
+$test('P2-RANK-005 P2 missing preferred value receives only its explicitly configured score', function () use ($assert): void {
     $results = rankingResults(['PHP', 'Python'], true);
     $profile = new RankingProfile('ranking-missing-score-v1', 1, 'requirements-backend-v1', 1, [
         new PropertyScoreRule('prop-stack', 4, 10000, 0, MissingScoreTreatment::SCORE, 3500)
@@ -463,7 +489,7 @@ $test('P2-RANK-004 P2 missing preferred value receives only its explicitly confi
     $assert($candidateB->coverageBasisPoints === 10000 && $candidateB->contributions[0]->treatment === 'EXPLICIT_MISSING_SCORE');
 });
 
-$test('P2-RANK-005 P2 pending candidates are not ranked', function () use ($assert, $engine): void {
+$test('P2-RANK-006 P2 pending candidates are not ranked', function () use ($assert, $engine): void {
     $a = $engine->match(matchingInput('candidate-A'));
     $pending = $engine->match(matchingInput('candidate-B'));
     $profile = new RankingProfile('ranking-pending-v1', 1, 'requirements-backend-v1', 1, [
@@ -477,7 +503,7 @@ $test('P2-RANK-005 P2 pending candidates are not ranked', function () use ($asse
     $assert($ranked->candidates[1]->participantId === 'candidate-B' && $ranked->candidates[1]->status === RankingStatus::PENDING && $ranked->candidates[1]->rank === null);
 });
 
-$test('P2-RANK-006 P2 ineligible candidates are not ranked', function () use ($assert, $engine): void {
+$test('P2-RANK-007 P2 ineligible candidates are not ranked', function () use ($assert, $engine): void {
     $a = $engine->match(matchingInput('candidate-A'));
     $f = candidateFixture('candidate-B'); $p = $f['profiles'][0]; $items = [];
     foreach ($p->assignments as $assignment) $items[] = $assignment->assignmentId === 'b-exp'
@@ -496,7 +522,7 @@ $test('P2-RANK-006 P2 ineligible candidates are not ranked', function () use ($a
     $assert($ranked->candidates[1]->participantId === 'candidate-B' && $ranked->candidates[1]->status === RankingStatus::NOT_ELIGIBLE && $ranked->candidates[1]->rank === null);
 });
 
-$test('P2-RANK-007 P2 ranking refuses to score non-PREFERRED properties by default', function () use ($assert, $engine): void {
+$test('P2-RANK-008 P2 ranking refuses to score non-PREFERRED properties by default', function () use ($assert, $engine): void {
     $result = $engine->match(matchingInput('candidate-A'));
     $profile = new RankingProfile('ranking-invalid-level-v1', 1, 'requirements-backend-v1', 1, [
         new PropertyScoreRule('prop-experience', 1, 10000, 0, MissingScoreTreatment::EXCLUDE)
@@ -507,7 +533,7 @@ $test('P2-RANK-007 P2 ranking refuses to score non-PREFERRED properties by defau
     throw new RuntimeException('Expected ranking to reject a non-PREFERRED scoring rule.');
 });
 
-$test('P2-RANK-008 P2 ranking requires matching runs pinned to the same requirement profile', function () use ($assert, $engine): void {
+$test('P2-RANK-009 P2 ranking requires matching runs pinned to the same requirement profile', function () use ($assert, $engine): void {
     $result = $engine->match(matchingInput('candidate-A'));
     $profile = new RankingProfile('ranking-wrong-requirement-v1', 1, 'another-requirement-profile', 1, [
         new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::EXCLUDE)
@@ -518,7 +544,7 @@ $test('P2-RANK-008 P2 ranking requires matching runs pinned to the same requirem
     throw new RuntimeException('Expected mismatched requirement profile to be rejected.');
 });
 
-$test('P2-RANK-009 P2 ranking hash and ordering are independent of candidate input order', function () use ($assert): void {
+$test('P2-RANK-010 P2 ranking hash and ordering are independent of candidate input order', function () use ($assert): void {
     $results = rankingResults(['PHP', 'Python']);
     $profile = new RankingProfile('ranking-stable-v1', 1, 'requirements-backend-v1', 1, [
         new PropertyScoreRule('prop-stack', 2, 8000, 1000, MissingScoreTreatment::EXCLUDE)
@@ -531,7 +557,7 @@ $test('P2-RANK-009 P2 ranking hash and ordering are independent of candidate inp
     $assert(array_map(static fn($candidate): string => $candidate->participantId, $second->candidates) === ['candidate-A', 'candidate-B']);
 });
 
-$test('P2-RANK-010 P2 ranking rejects a candidate key that differs from the pinned participant', function () use ($assert): void {
+$test('P2-RANK-011 P2 ranking rejects a candidate key that differs from the pinned participant', function () use ($assert): void {
     $results = rankingResults(['PHP', 'Python']);
     $profile = new RankingProfile('ranking-identity-v1', 1, 'requirements-backend-v1', 1, [
         new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::EXCLUDE)
@@ -542,7 +568,7 @@ $test('P2-RANK-010 P2 ranking rejects a candidate key that differs from the pinn
     throw new RuntimeException('Expected participant identity mismatch to be rejected.');
 });
 
-$test('P2-RANK-011 matching results must pin identical requirement profile content', function () use ($assert): void {
+$test('P2-RANK-012 matching results must pin identical requirement profile content', function () use ($assert): void {
     $phpOnly = rankingResults(['PHP']);
     $both = rankingResults(['PHP', 'Python']);
     $profile = new RankingProfile('ranking-requirement-content-v1', 1, 'requirements-backend-v1', 1, [
@@ -557,7 +583,7 @@ $test('P2-RANK-011 matching results must pin identical requirement profile conte
     throw new RuntimeException('Expected different requirement content under the same ID/version to be rejected.');
 });
 
-$test('P2-RANK-012 ranking hash pins matching outcomes as well as input hashes', function () use ($assert): void {
+$test('P2-RANK-013 ranking hash pins matching outcomes as well as input hashes', function () use ($assert): void {
     $results = rankingResults(['PHP', 'Python']);
     $profile = new RankingProfile('ranking-output-hash-v1', 1, 'requirements-backend-v1', 1, [
         new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::EXCLUDE)
@@ -582,7 +608,49 @@ $test('P2-RANK-012 ranking hash pins matching outcomes as well as input hashes',
     $assert($original->inputSnapshotHash !== $changed->inputSnapshotHash);
 });
 
-$test('P2-RANK-013 P2 score rule validates explicit missing treatment', function () use ($assert): void {
+$test('P2-RANK-015 ranking rejects mixed evaluation instants', function () use ($assert, $engine): void {
+    $results = rankingResults(['PHP', 'Python']);
+    $results['candidate-B'] = $engine->match(matchingInput('candidate-B', null, 'matching-different-evaluation-date', null, '2026-12-21T12:00:00Z'));
+    $profile = new RankingProfile('ranking-date-consistency-v1', 1, 'requirements-backend-v1', 1, [
+        new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::EXCLUDE)
+    ], 10000);
+    try { (new RankingEngine())->rank('ranking-mixed-evaluation', CREATED_AT, $profile, $results); }
+    catch (DomainException) { return; }
+    throw new RuntimeException('Expected mixed evaluation instants to be rejected.');
+});
+
+$test('P2-RANK-016 ranking rejects matching results from different creation batches', function () use ($assert, $engine): void {
+    $results = rankingResults(['PHP', 'Python']);
+    $results['candidate-B'] = $engine->match(matchingInput('candidate-B', null, 'matching-different-created-at', '2026-12-20T12:01:00Z', EVALUATION_INSTANT));
+    $profile = new RankingProfile('ranking-batch-consistency-v1', 1, 'requirements-backend-v1', 1, [
+        new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::EXCLUDE)
+    ], 10000);
+    try { (new RankingEngine())->rank('ranking-mixed-batch', CREATED_AT, $profile, $results); }
+    catch (DomainException) { return; }
+    throw new RuntimeException('Expected mixed matching-run creation batches to be rejected.');
+});
+
+$test('P2-RANK-017 canonical requirement hash ignores property list order', function () use ($assert): void {
+    $results = rankingResultsWithCommitments();
+    $base = requirements(); $d = definitions();
+    $reversed = new RequirementProfile($base->profileId, $base->version, $base->projectId, $base->roleTemplateId, $base->roleTemplateVersion, [
+        new RequirementProperty($d['commitments'], RequirementLevel::PREFERRED, Comparator::EXACT, ['value' => 'none']),
+        new RequirementProperty($d['stack'], RequirementLevel::PREFERRED, Comparator::ANY_OF, ['values' => ['PHP', 'Python']]),
+    ]);
+    $fixture = candidateFixture('candidate-B'); $fixture['requirements'] = $reversed; $grant = $fixture['disclosure']->grants[0];
+    $fixture['disclosure'] = new DisclosureSnapshot('ranking-commitments-candidate-B-reversed', [
+        new DisclosureGrant($grant->grantId, $grant->revision + 1, $grant->participantId, $grant->projectId, null, ['prop-stack', 'prop-commitments'], $grant->purposes, $grant->validFrom, $grant->validUntil, $grant->grantor)
+    ]);
+    $results['candidate-B'] = (new MatchingEngine())->match(matchingInput('candidate-B', $fixture, 'ranking-commitments-reversed'));
+    $profile = new RankingProfile('ranking-reordered-requirement-v1', 1, 'requirements-backend-v1', 1, [
+        new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::EXCLUDE),
+        new PropertyScoreRule('prop-commitments', 3, 10000, 0, MissingScoreTreatment::EXCLUDE),
+    ], 10000);
+    $ranked = (new RankingEngine())->rank('ranking-reordered-requirement', CREATED_AT, $profile, $results);
+    $assert(count($ranked->candidates) === 2);
+});
+
+$test('P2-RANK-014 P2 score rule validates explicit missing treatment', function () use ($assert): void {
     try {
         new PropertyScoreRule('prop-stack', 1, 10000, 0, MissingScoreTreatment::SCORE);
     } catch (DomainException) { return; }
