@@ -530,5 +530,5 @@ $hashes = ['candidate-A' => $e->match(matchingInput('candidate-A', null, 'report
 $report = ['suite' => 'PPAM P1/P2 acceptance and boundary tests', 'suiteVersion' => 'P2-ranking-v1', 'commitSha' => getenv('PPAM_COMMIT_SHA') ?: (getenv('GITHUB_SHA') ?: 'local'), 'phpVersion' => PHP_VERSION, 'evaluationInstant' => EVALUATION_INSTANT, 'passed' => $passed, 'failed' => $failed, 'skipped' => 0, 'durationMs' => array_sum(array_column($reports, 'durationMs')), 'baselineInputSnapshotHashes' => $hashes, 'scenarios' => $reports];
 @mkdir(__DIR__ . '/../build', 0775, true);
 file_put_contents(__DIR__ . '/../build/ppam-test-report.json', json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
-echo "\nResult: {$passed} passed, {$failed} failed\nReport: build/ppam-p1-test-report.json\n";
+echo "\nResult: {$passed} passed, {$failed} failed\nReport: build/ppam-test-report.json\n";
 exit($failed === 0 ? 0 : 1);
