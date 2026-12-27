@@ -1,0 +1,120 @@
+# P2 — Deterministic Ranking Specification
+
+**Status:** P2 implementation specification  
+**Repository:** CLM-PPAM  
+**Depends on:** accepted P0 and P1  
+**Boundary:** standalone PPAM; no persistence, API, UI, or CLM integration
+
+## 1. Purpose
+
+P2 adds an explicit, reproducible ranking run over completed P1 MatchingResults. Matching continues to determine eligibility and property outcomes. Ranking is a separate secondary calculation and must never change those outcomes.
+
+A ranking score is a comparison aid under a project-approved, versioned policy. It is not a probability of success, a measure of human worth, or a substitute for reviewing the underlying property results.
+
+## 2. Eligibility gate
+
+Only candidates whose MatchingResult has `eligibility = ELIGIBLE` are score-ranked.
+
+- `INELIGIBLE` candidates are returned as `NOT_ELIGIBLE`, without a rank or score.
+- `PENDING` candidates are returned as `PENDING`, without a rank or score.
+- An eligible candidate whose configured scoreable properties are all excluded by missing-value treatment is returned as `NO_SCOREABLE_PROPERTIES`, without a rank or score.
+
+The ranking engine does not silently promote a pending candidate or compensate for a failed mandatory requirement.
+
+## 3. Scoring policy
+
+A RankingProfile is immutable and versioned. It is bound to one exact RequirementProfile ID and version. It contains one PropertyScoreRule per scoreable property.
+
+P2 default policy permits scoring **PREFERRED** properties only. MANDATORY, CONTRACTUAL, OPTIONAL, and INFORMATIONAL properties are rejected as scoring inputs. A future extension to other levels requires an explicit domain decision and new tests.
+
+Each PropertyScoreRule defines:
+
+- property ID;
+- positive integer weight (1–1,000,000);
+- explicit score for `MATCH`;
+- explicit score for `MISMATCH`;
+- missing-value treatment: `EXCLUDE` or `SCORE`;
+- a required explicit score when missing treatment is `SCORE`.
+
+Scores use integer basis points from 0 through 10,000 (0.00 through 100.00). There are no implicit weights, score defaults, or inferred preferences. Duplicate property rules are invalid. A profile may contain at most 100 rules.
+
+For P2, outcomes other than MATCH and MISMATCH (including UNKNOWN, UNVERIFIED, EVIDENCE_REJECTED, CONFLICT, and NOT_APPLICABLE) are treated as missing for ranking. They never become a zero score unless the policy explicitly selects `SCORE` with a missing score of zero.
+
+## 4. Aggregate score and coverage
+
+For each eligible candidate, the engine calculates a weighted mean over included property contributions:
+
+`score = round_half_up(sum(score_i × weight_i) / sum(included_weight_i))`
+
+The score is stored as integer basis points. The rounding rule is deterministic half-up integer rounding; floating-point arithmetic is not used.
+
+Coverage is reported separately:
+
+`coverage = round_half_up(sum(included_weight_i) / sum(configured_weight_i) × 10,000)`
+
+Coverage communicates how much of the configured scoring weight contributed to the score. It is not added to or multiplied by the score.
+
+- Under `EXCLUDE`, a missing property is omitted from both numerator and score denominator; its configured weight remains in the coverage denominator.
+- Under `SCORE`, the configured missing score contributes using the property's weight.
+- If no weight remains after exclusions, the candidate has `NO_SCOREABLE_PROPERTIES`.
+
+Every contribution reports property ID/code, matching outcome, configured weight, applied score (or null), whether it was included, and the treatment applied.
+
+## 5. Ordering and ties
+
+Ranked candidates are ordered by score descending. Equal integer basis-point scores are ties.
+
+P2 uses competition ranking: `1, 1, 3`. A participant ID may provide stable display order inside a tie, but must never break the tie or be presented as evidence of a better match.
+
+Unranked candidates are listed after ranked candidates in stable participant-ID display order, with their explicit status and no numeric rank.
+
+## 6. Input consistency and reproducibility
+
+A RankingRun accepts candidate MatchingResults keyed by participant ID and validates:
+
+- each key equals the participant ID pinned in that MatchingResult;
+- each role-assignment ID is unique in the run;
+- all candidates use the exact RequirementProfile ID/version named by the RankingProfile;
+- all candidates use the same matching rule-set version;
+- every scored property exists in every eligible candidate result and is PREFERRED.
+
+The ranking input hash covers the RankingProfile ID/version, exact requirement-profile reference, all scoring rules, and each participant's MatchingResult input snapshot hash. Candidate and rule collections are normalized into stable order. Run ID and creation timestamp are metadata and do not change the input hash.
+
+The same RankingProfile and same set of MatchingResult input hashes must produce the same candidate scores, ranks, coverage, and input hash, regardless of input array order.
+
+## 7. Deliberate limitations in P2
+
+P2 implements explicit outcome-based scoring (MATCH/MISMATCH plus explicit missing treatment). It does not infer a score from numeric distance, set-overlap count, subjective text similarity, or model-generated judgments.
+
+The following remain separate future decisions and are not approximated in P2:
+
+- numeric preference curves and distance-based scoring;
+- partial set-overlap scoring beyond the matching comparator's MATCH/MISMATCH result;
+- unit conversion and precision policy;
+- date/time and structured-object comparators;
+- ranking across different RequirementProfile versions;
+- automated or LLM-derived scores;
+- tie-breaking rules that claim a substantive quality difference.
+
+These limitations keep the ranking explainable and prevent accidental scoring semantics from being invented by implementation.
+
+## 8. Acceptance tests
+
+P2 must test:
+
+1. explicit weighted score orders candidates as configured;
+2. exact score ties remain ties under competition ranking;
+3. missing values are excluded from the denominator when configured;
+4. explicit missing scores are applied only when configured;
+5. PENDING and INELIGIBLE candidates are not ranked;
+6. only PREFERRED properties may be scored by the default engine;
+7. a candidate key cannot mislabel another participant's MatchingResult;
+8. a ranking profile cannot be applied to a different requirement-profile snapshot;
+9. candidate input order does not change output ordering or hash;
+10. invalid missing-score policy is rejected.
+
+## 9. Boundary
+
+P2 consumes immutable in-memory MatchingResults and produces a PPAM RankingRunResult. It creates no database tables, external calls, API endpoints, UI, NegotiationSession, AgreementDraft, or CLM effects.
+
+The trusted server-side MatchingRun creation boundary for `createdAt` remains a mandatory prerequisite before API exposure or durable run storage. P2 does not claim to implement that boundary.
