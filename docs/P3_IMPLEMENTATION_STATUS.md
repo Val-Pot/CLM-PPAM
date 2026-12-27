@@ -16,7 +16,7 @@
 - Server-assigned event timestamps through an injected clock.
 - Prior agreed terms are not transferred; only explicit re-proposal by the original proposer creates a new offer requiring fresh acceptance.
 - Completion requires ELIGIBLE matching and AGREED state for every contractual property.
-- 18 focused P3 acceptance scenarios in `tests/negotiation.php`.
+- 19 focused P3 acceptance scenarios in `tests/negotiation.php`.
 
 ## Explicit limitations
 
