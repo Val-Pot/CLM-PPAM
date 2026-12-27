@@ -42,6 +42,11 @@ jobs:
       - name: Validate PHP CI adapter syntax
         run: php -l tests/ci_http_server.php
 
+      - name: Validate shared CLM Python adapter and MCP client test
+        env:
+          PYTHONPATH: clm
+        run: python -m compileall -q clm/tools/mcp_server/ppam_ci_server.py clm/tests/test_ppam_mcp_e2e.py
+
       - name: Start PHP PPAM domain service
         env:
           PPAM_CI_SERVICE_TOKEN: ci-only-ppam-service-token
