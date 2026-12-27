@@ -664,6 +664,7 @@ final class RankingEngine
         new \DateTimeImmutable($createdAt);
         $seenRoleAssignments = [];
         $matchingRuleSetVersion = null;
+        $requirementProfileHash = null;
         foreach ($candidateResults as $participantId => $result) {
             if (!is_string($participantId) || trim($participantId) === '' || !$result instanceof MatchingResult) throw new DomainException('Candidate results must be MatchingResult values keyed by participant ID.');
             if (($result->inputRefs['participantId'] ?? null) !== $participantId) throw new DomainException('Candidate result key does not match the participant pinned in its matching snapshot.');
@@ -676,6 +677,10 @@ final class RankingEngine
                 || ($result->inputRefs['requirementProfile']['version'] ?? null) !== $profile->requirementProfileVersion) {
                 throw new DomainException('Candidate matching result does not use the ranking profile requirement snapshot.');
             }
+            $candidateRequirementHash = $result->inputRefs['requirementProfileHash'] ?? null;
+            if (!is_string($candidateRequirementHash) || preg_match('/^[a-f0-9]{64}$/', $candidateRequirementHash) !== 1) throw new DomainException('Candidate matching result does not expose a valid requirement snapshot hash.');
+            if ($requirementProfileHash === null) $requirementProfileHash = $candidateRequirementHash;
+            elseif (!hash_equals($requirementProfileHash, $candidateRequirementHash)) throw new DomainException('Candidate matching results must use identical requirement profile content, not only matching IDs and versions.');
         }
 
         $rules = $profile->rules;
@@ -685,7 +690,13 @@ final class RankingEngine
         $unrankable = [];
         $hashCandidates = [];
         foreach ($candidateResults as $participantId => $result) {
-            $hashCandidates[$participantId] = $result->inputSnapshotHash;
+            $hashCandidates[$participantId] = [
+                'inputSnapshotHash' => $result->inputSnapshotHash,
+                'matchingRuleSetVersion' => $result->matchingRuleSetVersion,
+                'eligibility' => $result->eligibility->value,
+                'agreementReadiness' => $result->agreementReadiness->value,
+                'properties' => array_map(static fn(PropertyMatchResult $property): array => $property->toArray(), $result->properties),
+            ];
             if ($result->eligibility !== Eligibility::ELIGIBLE) {
                 $status = $result->eligibility === Eligibility::INELIGIBLE ? RankingStatus::NOT_ELIGIBLE : RankingStatus::PENDING;
                 $unrankable[] = new RankedCandidate($participantId, $status, $result->eligibility, null, null, 0, 0, $configuredWeight, []);
@@ -802,6 +813,7 @@ final class MatchingEngine
         ];
         return new MatchingResult($input->runId, $input->createdAt, $input->evaluationInstant, CanonicalJson::hash($hashPayload), $input->matchingRuleSetVersion, $eligibility, $readiness, $results, $auditTrace, [
             'requirementProfile' => ['id' => $input->requirements->profileId, 'version' => $input->requirements->version],
+            'requirementProfileHash' => CanonicalJson::hash($input->requirements),
             'participantId' => $input->roleAssignment->participantId,
             'roleAssignmentId' => $input->roleAssignment->roleAssignmentId,
             'profileSnapshots' => $input->projection->profileRefs,
