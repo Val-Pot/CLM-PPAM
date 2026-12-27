@@ -326,8 +326,15 @@ final class NegotiationEngine
             }
         }
         foreach ($authorityGrants as $grant) if (!$grant instanceof NegotiationAuthorityGrant) throw new DomainException('Invalid authority grant.');
-        if ($priorSession !== null && ($priorSession->projectId !== $roleAssignment->projectId || $priorSession->candidatePrincipalId !== $candidatePrincipalId)) {
-            throw new DomainException('Prior session must belong to the same project and candidate principal.');
+        if ($priorSession !== null && (
+            $priorSession->projectId !== $roleAssignment->projectId
+            || $priorSession->candidatePrincipalId !== $candidatePrincipalId
+            || $priorSession->projectPrincipalId !== $projectPrincipalId
+            || $priorSession->roleAssignmentId !== $roleAssignment->roleAssignmentId
+            || $priorSession->roleTemplateId !== $roleAssignment->roleTemplateId
+            || $priorSession->roleTemplateVersion !== $roleAssignment->roleTemplateVersion
+        )) {
+            throw new DomainException('Prior session must belong to the same project, two principal parties, and role assignment context.');
         }
         return new NegotiationSession(
             $sessionId, $roleAssignment->projectId, $roleAssignment->roleAssignmentId, $projectPrincipalId, $candidatePrincipalId,
