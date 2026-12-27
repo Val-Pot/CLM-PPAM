@@ -261,9 +261,8 @@ final class AgreementDraftComposer
 
             if ($requirement->level === RequirementLevel::MANDATORY) {
                 $qualified = $result->outcome === PropertyOutcome::MATCH
-                    && (!$requirement->evidenceRequired || $result->evidenceState === EvidenceState::VERIFIED)
-                    && $session->matchingResult->eligibility === Eligibility::ELIGIBLE;
-                $status = $qualified ? 'SATISFIED' : ($result->outcome === PropertyOutcome::MISMATCH || $session->matchingResult->eligibility === Eligibility::INELIGIBLE ? 'NOT_SATISFIED' : 'PENDING');
+                    && (!$requirement->evidenceRequired || $result->evidenceState === EvidenceState::VERIFIED);
+                $status = $qualified ? 'SATISFIED' : ($result->outcome === PropertyOutcome::MISMATCH ? 'NOT_SATISFIED' : 'PENDING');
                 $qualifications[] = new AgreementDraftQualification(
                     $propertyId, $definition->code, $definition->version, $result->outcome, $status,
                     $result->resolvedValue, $result->evidenceState, $source, $evidence, $result->reasonCodes, $result->explanation
