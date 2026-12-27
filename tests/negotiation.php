@@ -178,8 +178,8 @@ $tests['P3-NEG-013 session completion requires all contractual terms and ELIGIBL
     [$pendingEngine, $pendingSession] = newNegotiation(Eligibility::PENDING, [], null, 'session-pending');
     $pendingSession = $pendingEngine->propose($pendingSession, 'p-rate', 30, 'candidate-1', 'candidate-1', 0, 'pending-rate');
     $pendingSession = $pendingEngine->accept($pendingSession, 'p-rate', 1, 'project-principal', 'project-principal', 1, 'pending-rate-accept');
-    $pendingSession = $pendingEngine->propose($pendingSession, 'p-hours', 20, 'project-principal', 'project-principal', 2, 'pending-hours');
-    $pendingSession = $pendingEngine->accept($pendingSession, 'p-hours', 1, 'candidate-1', 'candidate-1', 3, 'pending-hours-accept');
+    $pendingSession = $pendingEngine->propose($pendingSession, 'p-hours', 20, 'project-principal', 'project-principal', 0, 'pending-hours');
+    $pendingSession = $pendingEngine->accept($pendingSession, 'p-hours', 1, 'candidate-1', 'candidate-1', 1, 'pending-hours-accept');
     negotiationThrows(fn() => $pendingEngine->complete($pendingSession, 'project-principal', 'project-principal', 4, 'pending-complete'), 'mandatory qualifications');
 };
 $tests['P3-NEG-014 a new session pins its own matching context and does not mutate the old session'] = static function (): void {
