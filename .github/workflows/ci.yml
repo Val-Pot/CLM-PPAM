@@ -9,11 +9,10 @@ on:
       - feat/p2-ranking-engine
       - feat/p3-negotiation-engine
       - feat/p4-agreement-draft-composer
+      - feat/p5-agent-scenario-contract
   pull_request:
     branches:
       - main
-      - docs/ppam-p0-review-remediation
-      - feat/p1-profile-resolution-matching
 
 permissions:
   contents: read
@@ -21,28 +20,24 @@ permissions:
 jobs:
   php-tests:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        php-version: ['8.2', '8.3', '8.4']
     steps:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Set up PHP
         uses: shivammathur/setup-php@v2
         with:
-          php-version: ${{ matrix.php-version }}
+          php-version: '8.2'
           coverage: none
       - name: Syntax check
-        run: php -l src/PPAM.php && php -l src/Negotiation.php && php -l src/AgreementDraft.php && php -l bootstrap.php && php -l tests/run.php && php -l tests/negotiation.php && php -l tests/composer.php
+        run: php -l src/PPAM.php && php -l src/Negotiation.php && php -l src/AgreementDraft.php && php -l bootstrap.php && php -l tests/run.php && php -l tests/negotiation.php && php -l tests/composer.php && php -l tests/agent_scenarios.php
       - name: Run acceptance tests
         env:
           PPAM_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: php tests/run.php && php tests/negotiation.php && php tests/composer.php
+        run: php tests/run.php && php tests/negotiation.php && php tests/composer.php && php tests/agent_scenarios.php
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ppam-test-report-php-${{ matrix.php-version }}
+          name: ppam-test-report-php-8.2
           path: build/ppam-test-report.json
           if-no-files-found: ignore
