@@ -130,9 +130,12 @@ try {
         '/internal/v1/matching/run' => $application->createMatchingRun(
             $identity['issuer'], $identity['subject'], $payload, $idempotencyKey,
         ),
-        '/internal/v1/matching/get' => $application->getMatchingRun(
+        '/internal/v1/matching/get' => (function () use ($application, $identity, $payload): array {
+            ppam_assert_keys($payload, ['runId']);
+            return $application->getMatchingRun(
             $identity['issuer'], $identity['subject'], ppam_required_string($payload, 'runId'),
-        ),
+            );
+        })(),
         '/internal/v1/negotiations/start' => $application->startNegotiation(
             $identity['issuer'], $identity['subject'], $payload, $idempotencyKey,
         ),
@@ -145,16 +148,22 @@ try {
             $identity['issuer'], $identity['subject'],
             basename($route), $payload, $idempotencyKey,
         ),
-        '/internal/v1/negotiations/get' => $application->getNegotiation(
+        '/internal/v1/negotiations/get' => (function () use ($application, $identity, $payload): array {
+            ppam_assert_keys($payload, ['sessionId']);
+            return $application->getNegotiation(
             $identity['issuer'], $identity['subject'], ppam_required_string($payload, 'sessionId'),
-        ),
+            );
+        })(),
         '/internal/v1/drafts/compose' => $application->composeDraft(
             $identity['issuer'], $identity['subject'], $payload, $idempotencyKey,
         ),
-        '/internal/v1/drafts/get' => $application->getDraft(
+        '/internal/v1/drafts/get' => (function () use ($application, $identity, $payload): array {
+            ppam_assert_keys($payload, ['draftId', 'draftVersion']);
+            return $application->getDraft(
             $identity['issuer'], $identity['subject'],
             ppam_required_string($payload, 'draftId'), ppam_required_int($payload, 'draftVersion'),
-        ),
+            );
+        })(),
         default => throw new DomainException('NOT_FOUND'),
     };
 
@@ -175,4 +184,11 @@ function ppam_required_int(array $payload, string $key): int
     $value = $payload[$key] ?? null;
     if (!is_int($value)) throw new DomainException('INVALID_REQUEST');
     return $value;
+}
+
+function ppam_assert_keys(array $payload, array $allowed): void
+{
+    if (array_is_list($payload) || array_diff(array_keys($payload), $allowed) !== []) {
+        throw new DomainException('INVALID_REQUEST');
+    }
 }
