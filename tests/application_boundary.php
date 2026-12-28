@@ -172,10 +172,23 @@ $started = $app->startNegotiation(
 );
 $sessionId = $started['sessionId'];
 appAssert($started['status'] === 'OPEN', 'Negotiation must start OPEN from the persisted MatchingRun.');
+$startedReplay = $app->startNegotiation($projectIdentity['issuer'], $projectIdentity['subject'],
+    ['matchingRunId' => $matching['runId']], 'start-negotiation-1');
+appAssert($startedReplay['status'] === 'OPEN' && $startedReplay['revision'] === 0,
+    'Repeated start must replay the original OPEN/0 response after the session has advanced.');
 
-$session = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'], 'propose',
-    ['sessionId' => $sessionId, 'propertyId' => 'p-rate', 'value' => 30, 'expectedPropertyRevision' => 0], 'rate-propose-1');
-appAssert($session['revision'] === 1, 'Candidate proposal must persist as event 1.');
+$proposalPayload = ['sessionId' => $sessionId, 'propertyId' => 'p-rate', 'value' => 30, 'expectedPropertyRevision' => 0];
+$proposalResponse = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'], 'propose', $proposalPayload, 'rate-propose-1');
+appAssert($proposalResponse['revision'] === 1, 'Candidate proposal must persist as event 1.');
+$proposalReplay = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'], 'propose', $proposalPayload, 'rate-propose-1');
+appAssert($proposalReplay === $proposalResponse, 'Repeated proposal must replay its original response.');
+appThrows(fn() => $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'], 'propose',
+    ['sessionId' => $sessionId, 'propertyId' => 'p-rate', 'value' => 31, 'expectedPropertyRevision' => 0], 'rate-propose-1'), 'IDEMPOTENCY_CONFLICT');
+$proposalRead = $app->getNegotiation($projectIdentity['issuer'], $projectIdentity['subject'], $sessionId);
+appAssert(($proposalRead['properties']['p-rate']['activeValue'] ?? null) === 30
+    && ($proposalRead['properties']['p-rate']['activeProposerPrincipalId'] ?? null) === $role->participantId
+    && ($proposalRead['properties']['p-rate']['activeProposalSequence'] ?? null) === 1,
+    'Both parties must be able to read the active proposal value, proposer and event sequence.');
 $session = $app->negotiationCommand($projectIdentity['issuer'], $projectIdentity['subject'], 'accept',
     ['sessionId' => $sessionId, 'propertyId' => 'p-rate', 'proposalRevision' => 1, 'expectedPropertyRevision' => 1], 'rate-accept-1');
 $session = $app->negotiationCommand($projectIdentity['issuer'], $projectIdentity['subject'], 'propose',
@@ -185,6 +198,9 @@ $session = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIden
 $session = $app->negotiationCommand($projectIdentity['issuer'], $projectIdentity['subject'], 'complete',
     ['sessionId' => $sessionId, 'expectedSessionRevision' => 4], 'complete-1');
 appAssert($session['status'] === 'COMPLETE' && $session['revision'] === 5, 'Completion must persist through the real application service.');
+$lateProposalReplay = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'], 'propose', $proposalPayload, 'rate-propose-1');
+appAssert($lateProposalReplay === $proposalResponse && $lateProposalReplay['revision'] === 1,
+    'A delayed retry after later events must replay the original proposal response, not the current session.');
 
 $draft = $app->composeDraft($projectIdentity['issuer'], $projectIdentity['subject'],
     ['sessionId' => $sessionId, 'draftId' => 'application-draft-1', 'draftVersion' => 1], 'draft-compose-1');
@@ -333,12 +349,18 @@ try {
         'matchingRunId' => $httpMatching['runId'],
     ], 'http-start-001', $projectIdentity);
     $httpSessionId = $httpStarted['sessionId'];
+    $httpStartedReplay = $httpCall('negotiations/start', ['matchingRunId' => $httpMatching['runId']], 'http-start-001', $projectIdentity);
+    appAssert($httpStartedReplay['status'] === 'OPEN' && $httpStartedReplay['revision'] === 0,
+        'HTTP retry of start must replay the original OPEN/0 response after session progress.');
     appAssert($httpStarted['status'] === 'OPEN', 'HTTP negotiation must start OPEN from MatchingRun.');
 
-    $httpCall('negotiations/propose', [
-        'sessionId' => $httpSessionId, 'propertyId' => 'p-rate',
-        'value' => 30, 'expectedPropertyRevision' => 0,
-    ], 'http-propose-rate-001', $candidateIdentity);
+    $httpProposalPayload = ['sessionId' => $httpSessionId, 'propertyId' => 'p-rate', 'value' => 30, 'expectedPropertyRevision' => 0];
+    $httpProposalResponse = $httpCall('negotiations/propose', $httpProposalPayload, 'http-propose-rate-001', $candidateIdentity);
+    $httpProposalRead = $httpCall('negotiations/get', ['sessionId' => $httpSessionId], '', $projectIdentity);
+    appAssert(($httpProposalRead['properties']['p-rate']['activeValue'] ?? null) === 30
+        && ($httpProposalRead['properties']['p-rate']['activeProposerPrincipalId'] ?? null) === $role->participantId
+        && ($httpProposalRead['properties']['p-rate']['activeProposalSequence'] ?? null) === 1,
+        'HTTP negotiation read must expose the active proposal value, proposer and sequence.');
     $httpCall('negotiations/accept', [
         'sessionId' => $httpSessionId, 'propertyId' => 'p-rate',
         'proposalRevision' => 1, 'expectedPropertyRevision' => 1,
@@ -346,7 +368,7 @@ try {
     $httpCall('negotiations/propose', [
         'sessionId' => $httpSessionId, 'propertyId' => 'p-hours',
         'value' => 20, 'expectedPropertyRevision' => 0,
-    ], 'http-propose-hours-001', $projectIdentity);
+    ], 'http-propose-rate-001', $projectIdentity);
     $httpCall('negotiations/accept', [
         'sessionId' => $httpSessionId, 'propertyId' => 'p-hours',
         'proposalRevision' => 1, 'expectedPropertyRevision' => 1,
@@ -356,6 +378,9 @@ try {
     ], 'http-complete-001', $projectIdentity);
     appAssert($httpComplete['status'] === 'COMPLETE' && $httpComplete['revision'] === 5,
         'HTTP negotiation completion must persist the complete lifecycle.');
+    $httpProposalReplay = $httpCall('negotiations/propose', $httpProposalPayload, 'http-propose-rate-001', $candidateIdentity);
+    appAssert($httpProposalReplay === $httpProposalResponse && $httpProposalReplay['revision'] === 1,
+        'HTTP delayed retry must replay the original proposal response after later events.');
 
     $httpDraft = $httpCall('drafts/compose', [
         'sessionId' => $httpSessionId,
