@@ -359,7 +359,7 @@ SQL);
                 'result_json' => json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
                 'created_at' => $createdAt,
             ]);
-        } catch (\\PDOException $error) {
+        } catch (\PDOException $error) {
             $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
             $existing = $lookup->fetch(PDO::FETCH_ASSOC);
             if (!is_array($existing) || !hash_equals((string) $existing['input_hash'], $inputHash)) {
