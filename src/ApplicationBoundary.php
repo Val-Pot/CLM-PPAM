@@ -266,15 +266,15 @@ SQL);
         ]);
         $roleIds = $payload['roleAssignmentIds'] ?? null;
         if (!is_array($roleIds) || !array_is_list($roleIds) || $roleIds === []
-            || count($roleIds) > 100 || count(array_unique($roleIds)) !== count($roleIds)
-            || trim($idempotencyKey) === '' || strlen($idempotencyKey) > 160) {
+            || count($roleIds) > 100 || trim($idempotencyKey) === '' || strlen($idempotencyKey) > 160) {
             throw new DomainException('INVALID_REQUEST');
         }
+        foreach ($roleIds as $roleId) if (!is_string($roleId) || trim($roleId) === '') throw new DomainException('INVALID_REQUEST');
+        if (count(array_unique($roleIds)) !== count($roleIds)) throw new DomainException('INVALID_REQUEST');
         $requirementId = self::requiredString($payload, 'requirementProfileId');
         $requirementVersion = self::requiredInt($payload, 'requirementProfileVersion');
         $evaluationInstant = self::requiredString($payload, 'evaluationInstant');
         new DateTimeImmutable($evaluationInstant);
-        foreach ($roleIds as $roleId) if (!is_string($roleId) || trim($roleId) === '') throw new DomainException('INVALID_REQUEST');
 
         $inputHash = CanonicalJson::hash($payload);
         $batchId = 'matching-batch-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 28);
