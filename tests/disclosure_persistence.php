@@ -101,16 +101,16 @@ $negotiationGrant = grant(
 );
 $repository->appendRevision($negotiationGrant, '2026-01-01T00:00:01Z');
 $negotiationDefinition = new PropertyDefinition('prop-visible', 1, 'VISIBLE', 'STRING');
-$negotiationRequirements = new \\PPAM\\RequirementProfile(
+$negotiationRequirements = new \PPAM\RequirementProfile(
     'negotiation-requirements-v1',
     1,
     'project-1',
     'role-template-1',
     1,
-    [new \\PPAM\\RequirementProperty(
+    [new \PPAM\RequirementProperty(
         $negotiationDefinition,
-        \\PPAM\\RequirementLevel::CONTRACTUAL,
-        \\PPAM\\Comparator::EXACT,
+        \PPAM\RequirementLevel::CONTRACTUAL,
+        \PPAM\Comparator::EXACT,
         ['value' => 'visible-value'],
         false,
         true,
@@ -118,7 +118,7 @@ $negotiationRequirements = new \\PPAM\\RequirementProfile(
 );
 $sortedNegotiationRequirements = $negotiationRequirements->properties;
 usort($sortedNegotiationRequirements, static fn($a, $b): int => $a->definition->propertyId <=> $b->definition->propertyId);
-$negotiationRequirementHash = \\PPAM\\CanonicalJson::hash([
+$negotiationRequirementHash = \PPAM\CanonicalJson::hash([
     'profileId' => $negotiationRequirements->profileId,
     'version' => $negotiationRequirements->version,
     'projectId' => $negotiationRequirements->projectId,
@@ -126,23 +126,23 @@ $negotiationRequirementHash = \\PPAM\\CanonicalJson::hash([
     'roleTemplateVersion' => $negotiationRequirements->roleTemplateVersion,
     'properties' => $sortedNegotiationRequirements,
 ]);
-$negotiationResult = new \\PPAM\\MatchingResult(
+$negotiationResult = new \PPAM\MatchingResult(
     'matching-for-negotiation',
     '2026-12-20T12:30:00Z',
     '2026-12-20T12:00:00Z',
     str_repeat('d', 64),
     'P1.1',
-    \\PPAM\\Eligibility::ELIGIBLE,
-    \\PPAM\\AgreementReadiness::READY,
-    [new \\PPAM\\PropertyMatchResult(
+    \PPAM\Eligibility::ELIGIBLE,
+    \PPAM\AgreementReadiness::READY,
+    [new \PPAM\PropertyMatchResult(
         'prop-visible',
         'VISIBLE',
         1,
-        \\PPAM\\RequirementLevel::CONTRACTUAL,
-        \\PPAM\\PropertyOutcome::NEGOTIABLE,
+        \PPAM\RequirementLevel::CONTRACTUAL,
+        \PPAM\PropertyOutcome::NEGOTIABLE,
         'visible-value',
         'DECLARED',
-        \\PPAM\\EvidenceState::NOT_REQUIRED,
+        \PPAM\EvidenceState::NOT_REQUIRED,
         null,
         null,
         'READY',
@@ -162,26 +162,26 @@ $negotiationResult = new \\PPAM\\MatchingResult(
         'disclosureGrantRevisions' => [['id' => 'grant-negotiation-session', 'revision' => 1]],
     ],
 );
-$guard = new \\PPAM\\SqliteNegotiationDisclosureGuard($repository);
-$engine = new \\PPAM\\NegotiationEngine(
-    new \\PPAM\\FixedNegotiationClock(new DateTimeImmutable('2026-12-20T14:30:00Z')),
+$guard = new \PPAM\SqliteNegotiationDisclosureGuard($repository);
+$engine = new \PPAM\NegotiationEngine(
+    new \PPAM\FixedNegotiationClock(new DateTimeImmutable('2026-12-20T14:30:00Z')),
     $guard,
 );
 $started = $engine->startSession('negotiation-session-before-revocation', 'project-principal-1', $role, $negotiationRequirements, $negotiationResult);
 expect($started->sessionId === 'negotiation-session-before-revocation', 'A current explicit NEGOTIATION grant must allow session start.');
 $repository->revoke('grant-negotiation-session', 1, '2026-12-20T14:31:00Z', 'participant-1');
-$revokedEngine = new \\PPAM\\NegotiationEngine(
-    new \\PPAM\\FixedNegotiationClock(new DateTimeImmutable('2026-12-20T14:32:00Z')),
-    new \\PPAM\\SqliteNegotiationDisclosureGuard($repository),
+$revokedEngine = new \PPAM\NegotiationEngine(
+    new \PPAM\FixedNegotiationClock(new DateTimeImmutable('2026-12-20T14:32:00Z')),
+    new \PPAM\SqliteNegotiationDisclosureGuard($repository),
 );
 expectDomain(
     fn() => $revokedEngine->startSession('negotiation-session-after-revocation', 'project-principal-1', $role, $negotiationRequirements, $negotiationResult),
     'A revoked disclosure revision must block a new negotiation session.',
 );
 expectDomain(
-    fn() => (new \\PPAM\\NegotiationEngine(
-        new \\PPAM\\FixedNegotiationClock(new DateTimeImmutable('2026-12-20T14:30:00Z')),
-        new \\PPAM\\SqliteNegotiationDisclosureGuard($repository),
+    fn() => (new \PPAM\NegotiationEngine(
+        new \PPAM\FixedNegotiationClock(new DateTimeImmutable('2026-12-20T14:30:00Z')),
+        new \PPAM\SqliteNegotiationDisclosureGuard($repository),
     ))->startSession('negotiation-session-with-old-revision', 'project-principal-1', $role, $negotiationRequirements, $negotiationResult),
     'A superseded or revoked pinned revision must not authorize a future negotiation.',
 );
