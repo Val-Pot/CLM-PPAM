@@ -15,6 +15,7 @@ use PPAM\EvidenceState;
 use PPAM\FixedNegotiationClock;
 use PPAM\MatchingResult;
 use PPAM\NegotiationEngine;
+use PPAM\NegotiationDisclosureGuard;
 use PPAM\NegotiationPropertyStatus;
 use PPAM\NegotiationSession;
 use PPAM\NegotiationSessionStatus;
