@@ -1023,6 +1023,11 @@ final class MatchingEngine
 
     private static function decimalEquals(int|float $left, int|float $right): bool
     {
+        // A PHP float cannot preserve every integer or cent above 2^53-1.
+        // Fail closed instead of treating a rounded input as an exact DECIMAL.
+        $maxExactFloatInteger = 9007199254740991;
+        if ((is_float($left) && abs($left) > $maxExactFloatInteger)
+            || (is_float($right) && abs($right) > $maxExactFloatInteger)) return false;
         return self::canonicalDecimal($left) === self::canonicalDecimal($right);
     }
 
