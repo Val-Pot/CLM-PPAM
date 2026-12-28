@@ -255,6 +255,7 @@ final class AgreementDraftComposer
 
         $replay = $session->replay();
         $terms = [];
+        $supplemental = [];
         $qualifications = [];
         $unresolved = [];
         $errors = [];
