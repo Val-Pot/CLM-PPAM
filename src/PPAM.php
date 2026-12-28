@@ -326,10 +326,16 @@ final readonly class MatchingInput
                 }
             }
         }
-        ksort($expectedGrantRefs);
+        $expectedGrantRefs = array_values($expectedGrantRefs);
         $actualGrantRefs = $projection->grantRefs;
-        usort($actualGrantRefs, static fn(array $a, array $b): int => [$a['id'], $a['revision']] <=> [$b['id'], $b['revision']]);
-        if (array_values($expectedGrantRefs) !== $actualGrantRefs) throw new DomainException('Profile projection disclosure-grant references do not match the pinned disclosure snapshot.');
+        $sortGrantRefs = static function (array &$refs): void {
+            usort($refs, static fn(array $a, array $b): int =>
+                strcmp((string) $a['id'], (string) $b['id']) ?: ((int) $a['revision'] <=> (int) $b['revision'])
+            );
+        };
+        $sortGrantRefs($expectedGrantRefs);
+        $sortGrantRefs($actualGrantRefs);
+        if ($expectedGrantRefs !== $actualGrantRefs) throw new DomainException('Profile projection disclosure-grant references do not match the pinned disclosure snapshot.');
     }
 }
 
@@ -723,8 +729,12 @@ final class RankingEngine
         $requirementProfileHash = null;
         $matchingEvaluationInstant = null;
         $matchingCreatedAt = null;
-        foreach ($candidateResults as $participantId => $result) {
-            if (!is_string($participantId) || trim($participantId) === '' || !$result instanceof MatchingResult) throw new DomainException('Candidate results must be MatchingResult values keyed by participant ID.');
+        foreach ($candidateResults as $participantKey => $result) {
+            if (!$result instanceof MatchingResult) throw new DomainException('Candidate results must be MatchingResult values keyed by participant ID.');
+            // PHP casts numeric-string array keys (for example "42") to integers.
+            // Recover the authoritative string identifier from the immutable MatchingRun snapshot.
+            $participantId = is_string($participantKey) ? $participantKey : ($result->inputRefs['participantId'] ?? null);
+            if (!is_string($participantId) || trim($participantId) === '') throw new DomainException('Candidate participant ID must be a non-empty string.');
             if (($result->inputRefs['participantId'] ?? null) !== $participantId) throw new DomainException('Candidate result key does not match the participant pinned in its matching snapshot.');
             $roleAssignmentId = $result->inputRefs['roleAssignmentId'] ?? null;
             if (!is_string($roleAssignmentId) || $roleAssignmentId === '' || isset($seenRoleAssignments[$roleAssignmentId])) throw new DomainException('Ranking run must contain one result per distinct role assignment.');
@@ -753,7 +763,9 @@ final class RankingEngine
         $rankable = [];
         $unrankable = [];
         $hashCandidates = [];
-        foreach ($candidateResults as $participantId => $result) {
+        foreach ($candidateResults as $participantKey => $result) {
+            $participantId = is_string($participantKey) ? $participantKey : ($result->inputRefs['participantId'] ?? null);
+            if (!is_string($participantId) || trim($participantId) === '') throw new DomainException('Candidate participant ID must be a non-empty string.');
             $normalizedProperties = $result->properties;
             usort($normalizedProperties, static fn(PropertyMatchResult $a, PropertyMatchResult $b): int => $a->propertyId <=> $b->propertyId);
             $propertyResults = [];
@@ -766,7 +778,7 @@ final class RankingEngine
                 if (!$property instanceof PropertyMatchResult) throw new DomainException('Ranking profile references a property absent from a candidate matching result.');
                 if ($property->requirementLevel !== RequirementLevel::PREFERRED) throw new DomainException('P2 default ranking may score only PREFERRED properties.');
             }
-            $hashCandidates[$participantId] = [
+            $hashCandidates['participant:' . $participantId] = [
                 'inputSnapshotHash' => $result->inputSnapshotHash,
                 'matchingRuleSetVersion' => $result->matchingRuleSetVersion,
                 'eligibility' => $result->eligibility->value,
@@ -992,10 +1004,27 @@ final class MatchingEngine
             Comparator::MIN => is_numeric($value) && $value >= $constraint['min'],
             Comparator::MAX => is_numeric($value) && $value <= $constraint['max'],
             Comparator::RANGE => is_numeric($value) && $value >= $constraint['min'] && $value <= $constraint['max'],
-            Comparator::EXACT => $requirement->definition->valueType === 'DECIMAL' || $requirement->definition->valueType === 'INTEGER' ? is_numeric($value) && is_numeric($constraint['value']) && (float) $value === (float) $constraint['value'] : $value === $constraint['value'],
+            Comparator::EXACT => match ($requirement->definition->valueType) {
+                'INTEGER' => is_int($value) && is_int($constraint['value']) && $value === $constraint['value'],
+                'DECIMAL' => is_numeric($value) && is_numeric($constraint['value']) && (float) $value === (float) $constraint['value'],
+                'SET' => is_array($value) && is_array($constraint['value'])
+                    && self::sameStringSet($value, $constraint['value']),
+                default => $value === $constraint['value'],
+            },
             Comparator::ANY_OF => array_intersect($value, $constraint['values']) !== [],
             Comparator::ALL_OF => array_diff($constraint['values'], $value) === [],
         };
+    }
+
+    private static function sameStringSet(array $left, array $right): bool
+    {
+        if (!array_is_list($left) || !array_is_list($right)) return false;
+        foreach ([$left, $right] as $items) {
+            if (array_reduce($items, static fn(bool $ok, mixed $item): bool => $ok && is_string($item), true) === false) return false;
+        }
+        sort($left, SORT_STRING);
+        sort($right, SORT_STRING);
+        return $left === $right;
     }
 
     private function validateValue(PropertyDefinition $definition, mixed $value): void

@@ -427,6 +427,11 @@ final class NegotiationEngine
     public function reproposePriorTerm(NegotiationSession $session, NegotiationSession $priorSession, string $propertyId, string $actorId, string $principalId, int $expectedPropertyRevision, string $idempotencyKey): NegotiationSession
     {
         if ($session->priorSessionId === null || $session->priorSessionId !== $priorSession->sessionId) throw new DomainException('The new session does not explicitly reference this prior session.');
+        $currentProperty = $this->contractualProperty($session, $propertyId);
+        $priorProperty = $this->contractualProperty($priorSession, $propertyId);
+        if ($currentProperty->definition->version !== $priorProperty->definition->version) {
+            throw new DomainException('A prior term cannot cross PropertyDefinition versions; create a new proposal under the current definition.');
+        }
         $priorState = $priorSession->replay()->properties[$propertyId] ?? null;
         if ($priorState === null || $priorState->status !== NegotiationPropertyStatus::AGREED || $priorState->agreedProposalRevision === null) {
             throw new DomainException('Only a previously agreed property can be explicitly re-proposed.');
@@ -633,11 +638,28 @@ final class NegotiationEngine
             Comparator::MIN => is_numeric($value) && $value >= $constraint['min'],
             Comparator::MAX => is_numeric($value) && $value <= $constraint['max'],
             Comparator::RANGE => is_numeric($value) && $value >= $constraint['min'] && $value <= $constraint['max'],
-            Comparator::EXACT => in_array($definition->valueType, ['DECIMAL', 'INTEGER'], true) ? is_numeric($value) && is_numeric($constraint['value']) && (float) $value === (float) $constraint['value'] : $value === $constraint['value'],
+            Comparator::EXACT => match ($definition->valueType) {
+                'INTEGER' => is_int($value) && is_int($constraint['value']) && $value === $constraint['value'],
+                'DECIMAL' => is_numeric($value) && is_numeric($constraint['value']) && (float) $value === (float) $constraint['value'],
+                'SET' => is_array($value) && is_array($constraint['value'])
+                    && self::sameStringSet($value, $constraint['value']),
+                default => $value === $constraint['value'],
+            },
             Comparator::ANY_OF => is_array($value) && array_intersect($value, $constraint['values']) !== [],
             Comparator::ALL_OF => is_array($value) && array_diff($constraint['values'], $value) === [],
         };
         if (!$matches) throw new DomainException('Negotiated value does not satisfy the pinned contractual requirement.');
+    }
+
+    private static function sameStringSet(array $left, array $right): bool
+    {
+        if (!array_is_list($left) || !array_is_list($right)) return false;
+        foreach ([$left, $right] as $items) {
+            if (array_reduce($items, static fn(bool $ok, mixed $item): bool => $ok && is_string($item), true) === false) return false;
+        }
+        sort($left, SORT_STRING);
+        sort($right, SORT_STRING);
+        return $left === $right;
     }
 
     private function assertOpen(NegotiationSession $session): void
