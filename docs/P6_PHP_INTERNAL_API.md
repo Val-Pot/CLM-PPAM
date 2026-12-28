@@ -165,6 +165,20 @@ P1–P5 profile/matching/negotiation/draft flows currently use in-memory domain 
 
 The database engine and schema are intentionally not selected by this transport contract. They must be decided as a separate PPAM persistence design, not inherited from CLM by accident.
 
+### Negotiation-start disclosure revalidation (domain guard implemented)
+
+`NegotiationEngine` requires an explicit `NegotiationDisclosureGuard` dependency. The SQLite implementation:
+
+- loads the current PPAM disclosure snapshot for the exact role assignment;
+- verifies that every disclosure revision pinned by the MatchingRun is still the current revision;
+- rejects revoked, superseded, expired or otherwise unavailable pinned revisions;
+- checks every MatchingRun property that carries assignment provenance against a current grant explicitly scoped for `NEGOTIATION`;
+- permits a separate current NEGOTIATION-purpose grant, rather than requiring matching and negotiation purposes to share one grant ID.
+
+A historical MatchingRun remains reproducible, but its old grant snapshot is not standing consent to begin a future negotiation. The guard is invoked by `startSession()`, not only by the transport adapter.
+
+This is a fail-closed domain preflight, not yet a production atomic transaction: negotiation sessions and their events are still in memory, so the consent check is not committed atomically with a durable session insert. Production readiness still requires the consent read, idempotency reservation and session creation to share one transaction/locking boundary.
+
 ## 7. CI integration scope
 
 The first CI proof should expose only the minimum operations needed to demonstrate the real protocol path:
