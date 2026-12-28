@@ -32,7 +32,7 @@ use PPAM\RoleAssignment;
 
 final class TestComposerNegotiationDisclosureGuard implements NegotiationDisclosureGuard
 {
-    public function assertCanStart(PPAM\\MatchingResult $matchingResult, PPAM\\RoleAssignment $roleAssignment, PPAM\\RequirementProfile $requirements, DateTimeImmutable $at): void {}
+    public function assertCanStart(PPAM\MatchingResult $matchingResult, PPAM\RoleAssignment $roleAssignment, PPAM\RequirementProfile $requirements, DateTimeImmutable $at): void {}
 }
 
 function composerAssert(bool $condition, string $message = 'Assertion failed.'): void
