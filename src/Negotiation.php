@@ -206,6 +206,38 @@ final readonly class NegotiationSession
         return NegotiationProjector::replay($this);
     }
 
+    /**
+     * Advisory diagnostics for the immutable MatchingResult pinned when the session starts.
+     * These warnings identify evidence blockers that cannot be cleared inside this session.
+     *
+     * @return list<array{code:string,propertyId:string,evidenceState:string,recommendedAction:string,message:string}>
+     */
+    public function startupWarnings(): array
+    {
+        $matchingByProperty = [];
+        foreach ($this->matchingResult->properties as $matchingProperty) {
+            $matchingByProperty[$matchingProperty->propertyId] = $matchingProperty;
+        }
+
+        $warnings = [];
+        foreach ($this->requirements->properties as $property) {
+            if ($property->level !== RequirementLevel::CONTRACTUAL || !$property->evidenceRequired) continue;
+            $propertyId = $property->definition->propertyId;
+            $matchingProperty = $matchingByProperty[$propertyId] ?? null;
+            $evidenceState = $matchingProperty?->evidenceState;
+            if ($evidenceState === EvidenceState::VERIFIED) continue;
+
+            $warnings[] = [
+                'code' => 'REQUIRED_CONTRACTUAL_EVIDENCE_NOT_VERIFIED',
+                'propertyId' => $propertyId,
+                'evidenceState' => $evidenceState?->value ?? 'MISSING',
+                'recommendedAction' => 'CANCEL_SESSION_CREATE_NEW_MATCHING_RUN_AND_REPROPOSE_PRIOR_TERMS',
+                'message' => 'Required evidence is not VERIFIED in the MatchingRun pinned to this session. Evidence review cannot update this snapshot; cancel this session, create a new MatchingRun, start a new session, and re-propose previously agreed terms.',
+            ];
+        }
+        return $warnings;
+    }
+
     public function contextSnapshotHash(): string
     {
         return CanonicalJson::hash([
@@ -510,10 +542,22 @@ final class NegotiationEngine
         $authority = $this->authorize($session, $actorId, $principalId, $action, null, $now);
         if ($action === NegotiationAction::COMPLETE) {
             if ($session->matchingResult->eligibility !== Eligibility::ELIGIBLE) throw new DomainException('Session cannot complete until all mandatory qualifications are ELIGIBLE.');
+            $matchingByProperty = [];
+            foreach ($session->matchingResult->properties as $matchingProperty) {
+                $matchingByProperty[$matchingProperty->propertyId] = $matchingProperty;
+            }
             foreach ($session->requirements->properties as $property) {
                 if ($property->level !== RequirementLevel::CONTRACTUAL) continue;
-                $state = $replay->properties[$property->definition->propertyId] ?? null;
-                if ($state === null || $state->status !== NegotiationPropertyStatus::AGREED) throw new DomainException('Session cannot complete while a contractual property is not AGREED.');
+                $propertyId = $property->definition->propertyId;
+                $state = $replay->properties[$propertyId] ?? null;
+                if ($state === null || $state->status !== NegotiationPropertyStatus::AGREED) {
+                    throw new DomainException('Session cannot complete while a contractual property is not AGREED.');
+                }
+                $matchingProperty = $matchingByProperty[$propertyId] ?? null;
+                if ($property->evidenceRequired
+                    && ($matchingProperty === null || $matchingProperty->evidenceState !== EvidenceState::VERIFIED)) {
+                    throw new DomainException('Session cannot complete while required contractual evidence is not VERIFIED.');
+                }
             }
         }
         return $this->append($session, $action, null, null, null, null, $actorId, $principalId, $authority, $reason, null, null, null, 0, $idempotencyKey, $commandHash, $replay->sessionStatus->value, match ($action) {
