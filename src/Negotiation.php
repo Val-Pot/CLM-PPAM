@@ -343,7 +343,7 @@ final class NegotiationEngine
             $matchingResult,
             $roleAssignment,
             $requirements,
-            $this->clock->now()->setTimezone(new \\DateTimeZone('UTC')),
+            $this->clock->now()->setTimezone(new \DateTimeZone('UTC')),
         );
         if ($priorSession !== null && (
             $priorSession->projectId !== $roleAssignment->projectId
