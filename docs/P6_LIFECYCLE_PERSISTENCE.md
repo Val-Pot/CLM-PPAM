@@ -1,0 +1,58 @@
+# P6 — SQLite lifecycle persistence pilot
+
+**Status:** Implemented and covered by a four-process PHP acceptance test.  
+**Scope:** Persist one trusted PPAM lifecycle from immutable profile and requirement snapshots through matching, negotiation and draft recovery.  
+**Not production approval:** The CI MCP adapter still uses synthetic test fixtures and session-backed state; no production HTTP route or provider-backed PPAM identity resolver is enabled.
+
+## Stored aggregates
+
+SqliteLifecycleRepository owns these PPAM tables:
+
+| Table | Purpose | Mutation policy |
+|---|---|---|
+| ppam_profile_snapshots | Immutable participant profile versions and typed assignments | Insert-only |
+| ppam_requirement_profiles | Immutable requirement profile versions and exact property definition pins | Insert-only |
+| ppam_role_assignments | Pilot role assignment identity and scope | Insert-only |
+| ppam_matching_runs | Immutable MatchingResult snapshots and provenance | Insert-only |
+| ppam_negotiation_sessions | Immutable negotiation context snapshot | Insert-only |
+| ppam_negotiation_session_heads | Current event revision for optimistic concurrency | Compare-and-swap update |
+| ppam_negotiation_events | Append-only negotiation event history | Insert-only; unique event and idempotency keys per session |
+| ppam_agreement_drafts | Immutable JSON draft artifacts keyed by draft ID/version | Insert-only |
+
+Disclosure grants and revocations remain in the separate PPAM-owned tables created by SqliteDisclosureGrantRepository.
+
+## Serialization
+
+LifecycleJsonCodec writes canonical JSON and reconstructs typed domain values through explicit constructors and backed-enum parsing. It does not use PHP serialize() or unserialize(). Persisted snapshots are revalidated by their domain constructors during hydration.
+
+## Transaction and concurrency boundaries
+
+- startAndPersistSession() begins BEGIN IMMEDIATE, invokes NegotiationEngine::startSession(), and inserts the immutable session context before committing.
+- The injected SqliteNegotiationDisclosureGuard and lifecycle repository must share the same PDO connection. This ensures current grant revalidation and initial session persistence occur in the same SQLite write transaction.
+- Negotiation event appends compare the expected session revision, verify the immutable event prefix, insert new events, and advance the session head in one write transaction.
+- A repeated append with an already-recorded idempotency key and matching command hash returns the persisted session; a stale or different command is rejected.
+- Drafts are immutable by (draft_id, draft_version) and content hash.
+
+The transaction guarantees described here are for the SQLite pilot and its single database connection. They do not replace production load testing, deployment backup/restore rehearsal, or review of multi-process operational policy.
+
+## Acceptance path
+
+tests/lifecycle_persistence.php creates the source profile, requirement version, role assignment and disclosure grants. It then starts four independent PHP CLI processes against the same SQLite file:
+
+1. **Matching process:** reload profile and requirement snapshots, resolve current disclosure, run matching and persist MatchingRun.
+2. **Negotiation start process:** reload role, requirements and MatchingRun; revalidate disclosure and atomically persist the new session.
+3. **Negotiation process:** reload the session, complete exact-revision proposal/acceptance commands, persist append-only events and compose/store the draft.
+4. **Read-back process:** reload the draft in a fresh PHP process and verify status, contractual terms and mandatory qualifications.
+
+CI runs this test on the single declared PHP 8.2 target. The same workflow also runs the existing P1–P5 acceptance suites and the separate actual MCP client/server E2E workflow.
+
+## Remaining production gates
+
+- provider-backed PPAM identity mapping and authoritative project/participant/role records;
+- trusted production MatchingRun and RankingRun orchestration;
+- RankingRun persistence and candidate-batch lifecycle;
+- production private HTTP routes and operation-specific DTOs invoking the repository/application services;
+- durable command idempotency beyond the negotiation-event scope;
+- deployment migration, backup/restore, retention and observability policy;
+- production concurrency/load testing and operational approval;
+- explicit CLM production MCP allow-list approval (currently unchanged and empty).
