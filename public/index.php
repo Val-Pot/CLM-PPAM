@@ -82,6 +82,17 @@ try {
     }
     $raw = file_get_contents('php://input');
     if (!is_string($raw) || strlen($raw) > 65536) throw new DomainException('INVALID_REQUEST');
+    // The shared service token authenticates the caller; this HMAC binds the
+    // caller-verified CLM identity assertion to the exact request bytes.
+    $identitySecret = getenv('PPAM_IDENTITY_HMAC_SECRET') ?: '';
+    $signature = $_SERVER['HTTP_X_CLM_SIGNATURE'] ?? '';
+    if (strlen($identitySecret) < 32
+        || !is_string($signature)
+        || !preg_match('/^sha256=[a-f0-9]{64}$/D', $signature)
+        || !hash_equals('sha256=' . hash_hmac('sha256', $raw, $identitySecret), $signature)) {
+        ppam_response(401, ['schema_version' => '1', 'request_id' => $requestId, 'ok' => false,
+            'error' => ['code' => 'SERVICE_UNAUTHENTICATED', 'message' => 'The calling service is not authenticated.', 'retryable' => false]]);
+    }
     try { $body = json_decode($raw, true, 32, JSON_THROW_ON_ERROR); }
     catch (JsonException) { throw new DomainException('INVALID_REQUEST'); }
     $allowedEnvelope = ['schema_version', 'request_id', 'idempotency_key', 'verified_identity', 'payload'];
