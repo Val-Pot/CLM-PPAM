@@ -48,6 +48,7 @@ $command = [
     '127.0.0.1:' . $port,
     '-t',
     __DIR__ . '/../public',
+    __DIR__ . '/../public/index.php',
 ];
 $descriptors = [
     0 => ['pipe', 'r'],
