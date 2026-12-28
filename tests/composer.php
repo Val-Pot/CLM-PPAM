@@ -16,7 +16,7 @@ use PPAM\Eligibility;
 use PPAM\EvidenceState;
 use PPAM\FixedNegotiationClock;
 use PPAM\MatchingResult;
-use PPAM\NegotiationAction;
+use PPAM\NegotiationAction;\nuse PPAM\NegotiationAuthorityGrant;
 use PPAM\NegotiationEngine;
 use PPAM\NegotiationDisclosureGuard;
 use PPAM\NegotiationEvent;
@@ -199,7 +199,7 @@ $tests['P4-CMP-005 mandatory mismatch with evidence not required is not satisfie
     composerAssert($draft->qualifications[0]->status === 'NOT_SATISFIED');
 };
 
-$tests['P4-CMP-006 non-contractual inclusion requires an explicit decision and remains blocked by P3 scope'] = static function () use ($composer, $rules): void {
+$tests['P4-CMP-006 non-contractual inclusion creates a separate supplemental disclosure, not a negotiated term'] = static function () use ($composer, $rules): void {
     [$engine, $session] = composerNewSession(composerFixture('MATCH', EvidenceState::NOT_REQUIRED, false, true));
     $session = composerAgreeAll($engine, $session);
     $decision = new DraftInclusionDecision('session-1', 'p-language', 1, DraftInclusionAction::INCLUDE, 1,
