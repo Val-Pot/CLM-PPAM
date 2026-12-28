@@ -32,6 +32,7 @@ enum NegotiationAction: string
     case COMPLETE = 'SESSION_COMPLETE';
     case CANCEL = 'SESSION_CANCEL';
     case CLOSE = 'SESSION_CLOSE';
+    case DRAFT_SCOPE = 'DRAFT_SCOPE';
 }
 
 interface NegotiationDisclosureGuard
