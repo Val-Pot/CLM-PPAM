@@ -132,7 +132,7 @@ check('P6 mismatched numeric participant key is rejected', function () {
 });
 
 check('P2 SET proposal order survives SQLite reload', function () {
-    $db = new PDO('sqlite::memory:');
+    $db = new \\PDO('sqlite::memory:');
     $store = new SqliteLifecycleRepository($db);
     $grants = new SqliteDisclosureGrantRepository($db);
     $req = new RequirementProperty(new PropertyDefinition('languages', 1, 'LANGUAGES', 'SET', 'MULTIPLE'),
