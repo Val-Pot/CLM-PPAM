@@ -11,6 +11,7 @@ on:
       - feat/p4-agreement-draft-composer
       - feat/p5-agent-scenario-contract
       - feat/p6-disclosure-persistence
+      - feat/ppam-durable-lifecycle
   pull_request:
     branches:
       - main
