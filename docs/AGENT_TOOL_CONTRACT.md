@@ -43,7 +43,7 @@ Failure response:
 
 The harness currently uses `DOMAIN_REJECTED` for domain validation failures and `HARNESS_ERROR` for unexpected test-harness failures. Production transport must define a reviewed public error taxonomy and must not expose stack traces or internal exception details.
 
-Unknown tools and unknown arguments are rejected. The caller must not add privilege, timestamp, principal, or authority fields that are not part of the declared command.
+Unknown tools and command-specific unknown arguments are rejected. Each command accepts only its own documented fields. The caller must not add privilege, timestamp, principal, or authority fields.
 
 ## 3. Commands
 
@@ -53,7 +53,8 @@ Starts a session from a trusted, immutable MatchingResult, RoleAssignment, and R
 
 Arguments:
 - `sessionId: string`
-- `projectPrincipalId: string`
+
+The project principal is resolved by the trusted application/test fixture; the agent does not submit a principal identity.
 
 The candidate principal is taken from the pinned RoleAssignment, not from agent input.
 
