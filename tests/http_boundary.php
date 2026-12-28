@@ -78,6 +78,10 @@ try {
     httpAssert($unauthStatus === 401 && ($unauth['error']['code'] ?? null) === 'SERVICE_UNAUTHENTICATED',
         'Missing service credential must be rejected before route execution.');
 
+    [$badSignatureStatus, $badSignature] = httpRequest($base, $token, str_repeat('x', 64), 'request-badsig-1', '{}');
+    httpAssert($badSignatureStatus === 401 && ($badSignature['error']['code'] ?? null) === 'SERVICE_UNAUTHENTICATED',
+        'A request signed with the wrong HMAC secret must be rejected.');
+
     [$badJsonStatus, $badJson] = httpRequest($base, $token, $secret, 'request-badjson-1', '{');
     httpAssert($badJsonStatus === 400 && ($badJson['error']['code'] ?? null) === 'INVALID_REQUEST',
         'Malformed JSON must produce a bounded 400 response.');
