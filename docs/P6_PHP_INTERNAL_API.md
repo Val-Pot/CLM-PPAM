@@ -160,7 +160,6 @@ This is a working SQLite pilot persistence path, not yet the production HTTP app
 
 - durable ranking snapshots and ranking-run orchestration; the current lifecycle pilot persists MatchingRuns but does not yet persist RankingRuns;
 - provider-backed identity mapping and PPAM authorization records;
-- durable identity mapping and PPAM authorization records;
 - a production /disclosure/resolve route that derives actor, role assignment, and timestamps from trusted PPAM state and invokes the disclosure resolver;
 - production application-service routing and operation-specific DTOs;
 - durable idempotency records for all application commands;
@@ -168,7 +167,7 @@ This is a working SQLite pilot persistence path, not yet the production HTTP app
 - transactional draft inclusion snapshot persistence;
 - production recovery, backup/restore and migration rehearsal.
 
-The database engine and schema are intentionally not selected by this transport contract. They must be decided as a separate PPAM persistence design, not inherited from CLM by accident.
+SQLite is the selected engine for the first PPAM pilot persistence implementation. A production database decision and deployment/migration policy remain separate release gates; CLM's database is not inherited.
 
 ### Negotiation-start disclosure revalidation (domain guard implemented)
 
