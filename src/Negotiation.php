@@ -40,7 +40,7 @@ interface NegotiationDisclosureGuard
         MatchingResult $matchingResult,
         RoleAssignment $roleAssignment,
         RequirementProfile $requirements,
-        \\DateTimeImmutable $at,
+        \DateTimeImmutable $at,
     ): void;
 }
 
