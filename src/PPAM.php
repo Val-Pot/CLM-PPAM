@@ -769,8 +769,8 @@ final class RankingEngine
         $unrankable = [];
         $hashCandidates = [];
         foreach ($candidateResults as $participantKey => $result) {
-            $participantId = is_string($participantKey) ? $participantKey : ($result->inputRefs['participantId'] ?? null);
-            if (!is_string($participantId) || trim($participantId) === '') throw new DomainException('Candidate participant ID must be a non-empty string.');
+            $participantId = is_int($participantKey) ? (string) $participantKey : $participantKey;
+            if (!is_string($participantId) || trim($participantId) === '' || ($result->inputRefs['participantId'] ?? null) !== $participantId) throw new DomainException('Candidate result key does not match the participant pinned in its matching snapshot.');
             $normalizedProperties = $result->properties;
             usort($normalizedProperties, static fn(PropertyMatchResult $a, PropertyMatchResult $b): int => $a->propertyId <=> $b->propertyId);
             $propertyResults = [];
@@ -838,7 +838,7 @@ final class RankingEngine
             $rankable[] = new RankedCandidate($participantId, $result->runId, $result->inputSnapshotHash, $result->matchingRuleSetVersion, RankingStatus::RANKED, $result->eligibility, null, $scoreBasisPoints, $coverageBasisPoints, $appliedWeight, $configuredWeight, $contributions);
         }
 
-        usort($rankable, static fn(RankedCandidate $a, RankedCandidate $b): int => [$b->scoreBasisPoints, $a->participantId] <=> [$a->scoreBasisPoints, $b->participantId]);
+        usort($rankable, static fn(RankedCandidate $a, RankedCandidate $b): int => ($b->scoreBasisPoints <=> $a->scoreBasisPoints) ?: strcmp($a->participantId, $b->participantId));
         $ranked = [];
         $previousScore = null;
         $currentRank = 0;
@@ -847,7 +847,7 @@ final class RankingEngine
             $ranked[] = new RankedCandidate($candidate->participantId, $candidate->matchingRunId, $candidate->matchingInputSnapshotHash, $candidate->matchingRuleSetVersion, $candidate->status, $candidate->eligibility, $currentRank, $candidate->scoreBasisPoints, $candidate->coverageBasisPoints, $candidate->appliedWeight, $candidate->configuredWeight, $candidate->contributions);
             $previousScore = $candidate->scoreBasisPoints;
         }
-        usort($unrankable, static fn(RankedCandidate $a, RankedCandidate $b): int => $a->participantId <=> $b->participantId);
+        usort($unrankable, static fn(RankedCandidate $a, RankedCandidate $b): int => strcmp($a->participantId, $b->participantId));
         $ordered = [...$ranked, ...$unrankable];
         ksort($hashCandidates);
         $hashPayload = [
@@ -894,7 +894,7 @@ final class MatchingEngine
         $sortedRequirements = $input->requirements->properties;
         usort($sortedRequirements, static fn(RequirementProperty $a, RequirementProperty $b): int => $a->definition->propertyId <=> $b->definition->propertyId);
         $sortedEvidence = $input->evidenceRecords;
-        usort($sortedEvidence, static fn(EvidenceRecord $a, EvidenceRecord $b): int => [$a->evidenceId, $a->revision] <=> [$b->evidenceId, $b->revision]);
+        usort($sortedEvidence, static fn(EvidenceRecord $a, EvidenceRecord $b): int => strcmp($a->evidenceId, $b->evidenceId) ?: ($a->revision <=> $b->revision));
         $sortedGrants = $input->disclosureSnapshot->grants;
         usort($sortedGrants, static fn(DisclosureGrant $a, DisclosureGrant $b): int => strcmp($a->grantId, $b->grantId) ?: ($a->revision <=> $b->revision));
         $hashPayload = [
