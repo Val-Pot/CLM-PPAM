@@ -139,6 +139,18 @@ final class PPAMApplicationService
             new SystemNegotiationClock(),
             new SqliteNegotiationDisclosureGuard($disclosures),
         );
+        $this->pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS ppam_ranking_runs (
+    run_id TEXT PRIMARY KEY,
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    input_hash TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(issuer, subject, idempotency_key)
+);
+SQL);
     }
 
     private function now(): string
@@ -318,9 +330,44 @@ final class PPAMApplicationService
         if (count($results) !== count($runIds)) throw new DomainException('INVALID_REQUEST');
 
         $runId = 'ranking-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
+        $inputHash = CanonicalJson::hash($payload);
+        $lookup = $this->pdo->prepare(
+            'SELECT input_hash, result_json FROM ppam_ranking_runs WHERE issuer = :issuer AND subject = :subject AND idempotency_key = :key'
+        );
+        $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
+        $existing = $lookup->fetch(PDO::FETCH_ASSOC);
+        if (is_array($existing)) {
+            if (!hash_equals((string) $existing['input_hash'], $inputHash)) throw new DomainException('IDEMPOTENCY_CONFLICT');
+            $decoded = json_decode((string) $existing['result_json'], true, 64, JSON_THROW_ON_ERROR);
+            if (!is_array($decoded)) throw new RuntimeException('Persisted ranking result is invalid.');
+            return $decoded;
+        }
+
         $createdAt = $results[array_key_first($results)]->createdAt;
         $ranked = (new RankingEngine())->rankPilot($runId, $createdAt, $profile, $results);
-        return $ranked->jsonSerialize();
+        $result = $ranked->jsonSerialize();
+        $insert = $this->pdo->prepare(
+            'INSERT INTO ppam_ranking_runs (run_id, issuer, subject, idempotency_key, input_hash, result_json, created_at) VALUES (:run_id, :issuer, :subject, :key, :input_hash, :result_json, :created_at)'
+        );
+        try {
+            $insert->execute([
+                'run_id' => $runId,
+                'issuer' => $issuer,
+                'subject' => $subject,
+                'key' => $idempotencyKey,
+                'input_hash' => $inputHash,
+                'result_json' => json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                'created_at' => $createdAt,
+            ]);
+        } catch (\\PDOException $error) {
+            $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
+            $existing = $lookup->fetch(PDO::FETCH_ASSOC);
+            if (!is_array($existing) || !hash_equals((string) $existing['input_hash'], $inputHash)) {
+                throw new DomainException('IDEMPOTENCY_CONFLICT');
+            }
+            return json_decode((string) $existing['result_json'], true, 64, JSON_THROW_ON_ERROR);
+        }
+        return $result;
     }
 
     public function getMatchingRun(string $issuer, string $subject, string $runId): array
