@@ -164,7 +164,7 @@ final class AgentScenarioHarness
         $this->keys($a, ['propertyId', 'proposalRevision', 'expectedPropertyRevision', 'idempotencyKey']);
         $s = $this->session();
         $this->session = $this->negotiation->accept(
-            $s, $a['propertyId'], $a['proposalRevision'], $a['actorId'], $a['principalId'],
+            $s, $a['propertyId'], $a['proposalRevision'], $this->actorContext['actorId'], $this->actorContext['principalId'],
             $a['expectedPropertyRevision'], $a['idempotencyKey']
         );
         return $this->sessionSummary();
