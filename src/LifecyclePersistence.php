@@ -165,8 +165,10 @@ CREATE TABLE IF NOT EXISTS ppam_matching_runs (
 );
 CREATE TABLE IF NOT EXISTS ppam_negotiation_sessions (
     session_id TEXT PRIMARY KEY,
+    matching_run_id TEXT NOT NULL,
     context_json TEXT NOT NULL,
-    context_hash TEXT NOT NULL
+    context_hash TEXT NOT NULL,
+    FOREIGN KEY(matching_run_id) REFERENCES ppam_matching_runs(run_id)
 );
 CREATE TABLE IF NOT EXISTS ppam_negotiation_session_heads (
     session_id TEXT PRIMARY KEY,
@@ -195,6 +197,18 @@ CREATE TABLE IF NOT EXISTS ppam_agreement_drafts (
     FOREIGN KEY(session_id) REFERENCES ppam_negotiation_sessions(session_id)
 );
 SQL);
+        $this->pdo->exec(<<<'SQL'
+CREATE TRIGGER IF NOT EXISTS ppam_negotiation_session_heads_no_delete
+BEFORE DELETE ON ppam_negotiation_session_heads
+BEGIN SELECT RAISE(ABORT, 'negotiation session heads cannot be deleted'); END
+SQL);
+        $this->pdo->exec(<<<'SQL'
+CREATE TRIGGER IF NOT EXISTS ppam_negotiation_session_heads_advance_to_event_count
+BEFORE UPDATE ON ppam_negotiation_session_heads
+WHEN NEW.revision <= OLD.revision
+  OR NEW.revision != (SELECT COUNT(*) FROM ppam_negotiation_events WHERE session_id = OLD.session_id)
+BEGIN SELECT RAISE(ABORT, 'session head must advance to the exact append-only event count'); END
+SQL);
         foreach ([
             'ppam_profile_snapshots', 'ppam_requirement_profiles', 'ppam_role_assignments',
             'ppam_matching_runs', 'ppam_negotiation_sessions', 'ppam_negotiation_events',
@@ -217,21 +231,6 @@ SQL);
             if ($error instanceof PDOException) throw new DomainException('PPAM lifecycle persistence conflict.');
             throw $error;
         }
-    }
-
-    private function insertImmutable(string $table, array $columns, array $values, string $identity): void
-    {
-        $json = LifecycleJsonCodec::encode($values['payload']);
-        $hash = hash('sha256', $json);
-        $select = $this->pdo->prepare("SELECT content_hash FROM {$table} WHERE {$identity}");
-        $select->execute($values['identity']);
-        $existing = $select->fetchColumn();
-        if (is_string($existing)) {
-            if (!hash_equals($existing, $hash)) throw new DomainException('Immutable PPAM snapshot identity already exists with different content.');
-            return;
-        }
-        $insert = $this->pdo->prepare("INSERT INTO {$table} (" . implode(',', $columns) . ") VALUES (" . implode(',', array_fill(0, count($columns), '?')) . ")");
-        $insert->execute(array_values($values['insert']));
     }
 
     public function saveProfileSnapshot(ProfileSnapshot $snapshot): void
@@ -356,8 +355,8 @@ SQL);
         $context = $this->contextOnly($session);
         $json = LifecycleJsonCodec::encode($context);
         $hash = $context->contextSnapshotHash();
-        $this->pdo->prepare('INSERT INTO ppam_negotiation_sessions(session_id,context_json,context_hash) VALUES(?,?,?)')
-            ->execute([$session->sessionId, $json, $hash]);
+        $this->pdo->prepare('INSERT INTO ppam_negotiation_sessions(session_id,matching_run_id,context_json,context_hash) VALUES(?,?,?,?)')
+            ->execute([$session->sessionId, $session->matchingRunId, $json, $hash]);
         $this->pdo->prepare('INSERT INTO ppam_negotiation_session_heads(session_id,revision) VALUES(?,0)')
             ->execute([$session->sessionId]);
         if ($session->events !== []) {
@@ -374,6 +373,41 @@ SQL);
                 $event->commandHash, LifecycleJsonCodec::encode($event)]);
     }
 
+    private function assertStoredIdentityAndInputs(RoleAssignment $role, RequirementProfile $requirements, MatchingResult $matching): void
+    {
+        $roleQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_role_assignments WHERE role_assignment_id=?');
+        $roleQuery->execute([$role->roleAssignmentId]);
+        $roleHash = $roleQuery->fetchColumn();
+        if (!is_string($roleHash) || !hash_equals($roleHash, hash('sha256', LifecycleJsonCodec::encode($role)))) {
+            throw new DomainException('Negotiation role assignment must be loaded from the PPAM-owned store.');
+        }
+
+        $requirementQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_requirement_profiles WHERE profile_id=? AND version=?');
+        $requirementQuery->execute([$requirements->profileId, $requirements->version]);
+        $requirementHash = $requirementQuery->fetchColumn();
+        if (!is_string($requirementHash) || !hash_equals($requirementHash, hash('sha256', LifecycleJsonCodec::encode($requirements)))) {
+            throw new DomainException('Negotiation requirements must be loaded from the PPAM-owned store.');
+        }
+
+        $matchingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_matching_runs WHERE run_id=?');
+        $matchingQuery->execute([$matching->runId]);
+        $matchingHash = $matchingQuery->fetchColumn();
+        if (!is_string($matchingHash) || !hash_equals($matchingHash, hash('sha256', LifecycleJsonCodec::encode($matching)))) {
+            throw new DomainException('Negotiation MatchingRun must be loaded from the PPAM-owned store.');
+        }
+
+        $profileRefs = $matching->inputRefs['profileSnapshots'] ?? null;
+        if (!is_array($profileRefs)) throw new DomainException('MatchingRun profile snapshot references are missing.');
+        foreach ($profileRefs as $ref) {
+            if (!is_array($ref) || !is_string($ref['id'] ?? null) || !is_int($ref['version'] ?? null)) {
+                throw new DomainException('MatchingRun profile snapshot reference is malformed.');
+            }
+            $profileQuery = $this->pdo->prepare('SELECT 1 FROM ppam_profile_snapshots WHERE profile_id=? AND version=?');
+            $profileQuery->execute([$ref['id'], $ref['version']]);
+            if ($profileQuery->fetchColumn() === false) throw new DomainException('MatchingRun references a profile snapshot not stored in PPAM.');
+        }
+    }
+
     public function startAndPersistSession(
         NegotiationEngine $engine,
         string $sessionId,
@@ -384,6 +418,7 @@ SQL);
         array $authorityGrants = [],
     ): NegotiationSession {
         return $this->transaction(function () use ($engine, $sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants): NegotiationSession {
+            $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
             $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants);
             $this->insertSession($session);
             return $session;
