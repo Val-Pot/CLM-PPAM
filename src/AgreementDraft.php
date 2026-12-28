@@ -409,7 +409,8 @@ final class AgreementDraftComposer
             $unresolved[] = new AgreementDraftIssue('', '', 'CANDIDATE_NOT_ELIGIBLE', 'The pinned MatchingRun does not establish ELIGIBLE status.');
         }
 
-        usort($terms, static fn(AgreementDraftTerm $a, AgreementDraftTerm $b): int => $a->propertyId <=> $b->propertyId);\n        usort($supplemental, static fn(AgreementDraftSupplemental $a, AgreementDraftSupplemental $b): int => $a->propertyId <=> $b->propertyId);
+        usort($terms, static fn(AgreementDraftTerm $a, AgreementDraftTerm $b): int => $a->propertyId <=> $b->propertyId);
+        usort($supplemental, static fn(AgreementDraftSupplemental $a, AgreementDraftSupplemental $b): int => $a->propertyId <=> $b->propertyId);
         usort($qualifications, static fn(AgreementDraftQualification $a, AgreementDraftQualification $b): int => $a->propertyId <=> $b->propertyId);
         $sortIssues = static function (array &$items): void {
             usort($items, static fn(AgreementDraftIssue $a, AgreementDraftIssue $b): int => [$a->propertyId, $a->code] <=> [$b->propertyId, $b->code]);
