@@ -24,7 +24,7 @@ use PPAM\RoleAssignment;
 
 final class TestNegotiationDisclosureGuard implements NegotiationDisclosureGuard
 {
-    public function assertCanStart(PPAM\\MatchingResult $matchingResult, PPAM\\RoleAssignment $roleAssignment, PPAM\\RequirementProfile $requirements, DateTimeImmutable $at): void {}
+    public function assertCanStart(PPAM\MatchingResult $matchingResult, PPAM\RoleAssignment $roleAssignment, PPAM\RequirementProfile $requirements, DateTimeImmutable $at): void {}
 }
 
 function negotiationFixture(Eligibility $eligibility = Eligibility::ELIGIBLE): array
