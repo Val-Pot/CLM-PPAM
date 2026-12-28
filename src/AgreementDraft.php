@@ -526,7 +526,7 @@ final class AgreementDraftComposer
             Comparator::RANGE => is_numeric($value) && $value >= $constraint['min'] && $value <= $constraint['max'],
             Comparator::EXACT => match ($definition->valueType) {
                 'INTEGER' => is_int($value) && is_int($constraint['value']) && $value === $constraint['value'],
-                'DECIMAL' => (is_int($value) || is_float($value)) && (is_int($constraint['value']) || is_float($constraint['value'])) && CanonicalJson::encode($value) === CanonicalJson::encode($constraint['value']),
+                'DECIMAL' => (is_int($value) || is_float($value)) && (is_int($constraint['value']) || is_float($constraint['value'])) && (!is_float($value) || abs($value) <= 9007199254740991) && (!is_float($constraint['value']) || abs($constraint['value']) <= 9007199254740991) && CanonicalJson::encode($value) === CanonicalJson::encode($constraint['value']),
                 'SET' => is_array($value) && is_array($constraint['value'])
                     && self::sameStringSet($value, $constraint['value']),
                 default => $value === $constraint['value'],
