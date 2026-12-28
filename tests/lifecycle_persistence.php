@@ -91,7 +91,8 @@ try {
         $resolved['projection'], $resolved['disclosureSnapshot'], [],
     ));
     lifecycleAssert($matching->eligibility === Eligibility::ELIGIBLE, 'Persisted profile values must produce an ELIGIBLE matching result.');
-    lifecycleAssert($matching->properties[1]->outcome->value === 'NEGOTIABLE', 'Out-of-range contractual rate must remain negotiable.');
+    $rateResult = array_values(array_filter($matching->properties, static fn($p): bool => $p->propertyId === 'p-rate'))[0];
+    lifecycleAssert($rateResult->outcome->value === 'NEGOTIABLE', 'Out-of-range contractual rate must remain negotiable.');
     $store->saveMatchingRun($matching);
 
     // Simulate another restart before negotiation. Rehydrate the MatchingRun and
