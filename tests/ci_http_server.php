@@ -153,6 +153,11 @@ function ci_payload(array $body, array $allowed): array
  * Adapter-level idempotency is participant- and operation-scoped and stores
  * the original response, not merely the latest mutable session projection.
  */
+function ci_engine_key(array $actor, string $operation, string $key): string
+{
+    return 'ci:' . hash('sha256', $actor['principalId'] . "\0" . $operation . "\0" . $key);
+}
+
 function ci_idempotent(array $actor, string $operation, string $key, array $payload, callable $execute): array
 {
     if ($key === '') throw new DomainException('IDEMPOTENCY_KEY_REQUIRED');
@@ -253,7 +258,7 @@ try {
                 $session = ci_session();
                 $next = $engine->propose($session, (string) ($p['propertyId'] ?? ''), $p['value'] ?? null,
                     $actor['actorId'], $actor['principalId'], (int) ($p['expectedPropertyRevision'] ?? -1),
-                    (string) $idempotencyKey);
+                    ci_engine_key($actor, 'negotiations.propose', (string) $idempotencyKey));
                 $_SESSION['negotiation'] = $next;
                 return ci_summary($next);
             });
@@ -264,7 +269,7 @@ try {
                 $session = ci_session();
                 $next = $engine->accept($session, (string) ($p['propertyId'] ?? ''), (int) ($p['proposalRevision'] ?? -1),
                     $actor['actorId'], $actor['principalId'], (int) ($p['expectedPropertyRevision'] ?? -1),
-                    (string) $idempotencyKey);
+                    ci_engine_key($actor, 'negotiations.accept', (string) $idempotencyKey));
                 $_SESSION['negotiation'] = $next;
                 return ci_summary($next);
             });
@@ -274,7 +279,7 @@ try {
             return ci_idempotent($actor, 'negotiations.complete', (string) $idempotencyKey, $p, function () use ($p, $actor, $engine, $idempotencyKey): array {
                 $session = ci_session();
                 $next = $engine->complete($session, $actor['actorId'], $actor['principalId'],
-                    (int) ($p['expectedSessionRevision'] ?? -1), (string) $idempotencyKey);
+                    (int) ($p['expectedSessionRevision'] ?? -1), ci_engine_key($actor, 'negotiations.complete', (string) $idempotencyKey));
                 $_SESSION['negotiation'] = $next;
                 return ci_summary($next);
             });
