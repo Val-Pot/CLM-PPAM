@@ -468,11 +468,14 @@ final class NegotiationEngine
         int $expectedRevision, string $idempotencyKey, ?int $proposalRevision, ?string $reason,
         ?string $priorSessionId = null, ?int $priorEventSequence = null
     ): NegotiationSession {
+        $property = $this->contractualProperty($session, $propertyId);
+        if ($property->definition->valueType === 'SET' && is_array($value)) {
+            sort($value, SORT_STRING);
+        }
         $payload = compact('action', 'propertyId', 'value', 'actorId', 'principalId', 'expectedRevision', 'proposalRevision', 'reason', 'priorSessionId', 'priorEventSequence');
         $commandHash = CanonicalJson::hash($payload);
         if ($existing = $this->idempotentReplay($session, $idempotencyKey, $commandHash)) return $existing;
         $this->assertOpen($session);
-        $property = $this->contractualProperty($session, $propertyId);
         $state = $session->replay()->properties[$propertyId] ?? new NegotiationPropertyState($propertyId, NegotiationPropertyStatus::NOT_STARTED, 0, 0, null, null, null, null, null, null, null);
         if ($expectedRevision !== $state->revision) throw new DomainException('STALE_PROPERTY_REVISION: reload the property state before retrying.');
         $now = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'));
