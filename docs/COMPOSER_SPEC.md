@@ -26,8 +26,8 @@ A value may be included only when:
 
 - the relevant property is in scope for the role;
 - the effective property policy is known;
-- the negotiation state is AGREED;
-- all required parties accepted the same effective proposal revision;
+- for a CONTRACTUAL term, the negotiation state is AGREED and both principals accepted the exact effective proposal revision;
+- for a PREFERRED, OPTIONAL, or INFORMATIONAL supplemental disclosure, the value exists in the pinned authorized MatchingRun projection; it is not represented as negotiated or mutually agreed;
 - required evidence/verification conditions are satisfied;
 - the selected value passes the property's type and validation rules;
 - the applicable DraftInclusionDecision permits inclusion;
@@ -46,7 +46,7 @@ A DraftInclusionDecision is an immutable, versioned record for a specific Negoti
 - actor, authority reference, timestamp, and reason where required;
 - source policy/rule and the session/draft revision to which it applies.
 
-The authorized project-side draft preparer performs the explicit INCLUDE or EXCLUDE action for non-CONTRACTUAL terms. This action selects draft scope; it does not accept or change the negotiated value. Both parties' agreement remains governed exclusively by NegotiationSession events.
+The project-side principal performs the explicit INCLUDE or EXCLUDE action for non-CONTRACTUAL supplemental disclosures. A representative may act only under a matching, current, property-scoped authority grant pinned to the NegotiationSession. This action selects draft scope; it does not accept or change a value and does not imply the other principal's agreement. CONTRACTUAL agreement remains governed exclusively by NegotiationSession events.
 
 The composer applies these defaults:
 - CONTRACTUAL -> REQUIRED_INCLUDE; no discretionary exclusion while claiming COMPLETE;
@@ -89,7 +89,7 @@ Each negotiated draft term includes:
 - Every CONTRACTUAL property in scope must have an agreed value and be included.
 - Every MANDATORY property must satisfy the eligibility and verification conditions defined by its policy. Record it in a qualification section with evidence/provenance; it is not automatically a negotiated term.
 - Every CONTRACTUAL property must be agreed and included as a negotiated term.
-- PREFERRED, OPTIONAL, and INFORMATIONAL properties are omitted by default. To include one as a negotiated term, an authorized project-side draft preparer must perform an explicit INCLUDE action for that property; the action records actor, authority, time, and reason. The property must still be AGREED by the parties.
+- PREFERRED, OPTIONAL, and INFORMATIONAL properties are omitted by default. An explicit, authorized project-side INCLUDE decision adds the disclosed value to a separate `supplemental` section, never to the negotiated `terms` section. The value must exist in the pinned authorized MatchingRun projection; required evidence must be VERIFIED. The decision records actor, verified authority reference where delegated, time, and reason. No bilateral agreement is inferred.
 - CONTRACTUAL properties are included by mandatory policy and cannot be deselected while the draft is marked COMPLETE.
 - MANDATORY properties are included in the qualification section, not as negotiated terms, unless a separate explicit contractual mapping applies.
 - Any unresolved required property makes the draft INCOMPLETE.
@@ -123,7 +123,7 @@ Where a negotiated value does not originate from a profile assignment, provenanc
 
 ## 8.1 Current P3 capability boundary
 
-P3 currently permits negotiation of CONTRACTUAL properties only. PREFERRED, OPTIONAL, and INFORMATIONAL properties can receive explicit inclusion decisions in P4, but P4 reports them as unresolved with `NON_CONTRACTUAL_NEGOTIATION_NOT_SUPPORTED` until a separately approved negotiation extension supports their agreement lifecycle. The composer does not infer agreement from matching or inclusion.
+P3 currently permits negotiation of CONTRACTUAL properties only. PREFERRED, OPTIONAL, and INFORMATIONAL properties can be included as supplemental disclosed information after an explicit project-side inclusion decision. They are not negotiated terms, do not affect candidate admission, and do not imply bilateral agreement. If a future product requirement needs these levels to become negotiated terms, that requires a separately approved P3 extension.
 
 The source NegotiationSession must be COMPLETE before the draft may be COMPLETE. A non-complete session can be composed for inspection, but the result remains INCOMPLETE.
 
