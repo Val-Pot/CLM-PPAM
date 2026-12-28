@@ -22,6 +22,11 @@ use PPAM\RequirementProfile;
 use PPAM\RequirementProperty;
 use PPAM\RoleAssignment;
 
+final class TestNegotiationDisclosureGuard implements NegotiationDisclosureGuard
+{
+    public function assertCanStart(PPAM\\MatchingResult $matchingResult, PPAM\\RoleAssignment $roleAssignment, PPAM\\RequirementProfile $requirements, DateTimeImmutable $at): void {}
+}
+
 function negotiationFixture(Eligibility $eligibility = Eligibility::ELIGIBLE): array
 {
     $mandatory = new PropertyDefinition('p-experience', 1, 'EXPERIENCE_YEARS', 'INTEGER');
@@ -83,7 +88,7 @@ function newNegotiation(Eligibility $eligibility = Eligibility::ELIGIBLE, array 
 {
     [$role, $requirements, $matching] = negotiationFixture($eligibility);
     $clock = new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z'));
-    $engine = new NegotiationEngine($clock);
+    $engine = new NegotiationEngine($clock, new TestNegotiationDisclosureGuard());
     $session = $engine->startSession($sessionId, 'project-principal', $role, $requirements, $matching, $grants, $prior);
     return [$engine, $session, $clock];
 }
@@ -231,7 +236,7 @@ $tests['P3-NEG-018 cancellation and closure preserve an explicit non-complete ou
 $tests['P3-NEG-019 prior-term continuation cannot cross project principal or role assignment context'] = static function (): void {
     [$engine, $prior] = newNegotiation();
     [$role, $requirements, $matching] = negotiationFixture();
-    $newEngine = new NegotiationEngine(new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z')));
+    $newEngine = new NegotiationEngine(new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z')), new TestNegotiationDisclosureGuard());
     negotiationThrows(
         fn() => $newEngine->startSession('session-cross-principal', 'different-project-principal', $role, $requirements, $matching, [], $prior),
         'same project, two principal parties, and role assignment context'
