@@ -119,6 +119,41 @@ final readonly class AgreementDraftTerm
     ) {}
 }
 
+final readonly class AgreementDraftSupplemental implements \\JsonSerializable
+{
+    public function __construct(
+        public string $propertyId,
+        public string $propertyCode,
+        public int $definitionVersion,
+        public RequirementLevel $requirementLevel,
+        public mixed $value,
+        public string $displayValue,
+        public PropertyOutcome $outcome,
+        public EvidenceState $evidenceState,
+        public ?array $sourceAssignment,
+        public ?array $evidence,
+        public array $inclusionDecision,
+    ) {}
+
+    public function jsonSerialize(): array
+    {
+        return [
+            'propertyId' => $this->propertyId,
+            'propertyCode' => $this->propertyCode,
+            'definitionVersion' => $this->definitionVersion,
+            'requirementLevel' => $this->requirementLevel->value,
+            'value' => $this->value,
+            'displayValue' => $this->displayValue,
+            'outcome' => $this->outcome->value,
+            'evidenceState' => $this->evidenceState->value,
+            'sourceAssignment' => $this->sourceAssignment,
+            'evidence' => $this->evidence,
+            'inclusionDecision' => $this->inclusionDecision,
+            'bindingNotice' => 'Supplemental disclosed information; not a negotiated contractual term.',
+        ];
+    }
+}
+
 final readonly class AgreementDraftQualification
 {
     public function __construct(
@@ -190,7 +225,7 @@ final readonly class AgreementDraftResult implements \JsonSerializable
             'compositionRuleSet' => ['id' => $this->compositionRuleSetId, 'version' => $this->compositionRuleSetVersion, 'hash' => $this->compositionRuleSetHash],
             'projectId' => $this->projectId, 'roleAssignmentId' => $this->roleAssignmentId,
             'projectPrincipalId' => $this->projectPrincipalId, 'candidatePrincipalId' => $this->candidatePrincipalId,
-            'contentHash' => $this->contentHash, 'terms' => $this->terms, 'qualifications' => $this->qualifications,
+            'contentHash' => $this->contentHash, 'terms' => $this->terms, 'supplemental' => $this->supplemental, 'qualifications' => $this->qualifications,
             'unresolved' => $this->unresolved, 'validationErrors' => $this->validationErrors, 'warnings' => $this->warnings,
             'bindingNotice' => 'Non-binding PPAM draft. Not signed, legally validated, or registered in CLM.',
         ];
@@ -235,6 +270,23 @@ final class AgreementDraftComposer
             }
             if ($decision->principalId !== $session->projectPrincipalId) {
                 $errors[] = new AgreementDraftIssue($decision->propertyId, $requirement->definition->code, 'INCLUSION_NOT_PROJECT_SIDE', 'Only the project-side principal may select non-contractual draft scope.');
+            } elseif ($decision->actorId !== $decision->principalId) {
+                $authorized = false;
+                foreach ($session->authorityGrants as $grant) {
+                    if ($grant->permits(
+                        $decision->actorId,
+                        $decision->principalId,
+                        NegotiationAction::DRAFT_SCOPE,
+                        $decision->propertyId,
+                        new \\DateTimeImmutable($decision->decidedAt),
+                    ) && hash_equals($grant->authorityReference, (string) $decision->authorityReference)) {
+                        $authorized = true;
+                        break;
+                    }
+                }
+                if (!$authorized) {
+                    $errors[] = new AgreementDraftIssue($decision->propertyId, $requirement->definition->code, 'INCLUSION_AUTHORITY_NOT_VERIFIED', 'The representative inclusion decision is not backed by a matching, current, property-scoped authority grant pinned to this negotiation session.');
+                }
             }
             if ($requirement->level === RequirementLevel::CONTRACTUAL) {
                 $errors[] = new AgreementDraftIssue($decision->propertyId, $requirement->definition->code, 'CONTRACTUAL_INCLUSION_OVERRIDE_FORBIDDEN', 'CONTRACTUAL inclusion is mandatory policy and cannot be overridden by a discretionary decision.');
@@ -310,9 +362,42 @@ final class AgreementDraftComposer
                 }
                 continue;
             }
-            $unresolved[] = new AgreementDraftIssue(
-                $propertyId, $definition->code, 'NON_CONTRACTUAL_NEGOTIATION_NOT_SUPPORTED',
-                'The inclusion decision selects this property, but P3 currently negotiates CONTRACTUAL properties only. It cannot be represented as an agreed term.'
+            if ($result->resolvedValue === null || $result->valueState !== 'DECLARED') {
+                $unresolved[] = new AgreementDraftIssue(
+                    $propertyId, $definition->code, 'INCLUDED_PROPERTY_VALUE_NOT_DISCLOSED',
+                    'An explicitly included supplemental property must have a disclosed value in the pinned MatchingRun.'
+                );
+                continue;
+            }
+            if ($requirement->evidenceRequired && $result->evidenceState !== EvidenceState::VERIFIED) {
+                $unresolved[] = new AgreementDraftIssue(
+                    $propertyId, $definition->code, 'INCLUDED_PROPERTY_EVIDENCE_NOT_VERIFIED',
+                    'A supplemental property requiring evidence can be included only when its pinned evidence state is VERIFIED.'
+                );
+                continue;
+            }
+            $decisionData = [
+                'decision' => $decision->decision->value,
+                'decisionRevision' => $decision->decisionRevision,
+                'actorId' => $decision->actorId,
+                'principalId' => $decision->principalId,
+                'authorityReference' => $decision->authorityReference,
+                'decidedAt' => $decision->decidedAt,
+                'sourcePolicy' => $decision->sourcePolicy,
+                'draftRevision' => $decision->draftRevision,
+            ];
+            $supplemental[] = new AgreementDraftSupplemental(
+                $propertyId,
+                $definition->code,
+                $definition->version,
+                $requirement->level,
+                $result->resolvedValue,
+                CanonicalJson::encode($result->resolvedValue),
+                $result->outcome,
+                $result->evidenceState,
+                $source,
+                $evidence,
+                $decisionData,
             );
         }
 
@@ -323,7 +408,7 @@ final class AgreementDraftComposer
             $unresolved[] = new AgreementDraftIssue('', '', 'CANDIDATE_NOT_ELIGIBLE', 'The pinned MatchingRun does not establish ELIGIBLE status.');
         }
 
-        usort($terms, static fn(AgreementDraftTerm $a, AgreementDraftTerm $b): int => $a->propertyId <=> $b->propertyId);
+        usort($terms, static fn(AgreementDraftTerm $a, AgreementDraftTerm $b): int => $a->propertyId <=> $b->propertyId);\n        usort($supplemental, static fn(AgreementDraftSupplemental $a, AgreementDraftSupplemental $b): int => $a->propertyId <=> $b->propertyId);
         usort($qualifications, static fn(AgreementDraftQualification $a, AgreementDraftQualification $b): int => $a->propertyId <=> $b->propertyId);
         $sortIssues = static function (array &$items): void {
             usort($items, static fn(AgreementDraftIssue $a, AgreementDraftIssue $b): int => [$a->propertyId, $a->code] <=> [$b->propertyId, $b->code]);
@@ -356,7 +441,7 @@ final class AgreementDraftComposer
             $inclusionSnapshot->snapshotId, $inclusionSnapshot->revision, $inclusionHash,
             $rules->ruleSetId, $rules->version, $rulesHash,
             $session->projectId, $session->roleAssignmentId, $session->projectPrincipalId, $session->candidatePrincipalId,
-            $contentHash, $terms, $qualifications, $unresolved, $errors, $warnings
+            $contentHash, $terms, $supplemental, $qualifications, $unresolved, $errors, $warnings
         );
     }
 
