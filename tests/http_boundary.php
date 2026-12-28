@@ -86,7 +86,7 @@ try {
         'schema_version' => '1',
         'request_id' => 'request-unknown-1',
         'verified_identity' => ['issuer' => 'https://id.example/', 'subject' => 'not-provisioned'],
-        'payload' => [],
+        'payload' => (object) [],
     ], JSON_THROW_ON_ERROR));
     httpAssert($unknownStatus === 404 && ($unknown['error']['code'] ?? null) === 'NOT_FOUND',
         'Unknown paths must fail closed with a stable 404 envelope.');
