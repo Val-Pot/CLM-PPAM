@@ -150,6 +150,17 @@ CREATE TABLE IF NOT EXISTS ppam_ranking_runs (
     created_at TEXT NOT NULL,
     UNIQUE(issuer, subject, idempotency_key)
 );
+CREATE TABLE IF NOT EXISTS ppam_matching_batches (
+    batch_id TEXT PRIMARY KEY,
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    input_hash TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('PROCESSING','COMPLETE')),
+    created_at TEXT NOT NULL,
+    result_json TEXT,
+    UNIQUE(issuer, subject, idempotency_key)
+);
 SQL);
     }
 
@@ -199,7 +210,7 @@ SQL);
         return $membership;
     }
 
-    public function createMatchingRun(string $issuer, string $subject, array $payload, string $idempotencyKey): array
+    public function createMatchingRun(string $issuer, string $subject, array $payload, string $idempotencyKey, ?string $batchCreatedAt = null): array
     {
         self::assertKeys($payload, ['roleAssignmentId', 'requirementProfileId', 'requirementProfileVersion', 'evaluationInstant']);
         $roleId = self::requiredString($payload, 'roleAssignmentId');
@@ -213,7 +224,7 @@ SQL);
         $this->assertProjectPrincipal($issuer, $subject, $role);
         $requirements = $this->lifecycle->loadRequirementProfile($requirementId, $requirementVersion);
         $profiles = $this->profileSnapshotsFor($role);
-        $createdAt = $this->now();
+        $createdAt = $batchCreatedAt ?? $this->now();
         $runId = 'matching-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
 
         try {
@@ -245,6 +256,93 @@ SQL);
         ));
         $this->lifecycle->saveMatchingRun($matching);
         return $this->matchingSummary($matching);
+    }
+
+    public function createMatchingBatch(string $issuer, string $subject, array $payload, string $idempotencyKey): array
+    {
+        self::assertKeys($payload, [
+            'roleAssignmentIds', 'requirementProfileId',
+            'requirementProfileVersion', 'evaluationInstant',
+        ]);
+        $roleIds = $payload['roleAssignmentIds'] ?? null;
+        if (!is_array($roleIds) || !array_is_list($roleIds) || $roleIds === []
+            || count($roleIds) > 100 || count(array_unique($roleIds)) !== count($roleIds)
+            || trim($idempotencyKey) === '' || strlen($idempotencyKey) > 160) {
+            throw new DomainException('INVALID_REQUEST');
+        }
+        $requirementId = self::requiredString($payload, 'requirementProfileId');
+        $requirementVersion = self::requiredInt($payload, 'requirementProfileVersion');
+        $evaluationInstant = self::requiredString($payload, 'evaluationInstant');
+        new DateTimeImmutable($evaluationInstant);
+        foreach ($roleIds as $roleId) if (!is_string($roleId) || trim($roleId) === '') throw new DomainException('INVALID_REQUEST');
+
+        $inputHash = CanonicalJson::hash($payload);
+        $batchId = 'matching-batch-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 28);
+        $lookup = $this->pdo->prepare(
+            'SELECT input_hash, status, created_at, result_json FROM ppam_matching_batches WHERE issuer = :issuer AND subject = :subject AND idempotency_key = :key'
+        );
+        $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
+        $existing = $lookup->fetch(PDO::FETCH_ASSOC);
+        if (is_array($existing) && !hash_equals((string) $existing['input_hash'], $inputHash)) {
+            throw new DomainException('IDEMPOTENCY_CONFLICT');
+        }
+        if (is_array($existing) && $existing['status'] === 'COMPLETE') {
+            $decoded = json_decode((string) $existing['result_json'], true, 64, JSON_THROW_ON_ERROR);
+            if (!is_array($decoded)) throw new RuntimeException('Persisted matching batch is invalid.');
+            return $decoded;
+        }
+
+        $createdAt = is_array($existing)
+            ? (string) $existing['created_at']
+            : $this->now();
+        if (!is_array($existing)) {
+            $insertBatch = $this->pdo->prepare(
+                "INSERT INTO ppam_matching_batches (batch_id, issuer, subject, idempotency_key, input_hash, status, created_at, result_json) VALUES (:batch_id, :issuer, :subject, :key, :input_hash, 'PROCESSING', :created_at, NULL)"
+            );
+            try {
+                $insertBatch->execute([
+                    'batch_id' => $batchId, 'issuer' => $issuer, 'subject' => $subject,
+                    'key' => $idempotencyKey, 'input_hash' => $inputHash, 'created_at' => $createdAt,
+                ]);
+            } catch (\PDOException) {
+                $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
+                $existing = $lookup->fetch(PDO::FETCH_ASSOC);
+                if (!is_array($existing) || !hash_equals((string) $existing['input_hash'], $inputHash)) {
+                    throw new DomainException('IDEMPOTENCY_CONFLICT');
+                }
+                if ($existing['status'] === 'COMPLETE') {
+                    return json_decode((string) $existing['result_json'], true, 64, JSON_THROW_ON_ERROR);
+                }
+                $createdAt = (string) $existing['created_at'];
+            }
+        }
+
+        $runs = [];
+        foreach ($roleIds as $roleId) {
+            $derivedKey = $idempotencyKey . ':' . substr(hash('sha256', $roleId), 0, 24);
+            $runs[] = $this->createMatchingRun($issuer, $subject, [
+                'roleAssignmentId' => $roleId,
+                'requirementProfileId' => $requirementId,
+                'requirementProfileVersion' => $requirementVersion,
+                'evaluationInstant' => $evaluationInstant,
+            ], $derivedKey, $createdAt);
+        }
+        $result = [
+            'batchId' => $batchId,
+            'createdAt' => $createdAt,
+            'evaluationInstant' => $evaluationInstant,
+            'requirementProfile' => ['id' => $requirementId, 'version' => $requirementVersion],
+            'matchingRuns' => $runs,
+        ];
+        $complete = $this->pdo->prepare(
+            "UPDATE ppam_matching_batches SET status = 'COMPLETE', result_json = :result WHERE batch_id = :batch_id AND input_hash = :input_hash"
+        );
+        $complete->execute([
+            'result' => json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            'batch_id' => $batchId,
+            'input_hash' => $inputHash,
+        ]);
+        return $result;
     }
 
     private function matchingSummary(MatchingResult $matching): array
