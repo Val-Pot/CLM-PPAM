@@ -76,14 +76,38 @@ $profile = new ProfileSnapshot('candidate-profile-application-1', 1, ContextType
             ContextType::PARTICIPANT, $role->participantId, $validFrom, null, AssignmentStatus::ACTIVE,
             'SELF_DECLARATION', null, $role->participantId, $validFrom),
     ]);
+$role2 = new RoleAssignment('role-application-2', 'project-application-1', 'candidate-application-2', 'role-engineer', 1);
+$profile2 = new ProfileSnapshot('candidate-profile-application-2', 1, ContextType::PARTICIPANT,
+    $role2->participantId, $role2->participantId, [
+        new PropertyAssignment('assignment-license-2', 1, $role2->participantId, 'p-license', 1, 'ACTIVE',
+            ContextType::PARTICIPANT, $role2->participantId, $validFrom, null, AssignmentStatus::ACTIVE,
+            'SELF_DECLARATION', null, $role2->participantId, $validFrom),
+        new PropertyAssignment('assignment-rate-2', 1, $role2->participantId, 'p-rate', 1, 32,
+            ContextType::PARTICIPANT, $role2->participantId, $validFrom, null, AssignmentStatus::ACTIVE,
+            'SELF_DECLARATION', null, $role2->participantId, $validFrom),
+        new PropertyAssignment('assignment-hours-2', 1, $role2->participantId, 'p-hours', 1, 30,
+            ContextType::PARTICIPANT, $role2->participantId, $validFrom, null, AssignmentStatus::ACTIVE,
+            'SELF_DECLARATION', null, $role2->participantId, $validFrom),
+        new PropertyAssignment('assignment-language-2', 1, $role2->participantId, 'p-language', 1, 'EN',
+            ContextType::PARTICIPANT, $role2->participantId, $validFrom, null, AssignmentStatus::ACTIVE,
+            'SELF_DECLARATION', null, $role2->participantId, $validFrom),
+    ]);
 $store->saveRoleAssignment($role);
+$store->saveRoleAssignment($role2);
 $store->saveRequirementProfile($requirements);
 $store->saveProfileSnapshot($profile);
+$store->saveProfileSnapshot($profile2);
 $disclosures->appendRevision(new DisclosureGrant(
     'grant-application-1', 1, $role->participantId, $role->projectId, $role->roleAssignmentId,
     ['p-license', 'p-rate', 'p-hours', 'p-language'],
     [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION],
     $validFrom, null, $role->participantId,
+), $recordedAt);
+$disclosures->appendRevision(new DisclosureGrant(
+    'grant-application-2', 1, $role2->participantId, $role2->projectId, $role2->roleAssignmentId,
+    ['p-license', 'p-rate', 'p-hours', 'p-language'],
+    [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION],
+    $validFrom, null, $role2->participantId,
 ), $recordedAt);
 
 $identities->bind('https://id.example/', 'project-subject', 'project-owner', $recordedAt);
