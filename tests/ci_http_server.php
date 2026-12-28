@@ -190,9 +190,23 @@ try {
     session_start();
 
     $clock = new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z'));
-    $engine = new NegotiationEngine($clock);
+    $pdo = new PDO('sqlite::memory:');
+    $disclosureRepository = new SqliteDisclosureGrantRepository($pdo);
+    $disclosureRepository->appendRevision(new DisclosureGrant(
+        'ci-grant-1',
+        1,
+        CI_CANDIDATE_SUBJECT,
+        'ci-project',
+        null,
+        ['p-license', 'p-rate', 'p-hours'],
+        [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION],
+        '2026-01-01T00:00:00Z',
+        null,
+        CI_CANDIDATE_SUBJECT,
+    ), '2026-12-27T08:00:00Z');
+    $engine = new NegotiationEngine($clock, new SqliteNegotiationDisclosureGuard($disclosureRepository));
     $data = match ($route) {
-        '/internal/v1/negotiations/start' => (function () use ($actor, $idempotencyKey): array {
+        '/internal/v1/negotiations/start' => (function () use ($actor, $idempotencyKey, $engine): array {
             if ($actor['principalId'] !== CI_PROJECT_SUBJECT) throw new DomainException('FORBIDDEN');
             $existing = $_SESSION['start_idempotency'][$idempotencyKey] ?? null;
             if ($existing instanceof NegotiationSession) {
@@ -202,8 +216,7 @@ try {
             if (isset($_SESSION['negotiation'])) throw new DomainException('SESSION_ALREADY_STARTED');
             [$role, $requirements, $matching] = ci_fixture();
             $sessionId = 'ci-session-' . substr(hash('sha256', $idempotencyKey), 0, 16);
-            $session = (new NegotiationEngine(new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z'))))
-                ->startSession($sessionId, $actor['principalId'], $role, $requirements, $matching);
+            $session = $engine->startSession($sessionId, $actor['principalId'], $role, $requirements, $matching);
             $_SESSION['negotiation'] = $session;
             $_SESSION['start_idempotency'][$idempotencyKey] = $session;
             return ci_summary($session);
