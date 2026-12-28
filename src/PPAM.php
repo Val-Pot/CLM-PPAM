@@ -192,11 +192,11 @@ final readonly class DisclosureGrant
             && ($this->roleAssignmentId === null || $this->roleAssignmentId === $role->roleAssignmentId)
             && in_array($propertyId, $this->propertyIds, true)
             && in_array($purpose, $this->purposes, true)
-            && new \\DateTimeImmutable($this->validFrom) <= new \\DateTimeImmutable($evaluationInstant)
-            && ($this->validUntil === null || new \\DateTimeImmutable($evaluationInstant) < new \\DateTimeImmutable($this->validUntil))
-            && ($this->revokedAt === null || new \\DateTimeImmutable($runCreatedAt) < new \\DateTimeImmutable($this->revokedAt));
+            && new \DateTimeImmutable($this->validFrom) <= new \DateTimeImmutable($evaluationInstant)
+            && ($this->validUntil === null || new \DateTimeImmutable($evaluationInstant) < new \DateTimeImmutable($this->validUntil))
+            && ($this->revokedAt === null || new \DateTimeImmutable($runCreatedAt) < new \DateTimeImmutable($this->revokedAt));
     }
-}}
+}
 
 final readonly class EvidenceRecord
 {
