@@ -280,6 +280,27 @@ try {
         && ($httpRanking['candidates'][0]['rank'] ?? null) === 1
         && ($httpRanking['candidates'][0]['status'] ?? null) === 'RANKED',
         'HTTP ranking must score the matching result using the pinned preferred profile property.');
+    $httpRankingReplay = $httpCall('ranking/run', [
+        'matchingRunIds' => [$httpMatching['runId']],
+        'rankingProfile' => [
+            'profileId' => 'http-ranking-profile-1',
+            'version' => 1,
+            'requirementProfileId' => $requirements->profileId,
+            'requirementProfileVersion' => 1,
+            'minimumCoverageBasisPoints' => 10000,
+            'rules' => [[
+                'propertyId' => 'p-language',
+                'weight' => 100,
+                'matchScoreBasisPoints' => 10000,
+                'mismatchScoreBasisPoints' => 0,
+                'missingTreatment' => 'SCORE',
+                'missingScoreBasisPoints' => 0,
+            ]],
+        ],
+    ], 'http-ranking-001', $projectIdentity);
+    appAssert($httpRankingReplay['runId'] === $httpRanking['runId']
+        && $httpRankingReplay['inputSnapshotHash'] === $httpRanking['inputSnapshotHash'],
+        'Ranking retry with the same idempotency key and payload must replay the immutable result.');
 
     $httpStarted = $httpCall('negotiations/start', [
         'matchingRunId' => $httpMatching['runId'],
