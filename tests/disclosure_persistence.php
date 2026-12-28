@@ -178,9 +178,15 @@ expectDomain(
     fn() => $revokedEngine->startSession('negotiation-session-after-revocation', 'project-principal-1', $role, $negotiationRequirements, $negotiationResult),
     'A revoked disclosure revision must block a new negotiation session.',
 );
+$repository->appendRevision(grant(
+    'grant-negotiation-session',
+    2,
+    ['prop-visible'],
+    [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION],
+), '2026-12-20T14:33:00Z');
 expectDomain(
     fn() => (new \PPAM\NegotiationEngine(
-        new \PPAM\FixedNegotiationClock(new DateTimeImmutable('2026-12-20T14:30:00Z')),
+        new \PPAM\FixedNegotiationClock(new DateTimeImmutable('2026-12-20T14:34:00Z')),
         new \PPAM\SqliteNegotiationDisclosureGuard($repository),
     ))->startSession('negotiation-session-with-old-revision', 'project-principal-1', $role, $negotiationRequirements, $negotiationResult),
     'A superseded or revoked pinned revision must not authorize a future negotiation.',
