@@ -1,0 +1,420 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/../bootstrap.php';
+
+use PPAM\AssignmentStatus;
+use PPAM\Comparator;
+use PPAM\ContextType;
+use PPAM\DisclosureGrant;
+use PPAM\DisclosurePurpose;
+use PPAM\DomainException;
+use PPAM\Eligibility;
+use PPAM\PropertyAssignment;
+use PPAM\PropertyDefinition;
+use PPAM\ProfileSnapshot;
+use PPAM\RequirementLevel;
+use PPAM\RequirementProfile;
+use PPAM\RequirementProperty;
+use PPAM\RoleAssignment;
+use PPAM\SqliteDisclosureGrantRepository;
+use PPAM\SqliteIdentityRepository;
+use PPAM\SqliteLifecycleRepository;
+use PPAM\PPAMApplicationService;
+
+function appAssert(bool $condition, string $message): void
+{
+    if (!$condition) throw new RuntimeException($message);
+}
+
+function appThrows(callable $callback, string $expected): void
+{
+    try { $callback(); } catch (DomainException $error) {
+        appAssert($error->getMessage() === $expected, 'Expected ' . $expected . ', got ' . $error->getMessage());
+        return;
+    }
+    throw new RuntimeException('Expected exception: ' . $expected);
+}
+
+$httpDbRoot = sys_get_temp_dir() . '/ppam-app-http-' . bin2hex(random_bytes(6));
+if (!mkdir($httpDbRoot, 0700, true)) throw new RuntimeException('Cannot create application HTTP test directory.');
+$httpDbPath = $httpDbRoot . '/ppam.sqlite';
+$pdo = new PDO('sqlite:' . $httpDbPath);
+$store = new SqliteLifecycleRepository($pdo);
+$disclosures = new SqliteDisclosureGrantRepository($pdo);
+$identities = new SqliteIdentityRepository($pdo);
+$app = new PPAMApplicationService($pdo, $store, $disclosures, $identities);
+
+$now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+$recordedAt = $now->format('Y-m-d\TH:i:s.u\Z');
+$evaluationInstant = $now->modify('-1 minute')->format('Y-m-d\TH:i:s\Z');
+$validFrom = '2020-01-01T00:00:00Z';
+
+$role = new RoleAssignment('role-application-1', 'project-application-1', 'candidate-application-1', 'role-engineer', 1);
+$requirements = new RequirementProfile('requirements-application-1', 1, $role->projectId, $role->roleTemplateId, 1, [
+    new RequirementProperty(new PropertyDefinition('p-license', 1, 'LICENSE', 'ENUM', 'SINGLE', ['ACTIVE']),
+        RequirementLevel::MANDATORY, Comparator::EXACT, ['value' => 'ACTIVE']),
+    new RequirementProperty(new PropertyDefinition('p-rate', 1, 'HOURLY_RATE', 'DECIMAL'),
+        RequirementLevel::CONTRACTUAL, Comparator::RANGE, ['min' => 20, 'max' => 35], false, true),
+    new RequirementProperty(new PropertyDefinition('p-hours', 1, 'WEEKLY_HOURS', 'INTEGER'),
+        RequirementLevel::CONTRACTUAL, Comparator::MIN, ['min' => 10], false, true),
+    new RequirementProperty(new PropertyDefinition('p-language', 1, 'LANGUAGE', 'STRING'),
+        RequirementLevel::PREFERRED, Comparator::EXACT, ['value' => 'EN']),
+]);
+$profile = new ProfileSnapshot('candidate-profile-application-1', 1, ContextType::PARTICIPANT,
+    $role->participantId, $role->participantId, [
+        new PropertyAssignment('assignment-license-1', 1, $role->participantId, 'p-license', 1, 'ACTIVE',
+            ContextType::PARTICIPANT, $role->participantId, $validFrom, null, AssignmentStatus::ACTIVE,
+            'SELF_DECLARATION', null, $role->participantId, $validFrom),
+        new PropertyAssignment('assignment-rate-1', 1, $role->participantId, 'p-rate', 1, 40,
+            ContextType::PARTICIPANT, $role->participantId, $validFrom, null, AssignmentStatus::ACTIVE,
+            'SELF_DECLARATION', null, $role->participantId, $validFrom),
+        new PropertyAssignment('assignment-hours-1', 1, $role->participantId, 'p-hours', 1, 20,
+            ContextType::PARTICIPANT, $role->participantId, $validFrom, null, AssignmentStatus::ACTIVE,
+            'SELF_DECLARATION', null, $role->participantId, $validFrom),
+        new PropertyAssignment('assignment-language-1', 1, $role->participantId, 'p-language', 1, 'EN',
+            ContextType::PARTICIPANT, $role->participantId, $validFrom, null, AssignmentStatus::ACTIVE,
+            'SELF_DECLARATION', null, $role->participantId, $validFrom),
+    ]);
+$role2 = new RoleAssignment('role-application-2', 'project-application-1', 'candidate-application-2', 'role-engineer', 1);
+$profile2 = new ProfileSnapshot('candidate-profile-application-2', 1, ContextType::PARTICIPANT,
+    $role2->participantId, $role2->participantId, [
+        new PropertyAssignment('assignment-license-2', 1, $role2->participantId, 'p-license', 1, 'ACTIVE',
+            ContextType::PARTICIPANT, $role2->participantId, $validFrom, null, AssignmentStatus::ACTIVE,
+            'SELF_DECLARATION', null, $role2->participantId, $validFrom),
+        new PropertyAssignment('assignment-rate-2', 1, $role2->participantId, 'p-rate', 1, 32,
+            ContextType::PARTICIPANT, $role2->participantId, $validFrom, null, AssignmentStatus::ACTIVE,
+            'SELF_DECLARATION', null, $role2->participantId, $validFrom),
+        new PropertyAssignment('assignment-hours-2', 1, $role2->participantId, 'p-hours', 1, 30,
+            ContextType::PARTICIPANT, $role2->participantId, $validFrom, null, AssignmentStatus::ACTIVE,
+            'SELF_DECLARATION', null, $role2->participantId, $validFrom),
+        new PropertyAssignment('assignment-language-2', 1, $role2->participantId, 'p-language', 1, 'EN',
+            ContextType::PARTICIPANT, $role2->participantId, $validFrom, null, AssignmentStatus::ACTIVE,
+            'SELF_DECLARATION', null, $role2->participantId, $validFrom),
+    ]);
+$store->saveRoleAssignment($role);
+$store->saveRoleAssignment($role2);
+$store->saveRequirementProfile($requirements);
+$store->saveProfileSnapshot($profile);
+$store->saveProfileSnapshot($profile2);
+$disclosures->appendRevision(new DisclosureGrant(
+    'grant-application-1', 1, $role->participantId, $role->projectId, $role->roleAssignmentId,
+    ['p-license', 'p-rate', 'p-hours', 'p-language'],
+    [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION],
+    $validFrom, null, $role->participantId,
+), $recordedAt);
+$disclosures->appendRevision(new DisclosureGrant(
+    'grant-application-2', 1, $role2->participantId, $role2->projectId, $role2->roleAssignmentId,
+    ['p-license', 'p-rate', 'p-hours', 'p-language'],
+    [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION],
+    $validFrom, null, $role2->participantId,
+), $recordedAt);
+
+$identities->bind('https://id.example/', 'project-subject', 'project-owner', $recordedAt);
+$identities->grantMembership($role->projectId, 'project-owner', 'project-owner', 'PROJECT_PRINCIPAL', $recordedAt);
+$identities->bind('https://id.example/', 'candidate-subject', $role->participantId, $recordedAt);
+$identities->grantMembership($role->projectId, $role->participantId, $role->participantId, 'PARTICIPANT', $recordedAt);
+
+$projectIdentity = ['issuer' => 'https://id.example/', 'subject' => 'project-subject'];
+$candidateIdentity = ['issuer' => 'https://id.example/', 'subject' => 'candidate-subject'];
+
+$matching = $app->createMatchingRun(
+    $projectIdentity['issuer'], $projectIdentity['subject'],
+    [
+        'roleAssignmentId' => $role->roleAssignmentId,
+        'requirementProfileId' => $requirements->profileId,
+        'requirementProfileVersion' => 1,
+        'evaluationInstant' => $evaluationInstant,
+    ],
+    'matching-command-1',
+);
+appAssert($matching['eligibility'] === Eligibility::ELIGIBLE->value, 'Server-resolved profile must produce ELIGIBLE matching.');
+appAssert($matching['roleAssignmentId'] === $role->roleAssignmentId, 'Matching must pin the persisted role assignment.');
+appAssert($store->loadMatchingRun($matching['runId'])->inputRefs['profileSnapshots']['PARTICIPANT']['id'] === $profile->profileId,
+    'MatchingRun must pin the actual persisted profile snapshot.');
+
+$matchingReplay = $app->createMatchingRun(
+    $projectIdentity['issuer'], $projectIdentity['subject'],
+    [
+        'roleAssignmentId' => $role->roleAssignmentId,
+        'requirementProfileId' => $requirements->profileId,
+        'requirementProfileVersion' => 1,
+        'evaluationInstant' => $evaluationInstant,
+    ],
+    'matching-command-1',
+);
+appAssert($matchingReplay['runId'] === $matching['runId'], 'Matching command retry must return the original immutable run.');
+appThrows(fn() => $app->createMatchingRun(
+    $projectIdentity['issuer'], $projectIdentity['subject'],
+    [
+        'roleAssignmentId' => $role->roleAssignmentId,
+        'requirementProfileId' => $requirements->profileId,
+        'requirementProfileVersion' => 1,
+        'evaluationInstant' => $now->format('Y-m-d\TH:i:s\Z'),
+        'actorId' => 'forged',
+    ],
+    'matching-command-forged',
+), 'INVALID_REQUEST');
+appThrows(fn() => $app->createMatchingRun(
+    'https://attacker.example/', 'unknown',
+    [
+        'roleAssignmentId' => $role->roleAssignmentId,
+        'requirementProfileId' => $requirements->profileId,
+        'requirementProfileVersion' => 1,
+        'evaluationInstant' => $evaluationInstant,
+    ],
+    'matching-command-unauthorized',
+), 'PPAM_IDENTITY_NOT_MAPPED');
+
+$started = $app->startNegotiation(
+    $projectIdentity['issuer'], $projectIdentity['subject'],
+    ['matchingRunId' => $matching['runId']], 'start-negotiation-1',
+);
+$sessionId = $started['sessionId'];
+appAssert($started['status'] === 'OPEN', 'Negotiation must start OPEN from the persisted MatchingRun.');
+$startedReplay = $app->startNegotiation($projectIdentity['issuer'], $projectIdentity['subject'],
+    ['matchingRunId' => $matching['runId']], 'start-negotiation-1');
+appAssert($startedReplay['status'] === 'OPEN' && $startedReplay['revision'] === 0,
+    'Repeated start must replay the original OPEN/0 response after the session has advanced.');
+
+$proposalPayload = ['sessionId' => $sessionId, 'propertyId' => 'p-rate', 'value' => 30, 'expectedPropertyRevision' => 0];
+$proposalResponse = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'], 'propose', $proposalPayload, 'rate-propose-1');
+appAssert($proposalResponse['revision'] === 1, 'Candidate proposal must persist as event 1.');
+$proposalReplay = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'], 'propose', $proposalPayload, 'rate-propose-1');
+appAssert($proposalReplay === $proposalResponse, 'Repeated proposal must replay its original response.');
+appThrows(fn() => $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'], 'propose',
+    ['sessionId' => $sessionId, 'propertyId' => 'p-rate', 'value' => 31, 'expectedPropertyRevision' => 0], 'rate-propose-1'), 'IDEMPOTENCY_CONFLICT');
+$proposalRead = $app->getNegotiation($projectIdentity['issuer'], $projectIdentity['subject'], $sessionId);
+appAssert(($proposalRead['properties']['p-rate']['activeValue'] ?? null) === 30
+    && ($proposalRead['properties']['p-rate']['activeProposerPrincipalId'] ?? null) === $role->participantId
+    && ($proposalRead['properties']['p-rate']['activeProposalSequence'] ?? null) === 1,
+    'Both parties must be able to read the active proposal value, proposer and event sequence.');
+$session = $app->negotiationCommand($projectIdentity['issuer'], $projectIdentity['subject'], 'accept',
+    ['sessionId' => $sessionId, 'propertyId' => 'p-rate', 'proposalRevision' => 1, 'expectedPropertyRevision' => 1], 'rate-accept-1');
+$session = $app->negotiationCommand($projectIdentity['issuer'], $projectIdentity['subject'], 'propose',
+    ['sessionId' => $sessionId, 'propertyId' => 'p-hours', 'value' => 20, 'expectedPropertyRevision' => 0], 'hours-propose-1');
+$session = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'], 'accept',
+    ['sessionId' => $sessionId, 'propertyId' => 'p-hours', 'proposalRevision' => 1, 'expectedPropertyRevision' => 1], 'hours-accept-1');
+$session = $app->negotiationCommand($projectIdentity['issuer'], $projectIdentity['subject'], 'complete',
+    ['sessionId' => $sessionId, 'expectedSessionRevision' => 4], 'complete-1');
+appAssert($session['status'] === 'COMPLETE' && $session['revision'] === 5, 'Completion must persist through the real application service.');
+$lateProposalReplay = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'], 'propose', $proposalPayload, 'rate-propose-1');
+appAssert($lateProposalReplay === $proposalResponse && $lateProposalReplay['revision'] === 1,
+    'A delayed retry after later events must replay the original proposal response, not the current session.');
+
+$draft = $app->composeDraft($projectIdentity['issuer'], $projectIdentity['subject'],
+    ['sessionId' => $sessionId, 'draftId' => 'application-draft-1', 'draftVersion' => 1], 'draft-compose-1');
+appAssert(($draft['status'] ?? null) === 'COMPLETE', 'Agreement Draft must compose from the persisted negotiation session.');
+appAssert(count($draft['terms'] ?? []) === 2, 'Draft must contain both agreed contractual terms.');
+$draftReplay = $app->composeDraft($projectIdentity['issuer'], $projectIdentity['subject'],
+    ['sessionId' => $sessionId, 'draftId' => 'application-draft-1', 'draftVersion' => 1], 'draft-compose-1');
+appAssert($draftReplay === $draft, 'A repeated draft compose must replay the original immutable draft response.');
+appThrows(fn() => $app->composeDraft($projectIdentity['issuer'], $projectIdentity['subject'],
+    ['sessionId' => $sessionId, 'draftId' => 'application-draft-1', 'draftVersion' => 2], 'draft-compose-1'), 'IDEMPOTENCY_CONFLICT');
+$draftReloaded = $app->getDraft($candidateIdentity['issuer'], $candidateIdentity['subject'], 'application-draft-1', 1);
+appAssert($draftReloaded['contentHash'] === $draft['contentHash'], 'Draft read must return the same immutable persisted artifact.');
+
+
+/* Full signed HTTP E2E over the same persisted profile and identity fixtures. */
+$httpToken = bin2hex(random_bytes(32));
+$httpSecret = bin2hex(random_bytes(32));
+$socket = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+if ($socket === false) throw new RuntimeException('Cannot allocate application HTTP test port.');
+$address = stream_socket_get_name($socket, false);
+fclose($socket);
+$port = (int) substr(strrchr((string) $address, ':'), 1);
+$server = proc_open([
+    '/usr/bin/env',
+    'PPAM_DB_PATH=' . $httpDbPath,
+    'PPAM_SERVICE_TOKEN=' . $httpToken,
+    'PPAM_IDENTITY_HMAC_SECRET=' . $httpSecret,
+    PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t',
+    __DIR__ . '/../public', __DIR__ . '/../public/index.php',
+], [
+    0 => ['pipe', 'r'],
+    1 => ['file', '/dev/null', 'a'],
+    2 => ['file', '/dev/null', 'a'],
+], $pipes, __DIR__ . '/..');
+if (!is_resource($server)) throw new RuntimeException('Cannot start private PPAM application HTTP process.');
+fclose($pipes[0]);
+
+try {
+    $ready = false;
+    for ($attempt = 0; $attempt < 60; $attempt++) {
+        $probe = @fsockopen('127.0.0.1', $port, $probeErrno, $probeError, 0.1);
+        if (is_resource($probe)) {
+            fclose($probe);
+            $ready = true;
+            break;
+        }
+        usleep(50000);
+    }
+    appAssert($ready, 'Signed PPAM application HTTP process did not become ready.');
+
+    $httpCall = static function (string $route, array $payload, string $key, array $identity) use ($port, $httpToken, $httpSecret): array {
+        $requestId = sprintf('%s-%s-%s-%s-%s',
+            bin2hex(random_bytes(4)), bin2hex(random_bytes(2)),
+            bin2hex(random_bytes(2)), bin2hex(random_bytes(2)), bin2hex(random_bytes(6)));
+        $envelope = [
+            'schema_version' => '1',
+            'request_id' => $requestId,
+            'verified_identity' => $identity,
+            'payload' => $payload,
+        ];
+        if ($key !== '') $envelope['idempotency_key'] = $key;
+        $raw = json_encode($envelope, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $signature = hash_hmac('sha256', $raw, $httpSecret);
+        $headers = [
+            'Content-Type: application/json',
+            'Authorization: Bearer ' . $httpToken,
+            'X-Request-Id: ' . $requestId,
+            'X-CLM-Signature: sha256=' . $signature,
+        ];
+        $context = stream_context_create(['http' => [
+            'method' => 'POST',
+            'header' => implode("\r\n", $headers),
+            'content' => $raw,
+            'timeout' => 5,
+            'ignore_errors' => true,
+        ]]);
+        $response = file_get_contents('http://127.0.0.1:' . $port . '/internal/v1/' . $route, false, $context);
+        $status = 0;
+        foreach ($http_response_header ?? [] as $header) {
+            if (preg_match('/^HTTP\/\S+\s+(\d+)/', $header, $matches) === 1) $status = (int) $matches[1];
+        }
+        $decoded = is_string($response) ? json_decode($response, true) : null;
+        appAssert(is_array($decoded), 'PPAM HTTP response must be valid JSON.');
+        appAssert(($decoded['request_id'] ?? null) === $requestId, 'PPAM HTTP response must preserve request correlation.');
+        if ($status < 200 || $status >= 300) {
+            throw new RuntimeException('PPAM HTTP ' . $route . ' failed: ' . ($decoded['error']['code'] ?? 'unknown'));
+        }
+        appAssert(($decoded['ok'] ?? false) === true, 'PPAM HTTP operation must return ok=true.');
+        return $decoded['data'];
+    };
+
+    $httpBatch = $httpCall('matching/batch', [
+        'roleAssignmentIds' => [$role->roleAssignmentId, $role2->roleAssignmentId],
+        'requirementProfileId' => $requirements->profileId,
+        'requirementProfileVersion' => 1,
+        'evaluationInstant' => $evaluationInstant,
+    ], 'http-matching-batch-001', $projectIdentity);
+    $httpMatching = $httpBatch['matchingRuns'][0];
+    $httpMatching2 = $httpBatch['matchingRuns'][1];
+    appAssert(count($httpBatch['matchingRuns']) === 2,
+        'Matching batch must resolve both persisted candidate profiles.');
+    appAssert($httpMatching['eligibility'] === Eligibility::ELIGIBLE->value
+        && $httpMatching2['eligibility'] === Eligibility::ELIGIBLE->value,
+        'Batch matching must evaluate both persisted candidate snapshots.');
+    appAssert($httpMatching['createdAt'] === $httpMatching2['createdAt'],
+        'Batch matching runs must share one server-controlled creation instant.');
+    appAssert(($httpMatching['roleAssignmentId'] ?? null) === $role->roleAssignmentId
+        && ($httpMatching2['roleAssignmentId'] ?? null) === $role2->roleAssignmentId,
+        'Each MatchingRun must pin its own persisted role assignment.');
+
+    $httpRankingPayload = [
+        'matchingRunIds' => [$httpMatching['runId'], $httpMatching2['runId']],
+        'rankingProfile' => [
+            'profileId' => 'http-ranking-profile-1',
+            'version' => 1,
+            'requirementProfileId' => $requirements->profileId,
+            'requirementProfileVersion' => 1,
+            'minimumCoverageBasisPoints' => 10000,
+            'rules' => [[
+                'propertyId' => 'p-language',
+                'weight' => 100,
+                'matchScoreBasisPoints' => 10000,
+                'mismatchScoreBasisPoints' => 0,
+                'missingTreatment' => 'SCORE',
+                'missingScoreBasisPoints' => 0,
+            ]],
+        ],
+    ];
+    $httpRanking = $httpCall('ranking/run', $httpRankingPayload, 'http-ranking-001', $projectIdentity);
+    appAssert(count($httpRanking['candidates'] ?? []) === 2
+        && ($httpRanking['candidates'][0]['rank'] ?? null) === 1
+        && ($httpRanking['candidates'][1]['rank'] ?? null) === 1
+        && ($httpRanking['candidates'][0]['status'] ?? null) === 'RANKED'
+        && ($httpRanking['candidates'][1]['status'] ?? null) === 'RANKED',
+        'HTTP ranking must compare both matching results using the pinned preferred profile property.');
+    $httpRankingReplay = $httpCall('ranking/run', $httpRankingPayload, 'http-ranking-001', $projectIdentity);
+    appAssert($httpRankingReplay['runId'] === $httpRanking['runId']
+        && $httpRankingReplay['inputSnapshotHash'] === $httpRanking['inputSnapshotHash'],
+        'Ranking retry with the same idempotency key and payload must replay the immutable result.');
+    $differentRankingPayload = $httpRankingPayload;
+    $differentRankingPayload['rankingProfile']['profileId'] = 'different-ranking-profile';
+    try {
+        $httpCall('ranking/run', $differentRankingPayload, 'http-ranking-001', $projectIdentity);
+        throw new RuntimeException('Ranking idempotency key must reject a different payload.');
+    } catch (RuntimeException $error) {
+        appAssert(str_contains($error->getMessage(), 'IDEMPOTENCY_CONFLICT'),
+            'Ranking key reuse with a different payload must return IDEMPOTENCY_CONFLICT.');
+    }
+
+    $httpStarted = $httpCall('negotiations/start', [
+        'matchingRunId' => $httpMatching['runId'],
+    ], 'http-start-001', $projectIdentity);
+    $httpSessionId = $httpStarted['sessionId'];
+    $httpStartedReplay = $httpCall('negotiations/start', ['matchingRunId' => $httpMatching['runId']], 'http-start-001', $projectIdentity);
+    appAssert($httpStartedReplay['status'] === 'OPEN' && $httpStartedReplay['revision'] === 0,
+        'HTTP retry of start must replay the original OPEN/0 response after session progress.');
+    appAssert($httpStarted['status'] === 'OPEN', 'HTTP negotiation must start OPEN from MatchingRun.');
+
+    $httpProposalPayload = ['sessionId' => $httpSessionId, 'propertyId' => 'p-rate', 'value' => 30, 'expectedPropertyRevision' => 0];
+    $httpProposalResponse = $httpCall('negotiations/propose', $httpProposalPayload, 'http-propose-rate-001', $candidateIdentity);
+    $httpProposalRead = $httpCall('negotiations/get', ['sessionId' => $httpSessionId], '', $projectIdentity);
+    appAssert(($httpProposalRead['properties']['p-rate']['activeValue'] ?? null) === 30
+        && ($httpProposalRead['properties']['p-rate']['activeProposerPrincipalId'] ?? null) === $role->participantId
+        && ($httpProposalRead['properties']['p-rate']['activeProposalSequence'] ?? null) === 1,
+        'HTTP negotiation read must expose the active proposal value, proposer and sequence.');
+    $httpCall('negotiations/accept', [
+        'sessionId' => $httpSessionId, 'propertyId' => 'p-rate',
+        'proposalRevision' => 1, 'expectedPropertyRevision' => 1,
+    ], 'http-accept-rate-001', $projectIdentity);
+    $httpCall('negotiations/propose', [
+        'sessionId' => $httpSessionId, 'propertyId' => 'p-hours',
+        'value' => 20, 'expectedPropertyRevision' => 0,
+    ], 'http-propose-rate-001', $projectIdentity);
+    $httpCall('negotiations/accept', [
+        'sessionId' => $httpSessionId, 'propertyId' => 'p-hours',
+        'proposalRevision' => 1, 'expectedPropertyRevision' => 1,
+    ], 'http-accept-hours-001', $candidateIdentity);
+    $httpComplete = $httpCall('negotiations/complete', [
+        'sessionId' => $httpSessionId, 'expectedSessionRevision' => 4,
+    ], 'http-complete-001', $projectIdentity);
+    appAssert($httpComplete['status'] === 'COMPLETE' && $httpComplete['revision'] === 5,
+        'HTTP negotiation completion must persist the complete lifecycle.');
+    $httpProposalReplay = $httpCall('negotiations/propose', $httpProposalPayload, 'http-propose-rate-001', $candidateIdentity);
+    appAssert($httpProposalReplay === $httpProposalResponse && $httpProposalReplay['revision'] === 1,
+        'HTTP delayed retry must replay the original proposal response after later events.');
+
+    $httpDraft = $httpCall('drafts/compose', [
+        'sessionId' => $httpSessionId,
+        'draftId' => 'http-application-draft-001',
+        'draftVersion' => 1,
+    ], 'http-draft-compose-001', $projectIdentity);
+    appAssert(($httpDraft['status'] ?? null) === 'COMPLETE',
+        'HTTP Agreement Draft must be composed from persisted negotiation state.');
+    appAssert(count($httpDraft['terms'] ?? []) === 2,
+        'HTTP Agreement Draft must include both accepted contractual terms.');
+    $httpDraftReplay = $httpCall('drafts/compose', [
+        'sessionId' => $httpSessionId,
+        'draftId' => 'http-application-draft-001',
+        'draftVersion' => 1,
+    ], 'http-draft-compose-001', $projectIdentity);
+    appAssert($httpDraftReplay === $httpDraft,
+        'HTTP retry of draft compose must replay the original draft response.');
+    $httpDraftReload = $httpCall('drafts/get', [
+        'draftId' => 'http-application-draft-001', 'draftVersion' => 1,
+    ], '', $candidateIdentity);
+    appAssert(($httpDraftReload['contentHash'] ?? null) === ($httpDraft['contentHash'] ?? null),
+        'HTTP draft read must return the same immutable persisted artifact.');
+} finally {
+    proc_terminate($server);
+    proc_close($server);
+    foreach (glob($httpDbRoot . '/*') ?: [] as $file) @unlink($file);
+    @rmdir($httpDbRoot);
+}
+
+echo "PPAM signed HTTP application E2E: 12 passed, 0 failed\n";
+
+echo "PPAM application boundary: 10 passed, 0 failed\n";

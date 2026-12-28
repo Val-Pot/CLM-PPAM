@@ -1,0 +1,73 @@
+# PPAM internal application boundary
+
+The HTTP entry point in \`public/index.php\` is a private service-to-service API.
+It is not a browser API and must be reachable only from the trusted CLM backend
+over TLS or a private network.
+
+## Authentication and identity
+
+Every request must include:
+
+- \`Authorization: Bearer <PPAM_SERVICE_TOKEN>\` — shared service credential,
+  at least 32 characters.
+- \`X-CLM-Signature: sha256=<hex>\` — HMAC-SHA256 of the exact raw HTTP request
+  body, using \`PPAM_IDENTITY_HMAC_SECRET\` (at least 32 characters).
+- \`X-Request-Id\` — unique request correlation identifier.
+
+CLM must authenticate its own user/session first, derive the stable identity
+issuer and subject from that verified session, construct the request envelope,
+and sign the exact serialized bytes. PPAM verifies the signature before
+trusting \`verified_identity\`. The identity assertion must never be copied from
+untrusted client input. Rotate both credentials through deployment secrets;
+do not put them in source control.
+
+PPAM maps \`(issuer, subject)\` to an operator-provisioned actor and project
+membership. There is no public HTTP route for provisioning identity bindings
+or memberships. Actor IDs, principal IDs, project IDs, and authority grants
+are resolved server-side, not accepted as caller-selected authority.
+
+## Persistence
+
+Set \`PPAM_DB_PATH\` to a durable local SQLite file. Do not use \`:memory:\` in
+the HTTP process. The adapter enables foreign keys, WAL and FULL synchronous
+durability. Back up the SQLite database and protect it as production data.
+The disclosure repository and lifecycle repository share one PDO connection
+so disclosure revalidation and session creation retain their atomic boundary.
+
+## Routes
+
+All routes are POST with JSON content type and a versioned envelope:
+
+- \`/internal/v1/matching/run\`
+- \`/internal/v1/matching/get\`
+- \`/internal/v1/negotiations/start\`
+- \`/internal/v1/negotiations/get\`
+- \`/internal/v1/negotiations/propose\`
+- \`/internal/v1/negotiations/counterpropose\`
+- \`/internal/v1/negotiations/accept\`
+- \`/internal/v1/negotiations/reject\`
+- \`/internal/v1/negotiations/withdraw\`
+- \`/internal/v1/negotiations/complete\`
+- \`/internal/v1/drafts/compose\`
+- \`/internal/v1/drafts/get\`
+
+Every mutating operation requires an idempotency key. The matching and
+negotiation engines resolve profiles, disclosure, authority and current
+persisted state on the PPAM side. Client input contains only business command
+data and expected revisions; it cannot submit a MatchingRun, projection,
+session event, actor or principal identity.
+
+## Provisioning
+
+Provisioning is an operator/deployment task using
+\`SqliteIdentityRepository::bind()\` and \`grantMembership()\` from a controlled
+administrative script. Those methods must not be exposed as HTTP endpoints.
+The current pilot uses direct principal memberships only; representative
+authority is not provisioned by this adapter.
+
+## Known production deployment requirements
+
+The adapter is a private application boundary, not a complete hosting
+configuration. Production deployment must still provide TLS/private ingress,
+secret management and rotation, SQLite file permissions, backups, monitoring,
+rate limiting, and a controlled identity-provisioning procedure.

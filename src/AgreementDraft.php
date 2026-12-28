@@ -344,6 +344,17 @@ final class AgreementDraftComposer
                     $unresolved[] = new AgreementDraftIssue($propertyId, $definition->code, 'CONTRACTUAL_EVIDENCE_NOT_VERIFIED', 'Required evidence is not VERIFIED in the pinned MatchingRun.');
                     continue;
                 }
+                $sameAsDisclosedValue = is_array($source) && isset($source['assignmentId'])
+                    && $result->resolvedValue !== null
+                    && hash_equals(CanonicalJson::hash($result->resolvedValue), CanonicalJson::hash($state->agreedValue));
+                if ($requirement->evidenceRequired
+                    && !$sameAsDisclosedValue) {
+                    $unresolved[] = new AgreementDraftIssue(
+                        $propertyId, $definition->code, 'CONTRACTUAL_EVIDENCE_VALUE_MISMATCH',
+                        'Evidence is bound to the disclosed profile assignment, not to the different negotiated value; new evidence for the agreed value is required.'
+                    );
+                    continue;
+                }
                 $terms[] = new AgreementDraftTerm(
                     $propertyId, $definition->code, $definition->version, $state->agreedValue,
                     CanonicalJson::encode($state->agreedValue), RequirementLevel::CONTRACTUAL,
@@ -351,8 +362,8 @@ final class AgreementDraftComposer
                     $agreement['proposal']->sequence, $agreement['proposal']->eventId,
                     $agreement['acceptance']->sequence, $agreement['acceptance']->eventId,
                     $agreement['proposal']->principalId, $agreement['acceptance']->principalId,
-                    $source === null ? 'EXPLICIT_NEGOTIATED_VALUE' : 'PROFILE_ASSIGNMENT',
-                    $source ?? [], $evidence, 'REQUIRED_INCLUDE', null
+                    $sameAsDisclosedValue ? 'PROFILE_ASSIGNMENT' : 'EXPLICIT_NEGOTIATED_VALUE',
+                    $source ?? [], $sameAsDisclosedValue ? $evidence : null, 'REQUIRED_INCLUDE', null
                 );
                 continue;
             }
@@ -483,6 +494,17 @@ final class AgreementDraftComposer
         return ['proposal' => $proposal, 'acceptance' => $acceptance];
     }
 
+    private static function sameStringSet(array $left, array $right): bool
+    {
+        if (!array_is_list($left) || !array_is_list($right)) return false;
+        foreach ([$left, $right] as $items) {
+            if (array_reduce($items, static fn(bool $ok, mixed $item): bool => $ok && is_string($item), true) === false) return false;
+        }
+        sort($left, SORT_STRING);
+        sort($right, SORT_STRING);
+        return $left === $right;
+    }
+
     private function validValue(RequirementProperty $requirement, mixed $value): bool
     {
         $definition = $requirement->definition;
@@ -502,9 +524,13 @@ final class AgreementDraftComposer
             Comparator::MIN => is_numeric($value) && $value >= $constraint['min'],
             Comparator::MAX => is_numeric($value) && $value <= $constraint['max'],
             Comparator::RANGE => is_numeric($value) && $value >= $constraint['min'] && $value <= $constraint['max'],
-            Comparator::EXACT => in_array($definition->valueType, ['DECIMAL', 'INTEGER'], true)
-                ? is_numeric($value) && is_numeric($constraint['value']) && (float) $value === (float) $constraint['value']
-                : $value === $constraint['value'],
+            Comparator::EXACT => match ($definition->valueType) {
+                'INTEGER' => is_int($value) && is_int($constraint['value']) && $value === $constraint['value'],
+                'DECIMAL' => (is_int($value) || is_float($value)) && (is_int($constraint['value']) || is_float($constraint['value'])) && (!is_float($value) || abs($value) <= 9007199254740991) && (!is_float($constraint['value']) || abs($constraint['value']) <= 9007199254740991) && CanonicalJson::encode($value) === CanonicalJson::encode($constraint['value']),
+                'SET' => is_array($value) && is_array($constraint['value'])
+                    && self::sameStringSet($value, $constraint['value']),
+                default => $value === $constraint['value'],
+            },
             Comparator::ANY_OF => is_array($value) && array_intersect($value, $constraint['values']) !== [],
             Comparator::ALL_OF => is_array($value) && array_diff($constraint['values'], $value) === [],
         };
