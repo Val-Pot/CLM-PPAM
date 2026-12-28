@@ -177,14 +177,23 @@ final readonly class DisclosureGrant
 
     public function permits(RoleAssignment $role, string $propertyId, string $evaluationInstant, string $runCreatedAt): bool
     {
+        return $this->permitsPurpose($role, $propertyId, DisclosurePurpose::MATCHING, $evaluationInstant, $runCreatedAt);
+    }
+
+    public function permitsPurpose(
+        RoleAssignment $role,
+        string $propertyId,
+        DisclosurePurpose $purpose,
+        string $evaluationInstant,
+        string $runCreatedAt,
+    ): bool {
         return $this->participantId === $role->participantId
             && $this->projectId === $role->projectId
             && ($this->roleAssignmentId === null || $this->roleAssignmentId === $role->roleAssignmentId)
             && in_array($propertyId, $this->propertyIds, true)
-            && in_array(DisclosurePurpose::MATCHING, $this->purposes, true)
+            && in_array($purpose, $this->purposes, true)
             && new \DateTimeImmutable($this->validFrom) <= new \DateTimeImmutable($evaluationInstant)
             && ($this->validUntil === null || new \DateTimeImmutable($evaluationInstant) < new \DateTimeImmutable($this->validUntil))
-            // Revocation is a wall-clock boundary for newly created runs, not a replayable evaluation-time input.
             && ($this->revokedAt === null || new \DateTimeImmutable($runCreatedAt) < new \DateTimeImmutable($this->revokedAt));
     }
 }
