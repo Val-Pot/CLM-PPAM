@@ -251,6 +251,78 @@ final class PPAMApplicationService
         ];
     }
 
+    public function rankMatchingRuns(string $issuer, string $subject, array $payload, string $idempotencyKey): array
+    {
+        self::assertKeys($payload, ['matchingRunIds', 'rankingProfile']);
+        $runIds = $payload['matchingRunIds'] ?? null;
+        $profileData = $payload['rankingProfile'] ?? null;
+        if (!is_array($runIds) || !array_is_list($runIds) || $runIds === [] || count($runIds) > 100
+            || count(array_unique($runIds)) !== count($runIds)
+            || !is_array($profileData) || array_is_list($profileData)
+            || trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) {
+            throw new DomainException('INVALID_REQUEST');
+        }
+        self::assertKeys($profileData, [
+            'profileId', 'version', 'requirementProfileId',
+            'requirementProfileVersion', 'minimumCoverageBasisPoints', 'rules',
+        ]);
+        $rulesData = $profileData['rules'] ?? null;
+        if (!is_array($rulesData) || !array_is_list($rulesData) || $rulesData === [] || count($rulesData) > 100) {
+            throw new DomainException('INVALID_REQUEST');
+        }
+        $rules = [];
+        foreach ($rulesData as $rule) {
+            if (!is_array($rule) || array_is_list($rule)) throw new DomainException('INVALID_REQUEST');
+            self::assertKeys($rule, [
+                'propertyId', 'weight', 'matchScoreBasisPoints', 'mismatchScoreBasisPoints',
+                'missingTreatment', 'missingScoreBasisPoints',
+            ]);
+            $treatment = MissingScoreTreatment::tryFrom(self::requiredString($rule, 'missingTreatment'));
+            if ($treatment === null) throw new DomainException('INVALID_REQUEST');
+            $missingScore = $rule['missingScoreBasisPoints'] ?? null;
+            if ($missingScore !== null && !is_int($missingScore)) throw new DomainException('INVALID_REQUEST');
+            $rules[] = new PropertyScoreRule(
+                self::requiredString($rule, 'propertyId'),
+                self::requiredInt($rule, 'weight'),
+                self::requiredInt($rule, 'matchScoreBasisPoints'),
+                self::requiredInt($rule, 'mismatchScoreBasisPoints'),
+                $treatment,
+                $missingScore,
+            );
+        }
+        $profile = new RankingProfile(
+            self::requiredString($profileData, 'profileId'),
+            self::requiredInt($profileData, 'version'),
+            self::requiredString($profileData, 'requirementProfileId'),
+            self::requiredInt($profileData, 'requirementProfileVersion'),
+            $rules,
+            self::requiredInt($profileData, 'minimumCoverageBasisPoints'),
+        );
+        $profile->assertPilotSafe();
+
+        $results = [];
+        $projectId = null;
+        foreach ($runIds as $runId) {
+            if (!is_string($runId) || trim($runId) === '') throw new DomainException('INVALID_REQUEST');
+            $matching = $this->lifecycle->loadMatchingRun($runId);
+            $roleId = $matching->inputRefs['roleAssignmentId'] ?? null;
+            if (!is_string($roleId) || $roleId === '') throw new DomainException('INVALID_REQUEST');
+            $role = $this->lifecycle->loadRoleAssignment($roleId);
+            $this->assertProjectPrincipal($issuer, $subject, $role);
+            if ($projectId !== null && $projectId !== $role->projectId) throw new DomainException('FORBIDDEN');
+            $projectId = $role->projectId;
+            $participantId = $matching->inputRefs['participantId'] ?? null;
+            if (!is_string($participantId) || $participantId !== $role->participantId) throw new DomainException('INVALID_REQUEST');
+            $results[$participantId] = $matching;
+        }
+        if (count($results) !== count($runIds)) throw new DomainException('INVALID_REQUEST');
+
+        $runId = 'ranking-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
+        $createdAt = $results[array_key_first($results)]->createdAt;
+        $ranked = (new RankingEngine())->rankPilot($runId, $createdAt, $profile, $results);
+        return $ranked->jsonSerialize();
+    }
+
     public function getMatchingRun(string $issuer, string $subject, string $runId): array
     {
         $matching = $this->lifecycle->loadMatchingRun($runId);
