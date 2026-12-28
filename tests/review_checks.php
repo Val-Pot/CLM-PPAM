@@ -8,9 +8,9 @@ const START = '2026-01-01T00:00:00Z';
 const REVIEW = '2026-01-02T00:00:00Z';
 const NOW = '2026-01-03T00:00:00Z';
 
-function assessment(RequirementProperty $req, mixed $value, array $grantIds = ['grant-1'], string $participant = 'candidate'): array {
+function assessment(RequirementProperty $req, mixed $value, array $grantIds = ['grant-1'], string $participant = 'candidate', string $roleSuffix = ''): array {
     $def = $req->definition;
-    $role = new RoleAssignment('role-assignment-' . $participant, 'project', $participant, 'template', 1);
+    $role = new RoleAssignment('role-assignment-' . $participant . $roleSuffix, 'project', $participant, 'template', 1);
     $requirements = new RequirementProfile('profile', $def->version, 'project', 'template', 1, [$req]);
     $assignment = new PropertyAssignment('assignment-' . $def->version, 1, $participant, $def->propertyId, $def->version, $value, ContextType::PARTICIPANT, $participant, START, null);
     $profile = new ProfileSnapshot('candidate-profile', $def->version, ContextType::PARTICIPANT, $participant, $participant, [$assignment]);
@@ -129,6 +129,57 @@ check('P6 mismatched numeric participant key is rejected', function () {
         return [true, $error->getMessage()];
     }
     return [false, 'Mismatched participant key was accepted.'];
+});
+
+check('P2 SET proposal order survives SQLite reload', function () {
+    $db = new PDO('sqlite::memory:');
+    $store = new SqliteLifecycleRepository($db);
+    $grants = new SqliteDisclosureGrantRepository($db);
+    $req = new RequirementProperty(new PropertyDefinition('languages', 1, 'LANGUAGES', 'SET', 'MULTIPLE'),
+        RequirementLevel::CONTRACTUAL, Comparator::EXACT, ['value' => ['RU','EN']], false, true);
+    $role = new RoleAssignment('role-set', 'project', 'candidate', 'template', 1);
+    $requirements = new RequirementProfile('set-profile', 1, 'project', 'template', 1, [$req]);
+    $assignment = new PropertyAssignment('assignment-set', 1, 'candidate', 'languages', 1, ['RU','EN'],
+        ContextType::PARTICIPANT, 'candidate', START, null);
+    $profile = new ProfileSnapshot('profile-set', 1, ContextType::PARTICIPANT, 'candidate', 'candidate', [$assignment]);
+    $store->saveRoleAssignment($role);
+    $store->saveRequirementProfile($requirements);
+    $store->saveProfileSnapshot($profile);
+    $grants->appendRevision(new DisclosureGrant('grant-set', 1, 'candidate', 'project', null,
+        ['languages'], [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION], START, null, 'candidate'), START);
+    $resolved = (new DisclosureResolver($grants))->resolve($role, [$profile], ['languages'], NOW, NOW);
+    $matching = (new MatchingEngine())->match(new MatchingInput('match-set', NOW, NOW, $requirements, $role,
+        $resolved['projection'], $resolved['disclosureSnapshot'], []));
+    $store->saveMatchingRun($matching);
+    $engine = new NegotiationEngine(new FixedNegotiationClock(new DateTimeImmutable(NOW)),
+        new SqliteNegotiationDisclosureGuard($grants));
+    $session = $store->startAndPersistSession($engine, 'session-set', 'owner', $role, $requirements, $matching);
+    $session = $store->appendNegotiationSession($engine->propose($session, 'languages', ['EN','RU'],
+        'candidate', 'candidate', 0, 'set-proposal'), 0);
+    $session = $store->appendNegotiationSession($engine->accept($session, 'languages', 1,
+        'owner', 'owner', 1, 'set-accept'), 1);
+    $session = $store->appendNegotiationSession($engine->complete($session, 'owner', 'owner', 2, 'set-complete'), 2);
+    $reloaded = $store->loadNegotiationSession('session-set');
+    $before = composeFor($session);
+    $after = composeFor($reloaded);
+    return [$before->status === AgreementDraftStatus::COMPLETE && $after->status === AgreementDraftStatus::COMPLETE
+        && $before->contentHash === $after->contentHash,
+        [$session->events[0]->value, $reloaded->events[0]->value, $before->contentHash, $after->contentHash]];
+});
+
+check('P6 one participant cannot occupy multiple role-assignment ranks', function () {
+    $req = new RequirementProperty(new PropertyDefinition('rate', 1, 'RATE', 'INTEGER'),
+        RequirementLevel::PREFERRED, Comparator::MIN, ['min' => 5]);
+    $first = assessment($req, 30, ['grant-1'], '42', '-A')[2];
+    $second = assessment($req, 20, ['grant-1'], '42', '-B')[2];
+    $profile = new RankingProfile('ranking-duplicate', 1, 'profile', 1,
+        [new PropertyScoreRule('rate', 1, 10000, 0, MissingScoreTreatment::SCORE, 0)], 10000);
+    try {
+        (new RankingEngine())->rank('ranking-duplicate', NOW, $profile, ['42' => $first, 'other' => $second]);
+    } catch (DomainException $error) {
+        return [true, $error->getMessage()];
+    }
+    return [false, 'The same participant was ranked twice.'];
 });
 
 check('P3 integer-exact-unequal', function () {
