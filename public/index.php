@@ -82,7 +82,8 @@ try {
     }
     $raw = file_get_contents('php://input');
     if (!is_string($raw) || strlen($raw) > 65536) throw new DomainException('INVALID_REQUEST');
-    $body = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+    try { $body = json_decode($raw, true, 32, JSON_THROW_ON_ERROR); }
+    catch (JsonException) { throw new DomainException('INVALID_REQUEST'); }
     $allowedEnvelope = ['schema_version', 'request_id', 'idempotency_key', 'verified_identity', 'payload'];
     if (!is_array($body) || array_is_list($body)
         || array_diff(array_keys($body), $allowedEnvelope) !== []
