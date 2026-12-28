@@ -48,7 +48,11 @@ function check(string $name, callable $probe): void {
 }
 
 $failures = 0;
-$engine = new NegotiationEngine(new FixedNegotiationClock(new \DateTimeImmutable(NOW)));
+$guard = new class implements NegotiationDisclosureGuard {
+    public function assertCanStart(MatchingResult $matchingResult, RoleAssignment $roleAssignment,
+        RequirementProfile $requirements, \DateTimeImmutable $at): void {}
+};
+$engine = new NegotiationEngine(new FixedNegotiationClock(new \DateTimeImmutable(NOW)), $guard);
 
 foreach ([30,35] as $amount) {
     check("P1 draft-profile-30-agreed-$amount", function () use ($engine,$amount) {
