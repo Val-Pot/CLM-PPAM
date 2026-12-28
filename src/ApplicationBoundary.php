@@ -169,6 +169,7 @@ final class PPAMApplicationService
     {
         $membership = $this->identities->resolveMembership($issuer, $subject, $role->projectId);
         if ($membership->membershipRole !== 'PROJECT_PRINCIPAL'
+            || $membership->actorId !== $membership->principalId
             || $membership->principalId === $role->participantId) {
             throw new DomainException('FORBIDDEN');
         }
@@ -182,7 +183,7 @@ final class PPAMApplicationService
             && $membership->principalId === $session->projectPrincipalId;
         $isCandidate = $membership->membershipRole === 'PARTICIPANT'
             && $membership->principalId === $session->candidatePrincipalId;
-        if (!$isProjectPrincipal && !$isCandidate) throw new DomainException('FORBIDDEN');
+        if ((!$isProjectPrincipal && !$isCandidate) || $membership->actorId !== $membership->principalId) throw new DomainException('FORBIDDEN');
         return $membership;
     }
 
@@ -255,7 +256,14 @@ final class PPAMApplicationService
         $matching = $this->lifecycle->loadMatchingRun($runId);
         $roleId = $matching->inputRefs['roleAssignmentId'] ?? '';
         $role = $this->lifecycle->loadRoleAssignment((string) $roleId);
-        $this->identities->resolveMembership($issuer, $subject, $role->projectId);
+        $membership = $this->identities->resolveMembership($issuer, $subject, $role->projectId);
+        $isProjectPrincipal = $membership->membershipRole === 'PROJECT_PRINCIPAL'
+            && $membership->actorId === $membership->principalId
+            && $membership->principalId !== $role->participantId;
+        $isCandidate = $membership->membershipRole === 'PARTICIPANT'
+            && $membership->actorId === $membership->principalId
+            && $membership->principalId === $role->participantId;
+        if (!$isProjectPrincipal && !$isCandidate) throw new DomainException('FORBIDDEN');
         return $this->matchingSummary($matching);
     }
 
@@ -336,7 +344,11 @@ final class PPAMApplicationService
             default => throw new DomainException('NOT_FOUND'),
         };
 
-        $this->lifecycle->appendNegotiationSession($next, $before);
+        if (count($next->events) > $before) {
+            $this->lifecycle->appendNegotiationSession($next, $before);
+        } elseif (count($next->events) !== $before) {
+            throw new DomainException('STATE_CONFLICT');
+        }
         return $this->sessionSummary($this->lifecycle->loadNegotiationSession($sessionId));
     }
 
@@ -381,7 +393,7 @@ final class PPAMApplicationService
         $this->sessionMembership($issuer, $subject, $session);
         $draftId = self::requiredString($payload, 'draftId');
         $version = self::requiredInt($payload, 'draftVersion');
-        if ($version < 1 || trim($idempotencyKey) === '') throw new DomainException('INVALID_REQUEST');
+        if ($version < 1 || trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
         $snapshot = new DraftInclusionSnapshot(
             'inclusion-' . substr(hash('sha256', $sessionId . ':' . $version), 0, 24),
             $sessionId,
