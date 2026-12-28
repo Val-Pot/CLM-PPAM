@@ -65,7 +65,8 @@ foreach ([30,35] as $amount) {
         $ok = $amount === 30
             ? ($draft->status === AgreementDraftStatus::COMPLETE && $t?->value === 30
                 && $t?->sourceAssignment['assignmentId'] === 'assignment-1'
-                && $t?->evidence['evidenceId'] === 'proof-30')
+                && $t?->evidence['evidenceId'] === 'proof-30'
+                && $t?->evidence['assignmentId'] === 'assignment-1')
             : ($draft->status === AgreementDraftStatus::INCOMPLETE && $t === null);
         return [$ok, $data];
     });
@@ -77,6 +78,57 @@ check('P2 set-exact-equal', function () {
     $m = assessment($req, ['RU','EN'])[2];
     return [$m->eligibility === Eligibility::ELIGIBLE && $m->properties[0]->outcome === PropertyOutcome::MATCH,
         [$req->constraint['value'], $m->properties[0]->resolvedValue, $m->properties[0]->outcome, $m->eligibility]];
+});
+
+check('P2 SET proposal order is canonical through negotiation', function () use ($engine) {
+    $req = new RequirementProperty(new PropertyDefinition('languages', 1, 'LANGUAGES', 'SET', 'MULTIPLE'),
+        RequirementLevel::CONTRACTUAL, Comparator::EXACT, ['value' => ['RU','EN']], false, true);
+    $s = $engine->startSession('set-order', 'owner', ...assessment($req, ['RU','EN']));
+    $s = $engine->propose($s, 'languages', ['EN','RU'], 'candidate', 'candidate', 0, 'set-propose');
+    $s = $engine->accept($s, 'languages', 1, 'owner', 'owner', 1, 'set-accept');
+    $s = $engine->complete($s, 'owner', 'owner', 2, 'set-complete');
+    $draft = composeFor($s);
+    return [$draft->status === AgreementDraftStatus::COMPLETE
+        && $s->events[0]->value === ['EN','RU']
+        && $draft->terms[0]->value === ['EN','RU'], [$s->events[0]->value, $draft->status]];
+});
+
+check('P3 INTEGER rejects fractional exact constraint before persistence', function () {
+    try {
+        new RequirementProperty(new PropertyDefinition('number', 1, 'NUMBER', 'INTEGER'),
+            RequirementLevel::MANDATORY, Comparator::EXACT, ['value' => 30.0]);
+    } catch (DomainException $error) {
+        return [true, $error->getMessage()];
+    }
+    return [false, 'INTEGER accepted 30.0'];
+});
+
+check('P3 DECIMAL distinguishes adjacent large integer values', function () {
+    $req = new RequirementProperty(new PropertyDefinition('number', 1, 'NUMBER', 'DECIMAL'),
+        RequirementLevel::MANDATORY, Comparator::EXACT, ['value' => 9007199254740992]);
+    $m = assessment($req, 9007199254740993)[2];
+    return [$m->eligibility === Eligibility::INELIGIBLE && $m->properties[0]->outcome === PropertyOutcome::MISMATCH,
+        [$m->properties[0]->outcome, $m->eligibility]];
+});
+
+check('P5 numeric-looking grant IDs have bytewise stable snapshot hashes', function () {
+    $a = assessment(rate(), 30, ['42','042'])[2];
+    $b = assessment(rate(), 30, ['042','42'])[2];
+    return [$a->inputSnapshotHash === $b->inputSnapshotHash, [$a->inputSnapshotHash, $b->inputSnapshotHash]];
+});
+
+check('P6 mismatched numeric participant key is rejected', function () {
+    $req = new RequirementProperty(new PropertyDefinition('rate', 1, 'RATE', 'INTEGER'),
+        RequirementLevel::PREFERRED, Comparator::MIN, ['min' => 5]);
+    $match = assessment($req, 30, ['grant-1'], '42')[2];
+    $profile = new RankingProfile('ranking-key', 1, 'profile', 1,
+        [new PropertyScoreRule('rate', 1, 10000, 0, MissingScoreTreatment::SCORE, 0)], 10000);
+    try {
+        (new RankingEngine())->rank('ranking-key', NOW, $profile, [43 => $match]);
+    } catch (DomainException $error) {
+        return [true, $error->getMessage()];
+    }
+    return [false, 'Mismatched participant key was accepted.'];
 });
 
 check('P3 integer-exact-unequal', function () {
