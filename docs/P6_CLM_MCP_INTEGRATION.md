@@ -1,6 +1,6 @@
 # P6 — Integration with the existing CLM Universal MCP
 
-**Status:** Private API contract, PPAM-owned durable disclosure grant repository/resolver, and negotiation-start disclosure revalidation implemented. Production HTTP route, provider-backed identity mapping, trusted MatchingRun orchestration, full profile/session/draft persistence and production readiness remain pending.  
+**Status:** Private API contract, PPAM-owned SQLite lifecycle persistence, negotiation-start disclosure revalidation, and CI-only MCP bridge implemented. Production HTTP route, provider-backed identity mapping, ranking-run persistence/orchestration and production readiness remain pending.  
 **Scope:** Connect PPAM as a domain module through the existing CLM MCP runtime.  
 **Non-goal:** Create a second MCP server, duplicate MCP transport/authentication, or let PPAM write CLM economic records.
 
@@ -100,7 +100,7 @@ The contract must have these properties:
 9. No caller-controlled clock, authorization grant, evidence decision, matching result, or draft inclusion decision.
 10. No direct database access by the bridge.
 
-The current P5 harness is not this boundary: it uses synthetic fixtures, in-memory objects and a fixed test clock. It must not be promoted or relabelled as a production application service. The SQLite disclosure repository is a PPAM-owned persistence slice. `NegotiationEngine::startSession()` now requires a disclosure guard that verifies current pinned grant revisions and current NEGOTIATION-purpose consent. The CI-only HTTP adapter injects this guard and its synthetic grant fixture. No production HTTP route or provider-backed identity resolver currently invokes it.
+The current P5 harness is not this boundary: it uses synthetic fixtures, in-memory objects and a fixed test clock. It must not be promoted or relabelled as a production application service. The PPAM-owned SQLite pilot now persists profile snapshots, requirement versions, role assignments, MatchingRuns, negotiation session contexts/events and draft artifacts. `SqliteLifecycleRepository::startAndPersistSession()` couples current disclosure revalidation with session creation in one `BEGIN IMMEDIATE` transaction when the disclosure repository and lifecycle repository share the same PDO. The four-process PHP acceptance test proves recovery across actual process exits. The CI-only HTTP adapter also injects the same disclosure guard but still uses synthetic session-backed state; no production HTTP route or provider-backed identity resolver invokes the lifecycle repository yet.
 
 ## 5. Internal Python-to-PHP API contract
 
@@ -154,8 +154,8 @@ Production exposure remains disabled until all of the following are demonstrated
 - trusted provider-backed identity verification and PPAM identity mapping;
 - PPAM-specific authorization and externally verifiable representative authority;
 - trusted server-side MatchingRun creation and current disclosure revalidation;
-- durable immutable snapshots and append-only negotiation history;
-- atomic writes, optimistic concurrency and idempotency across processes;
+- durable RankingRun snapshots and trusted ranking orchestration;
+- production idempotency, concurrency/load, backup/restore and migration rehearsal beyond the SQLite lifecycle pilot;
 - operation-specific input/output DTOs, cross-project/object-scope tests and audit coverage;
 - actual MCP end-to-end tests through the shared runtime;
 - explicit approval of each PPAM operation in the CLM production exposure policy.
@@ -199,8 +199,8 @@ This is a CI proof only. The PHP adapter uses a synthetic MatchingResult/profile
 | Shared bearer authentication and request-scoped identity boundary | Exists as infrastructure |
 | Fixed CLM CI MCP adapters | Exist |
 | CLM production tool allow-list | Empty; all 44 catalogued operations blocked |
-| PPAM PHP domain core | P1–P5 prototype |
-| PPAM trusted application orchestration | Not implemented; CI adapter uses a synthetic pinned MatchingResult fixture |
+| PPAM PHP domain core | P1–P5 domain components plus P6 SQLite lifecycle repository and disclosure guard |
+| PPAM trusted application orchestration | Matching can be assembled from persisted profile/requirement snapshots in the SQLite pilot; production identity-to-project orchestration remains pending |
 | PPAM disclosure grant history | SQLite append-only grant/revocation repository implemented |
 | Negotiation-start disclosure revalidation | Implemented as mandatory domain guard; not atomic with durable session creation |
 | PPAM profile/MatchingRun/session/draft persistence and cross-process concurrency | Not implemented |
