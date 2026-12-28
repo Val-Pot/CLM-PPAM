@@ -11,7 +11,9 @@ on:
       - feat/p4-agreement-draft-composer
       - feat/p5-agent-scenario-contract
       - feat/p6-disclosure-persistence
+      - feat/p6-production-application-boundary
       - feat/ppam-durable-lifecycle
+      - fix/review-domain-bridge-2026-12-28
   pull_request:
     branches:
       - main
@@ -31,7 +33,7 @@ jobs:
           php-version: '8.2'
           coverage: none
       - name: Syntax check
-        run: php -l src/PPAM.php && php -l src/Negotiation.php && php -l src/AgreementDraft.php && php -l src/LifecyclePersistence.php && php -l bootstrap.php && php -l tests/run.php && php -l tests/negotiation.php && php -l tests/composer.php && php -l tests/agent_scenarios.php && php -l tests/lifecycle_worker.php
+        run: php -l src/PPAM.php && php -l src/Negotiation.php && php -l src/AgreementDraft.php && php -l src/LifecyclePersistence.php && php -l src/ApplicationBoundary.php && php -l public/index.php && php -l bootstrap.php && php -l tests/run.php && php -l tests/negotiation.php && php -l tests/composer.php && php -l tests/agent_scenarios.php && php -l tests/lifecycle_worker.php && php -l tests/application_boundary.php && php -l tests/http_boundary.php && php -l tests/ci_http_server.php && php -l tests/review_checks.php
       - name: Validate durable disclosure grant persistence and projection
         run: php -l src/DisclosurePersistence.php && php -l tests/disclosure_persistence.php && php tests/disclosure_persistence.php
       - name: Validate durable profile-to-draft lifecycle across restarts
@@ -39,7 +41,7 @@ jobs:
       - name: Run acceptance tests
         env:
           PPAM_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: php tests/run.php && php tests/negotiation.php && php tests/composer.php && php tests/agent_scenarios.php
+        run: php tests/run.php && php tests/negotiation.php && php tests/composer.php && php tests/agent_scenarios.php && php tests/application_boundary.php && php tests/http_boundary.php && php tests/review_checks.php
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
