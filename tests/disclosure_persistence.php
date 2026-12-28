@@ -93,11 +93,18 @@ expectDomain(fn() => $repository->revoke('grant-valid', 1, '2026-12-20T14:30:00Z
 // A MatchingRun remains historically reproducible, but cannot start a future
 // negotiation unless the exact pinned grant revision is still current and
 // explicitly authorizes the NEGOTIATION purpose.
+$matchingGrant = grant(
+    'grant-matching-session',
+    1,
+    ['prop-visible'],
+    [DisclosurePurpose::MATCHING],
+);
+$repository->appendRevision($matchingGrant, '2026-01-01T00:00:01Z');
 $negotiationGrant = grant(
     'grant-negotiation-session',
     1,
     ['prop-visible'],
-    [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION],
+    [DisclosurePurpose::NEGOTIATION],
 );
 $repository->appendRevision($negotiationGrant, '2026-01-01T00:00:01Z');
 $negotiationDefinition = new PropertyDefinition('prop-visible', 1, 'VISIBLE', 'STRING');
@@ -159,7 +166,7 @@ $negotiationResult = new \PPAM\MatchingResult(
         'requirementProfileHash' => $negotiationRequirementHash,
         'profileSnapshots' => ['PARTICIPANT' => ['id' => 'profile-1', 'version' => 1]],
         'disclosureSnapshotId' => 'matching-disclosure-snapshot',
-        'disclosureGrantRevisions' => [['id' => 'grant-negotiation-session', 'revision' => 1]],
+        'disclosureGrantRevisions' => [['id' => 'grant-matching-session', 'revision' => 1]],
     ],
 );
 $guard = new \PPAM\SqliteNegotiationDisclosureGuard($repository);
@@ -182,8 +189,14 @@ $repository->appendRevision(grant(
     'grant-negotiation-session',
     2,
     ['prop-visible'],
-    [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION],
+    [DisclosurePurpose::NEGOTIATION],
 ), '2026-12-20T14:33:00Z');
+$repository->appendRevision(grant(
+    'grant-matching-session',
+    2,
+    ['prop-visible'],
+    [DisclosurePurpose::MATCHING],
+), '2026-12-20T14:33:30Z');
 expectDomain(
     fn() => (new \PPAM\NegotiationEngine(
         new \PPAM\FixedNegotiationClock(new DateTimeImmutable('2026-12-20T14:34:00Z')),
