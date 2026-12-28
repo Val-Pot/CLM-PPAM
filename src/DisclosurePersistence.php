@@ -308,7 +308,7 @@ final class SqliteNegotiationDisclosureGuard implements NegotiationDisclosureGua
 
         foreach (array_keys($requiredProperties) as $propertyId) {
             $authorized = false;
-            foreach ($pinned as $grant) {
+            foreach ($snapshot->grants as $grant) {
                 if ($grant->permitsPurpose(
                     $roleAssignment,
                     $propertyId,
