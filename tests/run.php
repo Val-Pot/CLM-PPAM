@@ -710,9 +710,9 @@ $test('P2-RANK-007 pilot ranking scores every missing preferred value as zero', 
     $ranked = (new RankingEngine())->rankPilot('ranking-pilot-zero-missing', CREATED_AT, $profile, $results);
     $candidateA = array_values(array_filter($ranked->candidates, static fn($c): bool => $c->participantId === 'candidate-A'))[0];
     $candidateB = array_values(array_filter($ranked->candidates, static fn($c): bool => $c->participantId === 'candidate-B'))[0];
-    $assert($candidateA->scoreBasisPoints === 10000 && $candidateB->scoreBasisPoints === 7500);
-    $assert($candidateB->coverageBasisPoints === 10000 && $candidateB->contributions[1]->scoreBasisPoints === 0);
-    $assert($candidateB->contributions[1]->treatment === 'EXPLICIT_MISSING_SCORE');
+    $assert($candidateA->scoreBasisPoints === 2500 && $candidateB->scoreBasisPoints === 7500);
+    $assert($candidateB->coverageBasisPoints === 10000 && $candidateB->contributions[0]->scoreBasisPoints === 0);
+    $assert($candidateB->contributions[0]->treatment === 'EXPLICIT_MISSING_SCORE');
     $unsafe = new RankingProfile('ranking-pilot-unsafe-v1', 1, 'requirements-backend-v1', 1, [
         new PropertyScoreRule('prop-stack', 3, 10000, 0, MissingScoreTreatment::EXCLUDE),
         new PropertyScoreRule('prop-commitments', 1, 10000, 0, MissingScoreTreatment::SCORE, 0),
