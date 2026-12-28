@@ -10,6 +10,7 @@ on:
       - feat/p3-negotiation-engine
       - feat/p4-agreement-draft-composer
       - feat/p5-agent-scenario-contract
+      - feat/p6-disclosure-persistence
   pull_request:
     branches:
       - main
@@ -30,6 +31,8 @@ jobs:
           coverage: none
       - name: Syntax check
         run: php -l src/PPAM.php && php -l src/Negotiation.php && php -l src/AgreementDraft.php && php -l bootstrap.php && php -l tests/run.php && php -l tests/negotiation.php && php -l tests/composer.php && php -l tests/agent_scenarios.php
+      - name: Validate durable disclosure grant persistence and projection
+        run: php -l src/DisclosurePersistence.php && php -l tests/disclosure_persistence.php && php tests/disclosure_persistence.php
       - name: Run acceptance tests
         env:
           PPAM_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

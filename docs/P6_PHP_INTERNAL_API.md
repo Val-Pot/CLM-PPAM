@@ -86,6 +86,7 @@ All operations use POST so that filters and command DTOs have one bounded, valid
 | Method and path | Kind | Required purpose |
 |---|---|---|
 | `POST /profiles/resolve` | Query | Resolve a published profile snapshot at an explicit evaluation instant |
+| `POST /disclosure/resolve` | Query | Resolve current PPAM-owned grant revisions and return only the authorized property projection |
 | `POST /matching/run` | Command | Create a trusted MatchingRun from server-resolved inputs |
 | `POST /matching/get` | Query | Read a bounded MatchingResult |
 | `POST /ranking/run` | Command | Rank a validated candidate batch |
@@ -151,11 +152,12 @@ The Python adapter maps these bounded responses to safe MCP tool errors. Interna
 
 The PPAM service owns PPAM persistence. It does not read or write CLM tables.
 
-P1–P5 currently use in-memory domain objects and test fixtures. This API contract does not claim persistence is implemented. Before production use, PPAM requires:
+P1–P5 profile/matching/negotiation/draft flows currently use in-memory domain objects and test fixtures. A narrow PPAM-owned SQLite persistence slice now exists for disclosure grant revisions and revocation events (src/DisclosurePersistence.php); this API contract does not claim that broader persistence is implemented. Before production use, PPAM requires:
 
 - durable profile, requirement, matching and ranking snapshots;
 - durable negotiation sessions and append-only event history;
 - durable identity mapping and PPAM authorization records;
+- a production /disclosure/resolve route that derives actor, role assignment, and timestamps from trusted PPAM state and invokes the disclosure resolver;
 - atomic state transition plus idempotency record;
 - optimistic concurrency across service processes;
 - transactional draft snapshot creation;

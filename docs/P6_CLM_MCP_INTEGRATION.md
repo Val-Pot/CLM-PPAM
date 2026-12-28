@@ -1,6 +1,6 @@
 # P6 — Integration with the existing CLM Universal MCP
 
-**Status:** Deployment shape and common private API envelope specified; operation DTOs, trusted application orchestration, CI integration and production readiness remain pending.  
+**Status:** Private API contract and PPAM-owned durable disclosure grant repository/resolver implemented. Production HTTP route, provider-backed identity mapping, trusted MatchingRun orchestration, full persistence and production readiness remain pending.  
 **Scope:** Connect PPAM as a domain module through the existing CLM MCP runtime.  
 **Non-goal:** Create a second MCP server, duplicate MCP transport/authentication, or let PPAM write CLM economic records.
 
@@ -100,7 +100,7 @@ The contract must have these properties:
 9. No caller-controlled clock, authorization grant, evidence decision, matching result, or draft inclusion decision.
 10. No direct database access by the bridge.
 
-The current P5 harness is not this boundary: it uses synthetic fixtures, in-memory objects and a fixed test clock. It must not be promoted or relabelled as a production application service.
+The current P5 harness is not this boundary: it uses synthetic fixtures, in-memory objects and a fixed test clock. It must not be promoted or relabelled as a production application service. The new SQLite disclosure repository is a production-oriented domain persistence slice, but no production HTTP route or identity resolver currently invokes it.
 
 ## 5. Internal Python-to-PHP API contract
 

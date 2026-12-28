@@ -26,17 +26,19 @@ The P1/P2 runner executes profile resolution, matching, ranking, and boundary sc
 - **P3 — Negotiation engine:** immutable session context, two-principal negotiation, exact-revision offers and acceptance, counterproposals, rejection, withdrawal, scoped representative authority, idempotency, optimistic revision checks, append-only event replay, and explicit prior-term re-proposal.
 - **P4 — Agreement Draft Composer:** deterministic non-binding draft composition, mandatory qualification section, contractual term provenance, explicit inclusion snapshots, completeness diagnostics, and immutable content hashes.
 - **P5 — Agent scenario contract:** structured command names and envelopes, revision-aware state handoff, agent-style end-to-end negotiation-to-draft tests, and explicit production boundaries.
-- **P6 — Shared CLM MCP integration contract:** architecture decision and gated integration sequence. This is a design contract, not a live adapter or production MCP registration.
+- **P6 — Shared CLM MCP integration:** private API contract plus PPAM-owned SQLite persistence and server-side resolution of immutable disclosure grant revisions. The disclosure resolver is a domain application component; it is not yet a production HTTP route or MCP registration.
 
 ## Architecture and boundaries
 
 - `src/PPAM.php` — P1 matching core and P2 ranking engine.
+- `src/DisclosurePersistence.php` — append-only SQLite grant revisions, revocation history, and trusted server-side disclosure projection.
 - `src/Negotiation.php` — standalone P3 negotiation engine.
 - `src/AgreementDraft.php` — standalone P4 Agreement Draft Composer.
 - `tests/run.php` — P1/P2 acceptance and boundary scenarios.
 - `tests/negotiation.php` — P3 negotiation acceptance scenarios.
 - `tests/composer.php` — P4 composition acceptance scenarios.
 - `tests/agent_scenarios.php` — P5 in-process agent command contract harness.
+- `tests/disclosure_persistence.php` — durable disclosure grant, revocation, scope, and projection acceptance tests.
 - `docs/AGENT_TOOL_CONTRACT.md` — P5 command contract and production boundary.
 - `docs/P6_CLM_MCP_INTEGRATION.md` — P6 shared CLM MCP integration contract and production gates.
 - `docs/P6_PHP_INTERNAL_API.md` — P6 private Python-to-PHP application API v1 contract.
@@ -47,4 +49,4 @@ See [P5 Agent Tool Contract](docs/AGENT_TOOL_CONTRACT.md), [P5 implementation st
 
 ## Current boundary
 
-P1–P5 are standalone in-memory prototypes. P6 specifies how PPAM must connect to the existing CLM MCP host, but does not implement the bridge or register tools. There is no persistence schema, production API/MCP server, UI, production identity integration, trusted server-side MatchingRun creation/orchestration, or CLM adapter. P5's agent harness is test-only and uses synthetic fixtures. Production use requires trusted identity/authority validation, server-side time, current disclosure revalidation, atomic persistence and concurrency control, and durable append-only event storage. PPAM creates no CLM Agreement, AgreementVersion, ACL, obligation, reserve, repayment, or ledger entry.
+P1–P5 domain flows remain standalone in-memory prototypes. P6 now includes a PPAM-owned SQLite disclosure repository and authoritative grant snapshot/projection resolver. The broader profile, requirement, MatchingRun, negotiation, and draft persistence is not implemented. The private HTTP contract is specified, but there is no production HTTP route, production identity mapping, trusted MatchingRun orchestration, production CLM adapter, or approved MCP registration. The disclosure repository is an isolated persistence slice, not a claim of overall PPAM production readiness. P5's agent harness is test-only and uses synthetic fixtures. Production use requires trusted identity/authority validation, server-side time, current disclosure revalidation, atomic persistence and concurrency control, and durable append-only event storage. PPAM creates no CLM Agreement, AgreementVersion, ACL, obligation, reserve, repayment, or ledger entry.
