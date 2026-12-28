@@ -273,7 +273,7 @@ final class SqliteNegotiationDisclosureGuard implements NegotiationDisclosureGua
         MatchingResult $matchingResult,
         RoleAssignment $roleAssignment,
         RequirementProfile $requirements,
-        \\DateTimeImmutable $at,
+        \DateTimeImmutable $at,
     ): void {
         $refs = $matchingResult->inputRefs['disclosureGrantRevisions'] ?? null;
         if (!is_array($refs) || !array_is_list($refs)) {
