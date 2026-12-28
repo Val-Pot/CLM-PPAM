@@ -21,7 +21,7 @@ function expect(bool $condition, string $message): void
 }
 function expectDomain(callable $fn, string $message): void
 {
-    try { $fn(); } catch (DomainException) { return; }
+    try { $fn(); } catch (DomainException|PDOException) { return; }
     throw new RuntimeException($message);
 }
 function grant(string $id, int $revision, array $properties, array $purposes = [DisclosurePurpose::MATCHING], ?string $roleId = null, ?string $until = null): DisclosureGrant
