@@ -687,6 +687,44 @@ $test('P2-RANK-018 P2 score rule validates explicit missing treatment', function
     throw new RuntimeException('Expected SCORE treatment without a missing score to be rejected.');
 });
 
+
+$test('P2-RANK-007 pilot ranking scores every missing preferred value as zero', function () use ($assert): void {
+    $base = requirements(); $d = definitions(); $engine = new MatchingEngine(); $results = [];
+    $req = new RequirementProfile($base->profileId, $base->version, $base->projectId, $base->roleTemplateId, $base->roleTemplateVersion, [
+        new RequirementProperty($d['stack'], RequirementLevel::PREFERRED, Comparator::ANY_OF, ['values' => ['Python']]),
+        new RequirementProperty($d['commitments'], RequirementLevel::PREFERRED, Comparator::EXACT, ['value' => 'none']),
+    ]);
+    foreach (['candidate-A', 'candidate-B'] as $candidate) {
+        $fixture = candidateFixture($candidate); $fixture['requirements'] = $req; $grant = $fixture['disclosure']->grants[0];
+        $propertyIds = $candidate === 'candidate-A' ? ['prop-stack', 'prop-commitments'] : ['prop-stack'];
+        $fixture['disclosure'] = new DisclosureSnapshot('pilot-coverage-' . $candidate, [
+            new DisclosureGrant($grant->grantId, $grant->revision + 1, $grant->participantId, $grant->projectId, null, $propertyIds, $grant->purposes, $grant->validFrom, $grant->validUntil, $grant->grantor)
+        ]);
+        $results[$candidate] = $engine->match(matchingInput($candidate, $fixture, 'pilot-coverage-' . $candidate));
+    }
+    // The missing property has weight 1; the disclosed matching property has weight 3.
+    $profile = new RankingProfile('ranking-pilot-zero-missing-v1', 1, 'requirements-backend-v1', 1, [
+        new PropertyScoreRule('prop-stack', 3, 10000, 0, MissingScoreTreatment::SCORE, 0),
+        new PropertyScoreRule('prop-commitments', 1, 10000, 0, MissingScoreTreatment::SCORE, 0),
+    ], 5000);
+    $ranked = (new RankingEngine())->rankPilot('ranking-pilot-zero-missing', CREATED_AT, $profile, $results);
+    $candidateA = array_values(array_filter($ranked->candidates, static fn($c): bool => $c->participantId === 'candidate-A'))[0];
+    $candidateB = array_values(array_filter($ranked->candidates, static fn($c): bool => $c->participantId === 'candidate-B'))[0];
+    $assert($candidateA->scoreBasisPoints === 10000 && $candidateB->scoreBasisPoints === 7500);
+    $assert($candidateB->coverageBasisPoints === 10000 && $candidateB->contributions[1]->scoreBasisPoints === 0);
+    $assert($candidateB->contributions[1]->treatment === 'EXPLICIT_MISSING_SCORE');
+    $unsafe = new RankingProfile('ranking-pilot-unsafe-v1', 1, 'requirements-backend-v1', 1, [
+        new PropertyScoreRule('prop-stack', 3, 10000, 0, MissingScoreTreatment::EXCLUDE),
+        new PropertyScoreRule('prop-commitments', 1, 10000, 0, MissingScoreTreatment::SCORE, 0),
+    ], 5000);
+    try {
+        (new RankingEngine())->rankPilot('ranking-pilot-unsafe', CREATED_AT, $unsafe, $results);
+        throw new RuntimeException('Pilot ranking must reject EXCLUDE scoring.');
+    } catch (DomainException $expected) {
+        $assert(str_contains($expected->getMessage(), 'Pilot ranking requires SCORE'));
+    }
+});
+
 $passed = 0; $failed = 0; $reports = [];
 foreach ($tests as $name => $fn) {
     $start = hrtime(true);
