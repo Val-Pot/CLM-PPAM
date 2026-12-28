@@ -1,6 +1,6 @@
 # P6 — Integration with the existing CLM Universal MCP
 
-**Status:** Private API contract and PPAM-owned durable disclosure grant repository/resolver implemented. Production HTTP route, provider-backed identity mapping, trusted MatchingRun orchestration, full persistence and production readiness remain pending.  
+**Status:** Private API contract, PPAM-owned durable disclosure grant repository/resolver, and negotiation-start disclosure revalidation implemented. Production HTTP route, provider-backed identity mapping, trusted MatchingRun orchestration, full profile/session/draft persistence and production readiness remain pending.  
 **Scope:** Connect PPAM as a domain module through the existing CLM MCP runtime.  
 **Non-goal:** Create a second MCP server, duplicate MCP transport/authentication, or let PPAM write CLM economic records.
 
@@ -100,7 +100,7 @@ The contract must have these properties:
 9. No caller-controlled clock, authorization grant, evidence decision, matching result, or draft inclusion decision.
 10. No direct database access by the bridge.
 
-The current P5 harness is not this boundary: it uses synthetic fixtures, in-memory objects and a fixed test clock. It must not be promoted or relabelled as a production application service. The new SQLite disclosure repository is a production-oriented domain persistence slice, but no production HTTP route or identity resolver currently invokes it.
+The current P5 harness is not this boundary: it uses synthetic fixtures, in-memory objects and a fixed test clock. It must not be promoted or relabelled as a production application service. The SQLite disclosure repository is a PPAM-owned persistence slice. `NegotiationEngine::startSession()` now requires a disclosure guard that verifies current pinned grant revisions and current NEGOTIATION-purpose consent. The CI-only HTTP adapter injects this guard and its synthetic grant fixture. No production HTTP route or provider-backed identity resolver currently invokes it.
 
 ## 5. Internal Python-to-PHP API contract
 
@@ -187,7 +187,7 @@ The E2E workflow passed on 2026-12-27. It starts the PHP 8.2 PPAM process and th
 
 Verified path: MCP client → existing CLM bearer middleware / request-scoped identity → fixed PPAM MCP tool → private HTTP/JSON adapter → PHP 8.2 PPAM domain core.
 
-Covered behavior: PPAM identity denial, negotiation start, proposal, exact acceptance, stale proposal rejection, idempotent retry without duplicate event, session completion, draft composition and draft read-back by the other principal.
+Covered behavior: PPAM identity denial, negotiation start through the mandatory disclosure guard, proposal, exact acceptance, stale proposal rejection, idempotent retry without duplicate event, session completion, draft composition and draft read-back by the other principal. The CI-only PHP adapter seeds separate SQLite-backed matching and negotiation consent fixtures for the start check.
 
 This is a CI proof only. The PHP adapter uses a synthetic MatchingResult/profile fixture, fixed clock and PHP session-backed in-memory state. It does not establish production persistence, live matching/disclosure orchestration, provider-backed identity, production PPAM authorization storage, multi-process atomicity or production deployment. Neither PR changes CLM production tool exposure.
 
@@ -201,7 +201,9 @@ This is a CI proof only. The PHP adapter uses a synthetic MatchingResult/profile
 | CLM production tool allow-list | Empty; all 44 catalogued operations blocked |
 | PPAM PHP domain core | P1–P5 prototype |
 | PPAM trusted application orchestration | Not implemented; CI adapter uses a synthetic pinned MatchingResult fixture |
-| PPAM durable persistence/concurrency | Not implemented |
+| PPAM disclosure grant history | SQLite append-only grant/revocation repository implemented |
+| Negotiation-start disclosure revalidation | Implemented as mandatory domain guard; not atomic with durable session creation |
+| PPAM profile/MatchingRun/session/draft persistence and cross-process concurrency | Not implemented |
 | Python-to-PHP bridge | CI-only private HTTP bridge implemented in companion PR #10; production service/runtime and full operation DTOs remain pending |
 | PPAM tools registered in CLM CI MCP runtime | Fixed CI-only tools implemented in companion CLM PR #97; production registry remains empty |
 | PPAM production MCP exposure | Prohibited until explicit approval; production allow-list unchanged |
