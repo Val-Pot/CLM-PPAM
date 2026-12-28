@@ -206,8 +206,11 @@ $tests['P4-CMP-006 non-contractual inclusion creates a separate supplemental dis
     $decision = new DraftInclusionDecision('session-1', 'p-language', 1, DraftInclusionAction::INCLUDE, 1,
         'project-principal', 'project-principal', null, '2026-12-27T10:05:00Z', 'Include language preference', 'PROJECT_DRAFT_PREPARER', 1);
     $draft = $composer->compose('draft-1', 1, $session, composerSnapshot('session-1', 1, [$decision]), $rules);
-    composerAssert($draft->status === AgreementDraftStatus::INCOMPLETE);
-    composerAssert(in_array('NON_CONTRACTUAL_NEGOTIATION_NOT_SUPPORTED', array_map(static fn($i) => $i->code, $draft->unresolved), true));
+    composerAssert($draft->status === AgreementDraftStatus::COMPLETE);
+    composerAssert(count($draft->terms) === 2 && count($draft->supplemental) === 1);
+    composerAssert($draft->supplemental[0]->propertyId === 'p-language');
+    composerAssert($draft->supplemental[0]->requirementLevel === RequirementLevel::PREFERRED);
+    composerAssert($draft->unresolved === []);
 };
 
 $tests['P4-CMP-007 contractual term cannot be deselected by discretionary inclusion decision'] = static function () use ($composer, $rules): void {
