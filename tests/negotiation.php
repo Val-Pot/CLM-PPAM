@@ -28,7 +28,7 @@ final class TestNegotiationDisclosureGuard implements NegotiationDisclosureGuard
     public function assertCanStart(PPAM\MatchingResult $matchingResult, PPAM\RoleAssignment $roleAssignment, PPAM\RequirementProfile $requirements, DateTimeImmutable $at): void {}
 }
 
-function negotiationFixture(Eligibility $eligibility = Eligibility::ELIGIBLE, bool $contractualEvidenceRequired = false, PPAM\\EvidenceState $contractualEvidenceState = PPAM\\EvidenceState::NOT_REQUIRED): array
+function negotiationFixture(Eligibility $eligibility = Eligibility::ELIGIBLE, bool $contractualEvidenceRequired = false, PPAM\EvidenceState $contractualEvidenceState = PPAM\EvidenceState::NOT_REQUIRED): array
 {
     $mandatory = new PropertyDefinition('p-experience', 1, 'EXPERIENCE_YEARS', 'INTEGER');
     $rate = new PropertyDefinition('p-rate', 1, 'HOURLY_RATE', 'DECIMAL');
@@ -85,7 +85,14 @@ function negotiationThrows(callable $callback, string $messagePart): void
     throw new RuntimeException("Expected exception containing '{$messagePart}'.");
 }
 
-function newNegotiation(Eligibility $eligibility = Eligibility::ELIGIBLE, array $grants = [], ?PPAM\NegotiationSession $prior = null, string $sessionId = 'session-1'): array
+function newNegotiation(
+    Eligibility $eligibility = Eligibility::ELIGIBLE,
+    array $grants = [],
+    ?PPAM\NegotiationSession $prior = null,
+    string $sessionId = 'session-1',
+    bool $contractualEvidenceRequired = false,
+    PPAM\EvidenceState $contractualEvidenceState = PPAM\EvidenceState::NOT_REQUIRED,
+): array
 {
     [$role, $requirements, $matching] = negotiationFixture($eligibility, $contractualEvidenceRequired, $contractualEvidenceState);
     $clock = new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z'));
@@ -189,16 +196,16 @@ $tests['P3-NEG-013 session completion requires all contractual terms and ELIGIBL
     negotiationThrows(fn() => $pendingEngine->complete($pendingSession, 'project-principal', 'project-principal', 4, 'pending-complete'), 'mandatory qualifications');
 };
 $tests['P3-NEG-013A session start warns when pinned contractual evidence is not VERIFIED'] = static function (): void {
-    [, $session] = newNegotiation(Eligibility::ELIGIBLE, [], null, 'session-start-evidence-warning', true, PPAM\\EvidenceState::PENDING_REVIEW);
+    [, $session] = newNegotiation(Eligibility::ELIGIBLE, [], null, 'session-start-evidence-warning', true, PPAM\EvidenceState::PENDING_REVIEW);
     $warnings = $session->startupWarnings();
     negotiationAssert(count($warnings) === 1);
     negotiationAssert($warnings[0]['code'] === 'REQUIRED_CONTRACTUAL_EVIDENCE_NOT_VERIFIED');
     negotiationAssert($warnings[0]['propertyId'] === 'p-rate');
-    negotiationAssert($warnings[0]['evidenceState'] === PPAM\\EvidenceState::PENDING_REVIEW->value);
+    negotiationAssert($warnings[0]['evidenceState'] === PPAM\EvidenceState::PENDING_REVIEW->value);
 };
 
 $tests['P3-NEG-013B completion rejects unverified contractual evidence and leaves session OPEN'] = static function (): void {
-    [$engine, $session] = newNegotiation(Eligibility::ELIGIBLE, [], null, 'session-contractual-evidence', true, PPAM\\EvidenceState::PENDING_REVIEW);
+    [$engine, $session] = newNegotiation(Eligibility::ELIGIBLE, [], null, 'session-contractual-evidence', true, PPAM\EvidenceState::PENDING_REVIEW);
     $session = $engine->propose($session, 'p-rate', 30, 'candidate-1', 'candidate-1', 0, 'evidence-rate-offer');
     $session = $engine->accept($session, 'p-rate', 1, 'project-principal', 'project-principal', 1, 'evidence-rate-accept');
     $session = $engine->propose($session, 'p-hours', 20, 'project-principal', 'project-principal', 0, 'evidence-hours-offer');
@@ -209,7 +216,7 @@ $tests['P3-NEG-013B completion rejects unverified contractual evidence and leave
 };
 
 $tests['P3-NEG-013C completion succeeds when required contractual evidence is VERIFIED'] = static function (): void {
-    [$engine, $session] = newNegotiation(Eligibility::ELIGIBLE, [], null, 'session-verified-contractual-evidence', true, PPAM\\EvidenceState::VERIFIED);
+    [$engine, $session] = newNegotiation(Eligibility::ELIGIBLE, [], null, 'session-verified-contractual-evidence', true, PPAM\EvidenceState::VERIFIED);
     negotiationAssert($session->startupWarnings() === []);
     $session = $engine->propose($session, 'p-rate', 30, 'candidate-1', 'candidate-1', 0, 'verified-rate-offer');
     $session = $engine->accept($session, 'p-rate', 1, 'project-principal', 'project-principal', 1, 'verified-rate-accept');
