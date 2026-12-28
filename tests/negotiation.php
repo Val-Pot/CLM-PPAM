@@ -12,6 +12,7 @@ use PPAM\MatchingResult;
 use PPAM\NegotiationAction;
 use PPAM\NegotiationAuthorityGrant;
 use PPAM\NegotiationEngine;
+use PPAM\NegotiationDisclosureGuard;
 use PPAM\NegotiationPropertyStatus;
 use PPAM\NegotiationSessionStatus;
 use PPAM\PropertyDefinition;
