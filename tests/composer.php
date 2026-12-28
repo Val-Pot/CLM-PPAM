@@ -261,7 +261,7 @@ $tests['P4-CMP-012 mismatched definition version is rejected by the negotiation 
         $bad->reasonCodes, $bad->explanation, $bad->provenance, null);
     $badMatching = new MatchingResult($matching->runId, $matching->createdAt, $matching->evaluationInstant, $matching->inputSnapshotHash,
         $matching->matchingRuleSetVersion, $matching->eligibility, $matching->agreementReadiness, $badProperties, [], $matching->inputRefs);
-    $engine = new NegotiationEngine(new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z')));
+    $engine = new NegotiationEngine(new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z')), new TestComposerNegotiationDisclosureGuard());
     composerThrows(fn() => $engine->startSession('session-bad', 'project-principal', $role, $requirements, $badMatching), 'exact property definition');
 };
 
