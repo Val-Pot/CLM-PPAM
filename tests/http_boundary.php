@@ -85,6 +85,7 @@ try {
     [$unknownStatus, $unknown] = httpRequest($base, $token, $secret, 'request-unknown-1', json_encode([
         'schema_version' => '1',
         'request_id' => 'request-unknown-1',
+        'idempotency_key' => 'unknown-route-key-001',
         'verified_identity' => ['issuer' => 'https://id.example/', 'subject' => 'not-provisioned'],
         'payload' => ['probe' => 'unknown-route'],
     ], JSON_THROW_ON_ERROR));
