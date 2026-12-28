@@ -111,6 +111,13 @@ check('P3 DECIMAL distinguishes adjacent large integer values', function () {
         [$m->properties[0]->outcome, $m->eligibility]];
 });
 
+check('P3 DECIMAL rejects imprecise large float inputs', function () {
+    $req = new RequirementProperty(new PropertyDefinition('number', 1, 'NUMBER', 'DECIMAL'),
+        RequirementLevel::MANDATORY, Comparator::EXACT, ['value' => 9007199254740992]);
+    $m = assessment($req, 9007199254740992.0)[2];
+    return [$m->eligibility === Eligibility::INELIGIBLE, [$m->eligibility, $m->properties[0]->outcome]];
+});
+
 check('P5 numeric-looking grant IDs have bytewise stable snapshot hashes', function () {
     $a = assessment(rate(), 30, ['42','042'])[2];
     $b = assessment(rate(), 30, ['042','42'])[2];
