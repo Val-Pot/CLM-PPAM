@@ -119,7 +119,7 @@ final readonly class AgreementDraftTerm
     ) {}
 }
 
-final readonly class AgreementDraftSupplemental implements \\JsonSerializable
+final readonly class AgreementDraftSupplemental implements \JsonSerializable
 {
     public function __construct(
         public string $propertyId,
@@ -208,6 +208,7 @@ final readonly class AgreementDraftResult implements \JsonSerializable
         public string $candidatePrincipalId,
         public string $contentHash,
         public array $terms,
+        public array $supplemental,
         public array $qualifications,
         public array $unresolved,
         public array $validationErrors,
@@ -427,6 +428,7 @@ final class AgreementDraftComposer
             'compositionRuleSetHash' => $rulesHash,
             'status' => $status,
             'terms' => $terms,
+            'supplemental' => $supplemental,
             'qualifications' => $qualifications,
             'unresolved' => $unresolved,
             'validationErrors' => $errors,
