@@ -34,6 +34,16 @@ enum NegotiationAction: string
     case CLOSE = 'SESSION_CLOSE';
 }
 
+interface NegotiationDisclosureGuard
+{
+    public function assertCanStart(
+        MatchingResult $matchingResult,
+        RoleAssignment $roleAssignment,
+        RequirementProfile $requirements,
+        \\DateTimeImmutable $at,
+    ): void;
+}
+
 interface NegotiationClock
 {
     public function now(): \DateTimeImmutable;
@@ -279,7 +289,10 @@ final class NegotiationProjector
 
 final class NegotiationEngine
 {
-    public function __construct(private readonly NegotiationClock $clock = new SystemNegotiationClock()) {}
+    public function __construct(
+        private readonly NegotiationClock $clock,
+        private readonly NegotiationDisclosureGuard $disclosureGuard,
+    ) {}
 
     /** @param list<NegotiationAuthorityGrant> $authorityGrants */
     public function startSession(
@@ -326,6 +339,12 @@ final class NegotiationEngine
             }
         }
         foreach ($authorityGrants as $grant) if (!$grant instanceof NegotiationAuthorityGrant) throw new DomainException('Invalid authority grant.');
+        $this->disclosureGuard->assertCanStart(
+            $matchingResult,
+            $roleAssignment,
+            $requirements,
+            $this->clock->now()->setTimezone(new \\DateTimeZone('UTC')),
+        );
         if ($priorSession !== null && (
             $priorSession->projectId !== $roleAssignment->projectId
             || $priorSession->candidatePrincipalId !== $candidatePrincipalId
