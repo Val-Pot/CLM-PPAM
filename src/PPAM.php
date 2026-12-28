@@ -177,14 +177,23 @@ final readonly class DisclosureGrant
 
     public function permits(RoleAssignment $role, string $propertyId, string $evaluationInstant, string $runCreatedAt): bool
     {
+        return $this->permitsPurpose($role, $propertyId, DisclosurePurpose::MATCHING, $evaluationInstant, $runCreatedAt);
+    }
+
+    public function permitsPurpose(
+        RoleAssignment $role,
+        string $propertyId,
+        DisclosurePurpose $purpose,
+        string $evaluationInstant,
+        string $runCreatedAt,
+    ): bool {
         return $this->participantId === $role->participantId
             && $this->projectId === $role->projectId
             && ($this->roleAssignmentId === null || $this->roleAssignmentId === $role->roleAssignmentId)
             && in_array($propertyId, $this->propertyIds, true)
-            && in_array(DisclosurePurpose::MATCHING, $this->purposes, true)
+            && in_array($purpose, $this->purposes, true)
             && new \DateTimeImmutable($this->validFrom) <= new \DateTimeImmutable($evaluationInstant)
             && ($this->validUntil === null || new \DateTimeImmutable($evaluationInstant) < new \DateTimeImmutable($this->validUntil))
-            // Revocation is a wall-clock boundary for newly created runs, not a replayable evaluation-time input.
             && ($this->revokedAt === null || new \DateTimeImmutable($runCreatedAt) < new \DateTimeImmutable($this->revokedAt));
     }
 }
@@ -584,6 +593,20 @@ final readonly class RankingProfile
             $seen[$rule->propertyId] = true;
         }
     }
+
+    /**
+     * Pilot policy: missing preferred values are scored as zero and never
+     * removed from the denominator. This prevents selective non-disclosure
+     * from increasing a candidate's normalized score.
+     */
+    public function assertPilotSafe(): void
+    {
+        foreach ($this->rules as $rule) {
+            if ($rule->missingTreatment !== MissingScoreTreatment::SCORE || $rule->missingScoreBasisPoints !== 0) {
+                throw new DomainException('Pilot ranking requires SCORE with a zero score for every missing preferred property.');
+            }
+        }
+    }
 }
 
 final readonly class PropertyScoreContribution implements \JsonSerializable
@@ -685,6 +708,12 @@ final class RankingEngine
     /**
      * @param array<string, MatchingResult> $candidateResults keyed by participant ID
      */
+    public function rankPilot(string $runId, string $createdAt, RankingProfile $profile, array $candidateResults): RankingRunResult
+    {
+        $profile->assertPilotSafe();
+        return $this->rank($runId, $createdAt, $profile, $candidateResults);
+    }
+
     public function rank(string $runId, string $createdAt, RankingProfile $profile, array $candidateResults): RankingRunResult
     {
         if ($runId === '' || $createdAt === '' || $candidateResults === []) throw new DomainException('Ranking run metadata and candidate results are required.');

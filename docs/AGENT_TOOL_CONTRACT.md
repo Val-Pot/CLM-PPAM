@@ -43,7 +43,7 @@ Failure response:
 
 The harness currently uses `DOMAIN_REJECTED` for domain validation failures and `HARNESS_ERROR` for unexpected test-harness failures. Production transport must define a reviewed public error taxonomy and must not expose stack traces or internal exception details.
 
-Unknown tools and unknown arguments are rejected. The caller must not add privilege, timestamp, principal, or authority fields that are not part of the declared command.
+Unknown tools and command-specific unknown arguments are rejected. Each command accepts only its own documented fields. The caller must not add privilege, timestamp, principal, or authority fields.
 
 ## 3. Commands
 
@@ -53,17 +53,14 @@ Starts a session from a trusted, immutable MatchingResult, RoleAssignment, and R
 
 Arguments:
 - `sessionId: string`
-- `projectPrincipalId: string`
 
-The candidate principal is taken from the pinned RoleAssignment, not from agent input.
+The candidate principal is taken from the pinned RoleAssignment, not from agent input. The project principal is resolved by the trusted application boundary; it is not a command argument.
 
 ### `ppam.negotiation.propose`
 
 Arguments:
 - `propertyId: string`
 - `value: JSON value`
-- `actorId: string`
-- `principalId: string`
 - `expectedPropertyRevision: integer`
 - `idempotencyKey: string`
 
@@ -74,8 +71,6 @@ Only CONTRACTUAL properties are accepted by P3. The engine validates actor/princ
 Arguments:
 - `propertyId: string`
 - `proposalRevision: integer`
-- `actorId: string`
-- `principalId: string`
 - `expectedPropertyRevision: integer`
 - `idempotencyKey: string`
 
@@ -84,8 +79,6 @@ Acceptance must identify the exact active proposal revision and be performed by 
 ### `ppam.negotiation.complete`
 
 Arguments:
-- `actorId: string`
-- `principalId: string`
 - `expectedSessionRevision: integer`
 - `idempotencyKey: string`
 
@@ -108,7 +101,7 @@ Negotiation command results expose:
 - exact RequirementProfile ID, version, and hash;
 - per-property status, property revision, active proposal revision, and agreed proposal revision.
 
-The agent must use returned revisions for the next command. It must not infer state from its own prior message history. On a stale revision error, reload authoritative state before issuing a new command; do not silently increment a revision or retry a changed command under the same idempotency key.
+Actor and principal identity are resolved from the authenticated request context by the application boundary. The agent does not submit actorId or principalId. The agent must use returned revisions for the next command. It must not infer state from its own prior message history. On a stale revision error, reload authoritative state before issuing a new command; do not silently increment a revision or retry a changed command under the same idempotency key.
 
 Draft results preserve the P4 contract: status, source session and MatchingRun, pinned profile/template/inclusion/rule references, contractual terms, separate mandatory qualifications, unresolved issues, validation errors, warnings, and content hash.
 

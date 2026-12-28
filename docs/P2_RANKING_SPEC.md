@@ -127,3 +127,12 @@ P2 must test:
 P2 consumes immutable in-memory MatchingResults and produces a PPAM RankingRunResult. It creates no database tables, external calls, API endpoints, UI, NegotiationSession, AgreementDraft, or CLM effects.
 
 The common-batch check prevents mixing an old MatchingResult for one participant with a newly recalculated result for another. It does **not** independently detect replay of an entire old batch after a disclosure revocation: this in-memory engine has no authoritative current disclosure state or trusted clock. Before API exposure or durable run storage, the trusted server-side orchestration must revalidate current disclosure authorization and rerun matching for the whole candidate set; caller-supplied `createdAt` is not a security boundary. P2 does not claim to implement that service.
+
+
+## Pilot scoring restriction
+
+The general P2 engine retains both missing-value treatments for explicitly designed future ranking policies. The pilot must call `RankingEngine::rankPilot()`, not the unrestricted `rank()` entry point.
+
+The pilot entry point rejects any rule that does not use `MissingScoreTreatment::SCORE` with `missingScoreBasisPoints = 0`. A missing or undisclosed PREFERRED value therefore contributes zero while remaining in the denominator. Selective non-disclosure cannot increase a candidate's normalized score by removing a low-scoring property from the calculation.
+
+The minimum-coverage threshold remains an additional guard; it is not a substitute for zero-scoring missing values. A pilot ranking profile using EXCLUDE or a non-zero missing score is rejected before ranking begins.

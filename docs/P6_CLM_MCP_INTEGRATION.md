@@ -1,6 +1,6 @@
 # P6 — Integration with the existing CLM Universal MCP
 
-**Status:** Deployment shape and common private API envelope specified; operation DTOs, trusted application orchestration, CI integration and production readiness remain pending.  
+**Status:** Private API contract, PPAM-owned SQLite lifecycle persistence, negotiation-start disclosure revalidation, and CI-only MCP bridge implemented. Production HTTP route, provider-backed identity mapping, ranking-run persistence/orchestration and production readiness remain pending.  
 **Scope:** Connect PPAM as a domain module through the existing CLM MCP runtime.  
 **Non-goal:** Create a second MCP server, duplicate MCP transport/authentication, or let PPAM write CLM economic records.
 
@@ -100,7 +100,7 @@ The contract must have these properties:
 9. No caller-controlled clock, authorization grant, evidence decision, matching result, or draft inclusion decision.
 10. No direct database access by the bridge.
 
-The current P5 harness is not this boundary: it uses synthetic fixtures, in-memory objects and a fixed test clock. It must not be promoted or relabelled as a production application service.
+The current P5 harness is not this boundary: it uses synthetic fixtures, in-memory objects and a fixed test clock. It must not be promoted or relabelled as a production application service. The PPAM-owned SQLite pilot now persists profile snapshots, requirement versions, role assignments, MatchingRuns, negotiation session contexts/events and draft artifacts. `SqliteLifecycleRepository::startAndPersistSession()` couples current disclosure revalidation with session creation in one `BEGIN IMMEDIATE` transaction when the disclosure repository and lifecycle repository share the same PDO. The four-process PHP acceptance test proves recovery across actual process exits. The CI-only HTTP adapter also injects the same disclosure guard but still uses synthetic session-backed state; no production HTTP route or provider-backed identity resolver invokes the lifecycle repository yet.
 
 ## 5. Internal Python-to-PHP API contract
 
@@ -154,8 +154,8 @@ Production exposure remains disabled until all of the following are demonstrated
 - trusted provider-backed identity verification and PPAM identity mapping;
 - PPAM-specific authorization and externally verifiable representative authority;
 - trusted server-side MatchingRun creation and current disclosure revalidation;
-- durable immutable snapshots and append-only negotiation history;
-- atomic writes, optimistic concurrency and idempotency across processes;
+- durable RankingRun snapshots and trusted ranking orchestration;
+- production idempotency, concurrency/load, backup/restore and migration rehearsal beyond the SQLite lifecycle pilot;
 - operation-specific input/output DTOs, cross-project/object-scope tests and audit coverage;
 - actual MCP end-to-end tests through the shared runtime;
 - explicit approval of each PPAM operation in the CLM production exposure policy.
@@ -187,9 +187,11 @@ The E2E workflow passed on 2026-12-27. It starts the PHP 8.2 PPAM process and th
 
 Verified path: MCP client → existing CLM bearer middleware / request-scoped identity → fixed PPAM MCP tool → private HTTP/JSON adapter → PHP 8.2 PPAM domain core.
 
-Covered behavior: PPAM identity denial, negotiation start, proposal, exact acceptance, stale proposal rejection, idempotent retry without duplicate event, session completion, draft composition and draft read-back by the other principal.
+Covered behavior: PPAM identity denial, negotiation start through the mandatory disclosure guard, proposal, exact acceptance, stale proposal rejection, idempotent retry without duplicate event, session completion, draft composition and draft read-back by the other principal. The CI-only PHP adapter seeds separate SQLite-backed matching and negotiation consent fixtures for the start check.
 
-This is a CI proof only. The PHP adapter uses a synthetic MatchingResult/profile fixture, fixed clock and PHP session-backed in-memory state. It does not establish production persistence, live matching/disclosure orchestration, provider-backed identity, production PPAM authorization storage, multi-process atomicity or production deployment. Neither PR changes CLM production tool exposure.
+A separate PPAM lifecycle acceptance suite now exercises the SQLite repository in four independent PHP CLI processes: profile snapshots and requirements are reloaded to run matching; MatchingRun is reloaded to start a session under atomic disclosure revalidation; the session is reloaded to complete negotiations and persist the draft; a final process reads the draft back. See [P6 lifecycle persistence](P6_LIFECYCLE_PERSISTENCE.md).
+
+This MCP E2E itself remains a CI proof only. The PHP adapter uses a synthetic MatchingResult/profile fixture, fixed clock and PHP session-backed state. It does not establish production persistence, live matching/disclosure orchestration, provider-backed identity, production PPAM authorization storage, multi-process atomicity or production deployment. Neither PR changes CLM production tool exposure.
 
 ## 9. Current implementation status
 
@@ -199,9 +201,12 @@ This is a CI proof only. The PHP adapter uses a synthetic MatchingResult/profile
 | Shared bearer authentication and request-scoped identity boundary | Exists as infrastructure |
 | Fixed CLM CI MCP adapters | Exist |
 | CLM production tool allow-list | Empty; all 44 catalogued operations blocked |
-| PPAM PHP domain core | P1–P5 prototype |
-| PPAM trusted application orchestration | Not implemented; CI adapter uses a synthetic pinned MatchingResult fixture |
-| PPAM durable persistence/concurrency | Not implemented |
+| PPAM PHP domain core | P1–P5 domain components plus P6 SQLite lifecycle repository and disclosure guard |
+| PPAM trusted application orchestration | Matching can be assembled from persisted profile/requirement snapshots in the SQLite pilot; production identity-to-project orchestration remains pending |
+| PPAM disclosure grant history | SQLite append-only grant/revocation repository implemented |
+| Negotiation-start disclosure revalidation | Mandatory domain guard; atomic with durable session creation through startAndPersistSession() when both repositories share one PDO |
+| PPAM profile/requirement/role/MatchingRun/session/event/draft persistence | SQLite lifecycle repository implemented; four independent PHP processes prove profile → matching → negotiation → draft recovery |
+| RankingRun persistence and production-scale concurrency | Not implemented; production gate remains |
 | Python-to-PHP bridge | CI-only private HTTP bridge implemented in companion PR #10; production service/runtime and full operation DTOs remain pending |
 | PPAM tools registered in CLM CI MCP runtime | Fixed CI-only tools implemented in companion CLM PR #97; production registry remains empty |
 | PPAM production MCP exposure | Prohibited until explicit approval; production allow-list unchanged |

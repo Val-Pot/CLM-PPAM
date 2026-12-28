@@ -86,6 +86,7 @@ All operations use POST so that filters and command DTOs have one bounded, valid
 | Method and path | Kind | Required purpose |
 |---|---|---|
 | `POST /profiles/resolve` | Query | Resolve a published profile snapshot at an explicit evaluation instant |
+| `POST /disclosure/resolve` | Query | Resolve current PPAM-owned grant revisions and return only the authorized property projection |
 | `POST /matching/run` | Command | Create a trusted MatchingRun from server-resolved inputs |
 | `POST /matching/get` | Query | Read a bounded MatchingResult |
 | `POST /ranking/run` | Command | Rank a validated candidate batch |
@@ -122,6 +123,10 @@ Representative authority is checked inside PPAM for the exact principal, actor, 
 
 For the CI-only proof, identity mappings and permissions may be deterministic test fixtures. They must be explicitly labelled test-only and must not be promoted as production identity or authorization stores.
 
+### Negotiation start diagnostics
+
+The response from `POST /negotiations/start` must include a `startup_warnings` array derived from the exact MatchingResult pinned to the new session. If a CONTRACTUAL property requires evidence and its pinned evidence state is not `VERIFIED`, include a warning with the property ID, pinned evidence state, and remediation action. Later evidence review does not mutate this snapshot. The warning recommends cancelling the session, creating a new MatchingRun, starting a new session, and explicitly re-proposing prior terms. This is advisory: the session may start, but `complete` rejects it until a new session is created from a suitable MatchingRun.
+
 ## 5. Time, idempotency and errors
 
 - PPAM obtains authoritative command timestamps from its own trusted clock/application boundary.
@@ -151,17 +156,36 @@ The Python adapter maps these bounded responses to safe MCP tool errors. Interna
 
 The PPAM service owns PPAM persistence. It does not read or write CLM tables.
 
-P1–P5 currently use in-memory domain objects and test fixtures. This API contract does not claim persistence is implemented. Before production use, PPAM requires:
+The P6 SQLite lifecycle pilot now persists immutable profile snapshots, requirement versions, role assignments, MatchingRuns, negotiation session contexts, append-only negotiation events, and immutable draft JSON artifacts in addition to disclosure grant revisions/revocations. The explicit JSON codec reconstructs typed domain objects; it does not use PHP object serialization.
 
-- durable profile, requirement, matching and ranking snapshots;
-- durable negotiation sessions and append-only event history;
-- durable identity mapping and PPAM authorization records;
-- atomic state transition plus idempotency record;
-- optimistic concurrency across service processes;
-- transactional draft snapshot creation;
-- recovery and replay tests.
+`SqliteLifecycleRepository::startAndPersistSession()` wraps the mandatory disclosure guard and session insertion in `BEGIN IMMEDIATE`. For that guarantee, the `SqliteDisclosureGrantRepository` injected into `SqliteNegotiationDisclosureGuard` and the lifecycle repository must share the same PDO connection. Negotiation commands are persisted with expected-revision compare-and-swap; event idempotency keys are unique per session. The acceptance test drives profile → matching → negotiation → draft in four independent PHP CLI processes against the same SQLite file.
 
-The database engine and schema are intentionally not selected by this transport contract. They must be decided as a separate PPAM persistence design, not inherited from CLM by accident.
+This is a working SQLite pilot persistence path, not yet the production HTTP application boundary. Before production use, PPAM still requires:
+
+- durable ranking snapshots and ranking-run orchestration; the current lifecycle pilot persists MatchingRuns but does not yet persist RankingRuns;
+- provider-backed identity mapping and PPAM authorization records;
+- a production /disclosure/resolve route that derives actor, role assignment, and timestamps from trusted PPAM state and invokes the disclosure resolver;
+- production application-service routing and operation-specific DTOs;
+- durable idempotency records for all application commands;
+- production concurrency/load testing beyond the SQLite pilot's session revision compare-and-swap;
+- transactional draft inclusion snapshot persistence;
+- production recovery, backup/restore and migration rehearsal.
+
+SQLite is the selected engine for the first PPAM pilot persistence implementation. A production database decision and deployment/migration policy remain separate release gates; CLM's database is not inherited.
+
+### Negotiation-start disclosure revalidation (domain guard implemented)
+
+`NegotiationEngine` requires an explicit `NegotiationDisclosureGuard` dependency. The SQLite implementation:
+
+- loads the current PPAM disclosure snapshot for the exact role assignment;
+- verifies that every disclosure revision pinned by the MatchingRun is still the current revision;
+- rejects revoked, superseded, expired or otherwise unavailable pinned revisions;
+- checks every MatchingRun property that carries assignment provenance against a current grant explicitly scoped for `NEGOTIATION`;
+- permits a separate current NEGOTIATION-purpose grant, rather than requiring matching and negotiation purposes to share one grant ID.
+
+A historical MatchingRun remains reproducible, but its old grant snapshot is not standing consent to begin a future negotiation. The guard is invoked by `startSession()`, not only by the transport adapter.
+
+This is a fail-closed domain preflight, not yet a production atomic transaction: negotiation sessions and their events are still in memory, so the consent check is not committed atomically with a durable session insert. Production readiness still requires the consent read, idempotency reservation and session creation to share one transaction/locking boundary.
 
 ## 7. CI integration scope
 
