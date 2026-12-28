@@ -526,7 +526,6 @@ SQL);
         self::assertKeys($payload, ['matchingRunId']);
         $matchingRunId = self::requiredString($payload, 'matchingRunId');
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
-        if ($replay = $this->idempotentReplay($issuer, $subject, 'negotiations.start', $idempotencyKey, $payload)) return $replay;
         $matching = $this->lifecycle->loadMatchingRun($matchingRunId);
         $role = $this->lifecycle->loadRoleAssignment((string) ($matching->inputRefs['roleAssignmentId'] ?? ''));
         $requirementsRef = $matching->inputRefs['requirementProfile'] ?? [];
@@ -535,6 +534,7 @@ SQL);
             (int) ($requirementsRef['version'] ?? 0),
         );
         $membership = $this->assertProjectPrincipal($issuer, $subject, $role);
+        if ($replay = $this->idempotentReplay($issuer, $subject, 'negotiations.start', $idempotencyKey, $payload)) return $replay;
         $sessionId = 'negotiation-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
 
         try {
@@ -563,13 +563,13 @@ SQL);
     ): array {
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
         $operation = 'negotiations.' . $route;
-        if ($replay = $this->idempotentReplay($issuer, $subject, $operation, $idempotencyKey, $payload)) return $replay;
         // Domain event keys are scoped by verified participant and operation as
         // well as the caller's opaque key; the same key may be used by both sides.
         $engineIdempotencyKey = hash('sha256', $issuer . "\0" . $subject . "\0" . $route . "\0" . $idempotencyKey);
         $sessionId = self::requiredString($payload, 'sessionId');
         $session = $this->lifecycle->loadNegotiationSession($sessionId);
         $membership = $this->sessionMembership($issuer, $subject, $session);
+        if ($replay = $this->idempotentReplay($issuer, $subject, $operation, $idempotencyKey, $payload)) return $replay;
         $actorId = $membership->actorId;
         $principalId = $membership->principalId;
         $before = $session->replay()->sessionRevision;
@@ -653,10 +653,10 @@ SQL);
     {
         self::assertKeys($payload, ['sessionId','draftId','draftVersion']);
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
-        if ($replay = $this->idempotentReplay($issuer, $subject, 'drafts.compose', $idempotencyKey, $payload)) return $replay;
         $sessionId = self::requiredString($payload, 'sessionId');
         $session = $this->lifecycle->loadNegotiationSession($sessionId);
         $this->sessionMembership($issuer, $subject, $session);
+        if ($replay = $this->idempotentReplay($issuer, $subject, 'drafts.compose', $idempotencyKey, $payload)) return $replay;
         $draftId = self::requiredString($payload, 'draftId');
         $version = self::requiredInt($payload, 'draftVersion');
         if ($version < 1 || trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
