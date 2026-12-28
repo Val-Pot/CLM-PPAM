@@ -1,0 +1,439 @@
+<?php
+declare(strict_types=1);
+
+namespace PPAM;
+
+use PDO;
+use DateTimeImmutable;
+use DateTimeZone;
+
+/**
+ * PPAM-owned binding of a verified external identity to a PPAM actor.
+ * Provisioning is an operator action; there is deliberately no HTTP write route.
+ */
+final readonly class PPAMActorMembership
+{
+    public function __construct(
+        public string $actorId,
+        public string $principalId,
+        public string $projectId,
+        public string $membershipRole,
+    ) {}
+}
+
+final class SqliteIdentityRepository
+{
+    public function __construct(private readonly PDO $pdo)
+    {
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
+            throw new DomainException('PPAM identity repository requires SQLite.');
+        }
+        $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $pdo->exec('PRAGMA foreign_keys = ON');
+        $pdo->exec('PRAGMA busy_timeout = 5000');
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS ppam_identity_bindings (
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('ACTIVE','DISABLED')),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(issuer, subject)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ppam_identity_binding_actor_unique
+ON ppam_identity_bindings(issuer, actor_id) WHERE status = 'ACTIVE';
+CREATE TABLE IF NOT EXISTS ppam_project_memberships (
+    project_id TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    principal_id TEXT NOT NULL,
+    membership_role TEXT NOT NULL CHECK(membership_role IN ('PROJECT_PRINCIPAL','PARTICIPANT')),
+    status TEXT NOT NULL CHECK(status IN ('ACTIVE','DISABLED')),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(project_id, actor_id, principal_id)
+);
+CREATE INDEX IF NOT EXISTS ppam_project_membership_lookup
+ON ppam_project_memberships(project_id, actor_id, status);
+CREATE TRIGGER IF NOT EXISTS ppam_identity_bindings_no_update
+BEFORE UPDATE ON ppam_identity_bindings
+BEGIN SELECT RAISE(ABORT, 'identity bindings are immutable; append a new lifecycle record'); END;
+CREATE TRIGGER IF NOT EXISTS ppam_identity_bindings_no_delete
+BEFORE DELETE ON ppam_identity_bindings
+BEGIN SELECT RAISE(ABORT, 'identity bindings are immutable'); END;
+SQL);
+    }
+
+    /** Operator-only provisioning API. Never expose this method through HTTP. */
+    public function bind(string $issuer, string $subject, string $actorId, string $recordedAt): void
+    {
+        if (trim($issuer) === '' || trim($subject) === '' || trim($actorId) === '') {
+            throw new DomainException('Invalid PPAM identity binding.');
+        }
+        new DateTimeImmutable($recordedAt);
+        $q = $this->pdo->prepare('SELECT actor_id FROM ppam_identity_bindings WHERE issuer=? AND subject=?');
+        $q->execute([$issuer, $subject]);
+        $existing = $q->fetchColumn();
+        if (is_string($existing)) {
+            if (!hash_equals($existing, $actorId)) throw new DomainException('Identity binding conflict.');
+            return;
+        }
+        $this->pdo->prepare("INSERT INTO ppam_identity_bindings(issuer,subject,actor_id,status,created_at) VALUES(?,?,?,'ACTIVE',?)")
+            ->execute([$issuer, $subject, $actorId, $recordedAt]);
+    }
+
+    /** Operator-only provisioning API. A principal is scoped to one project membership. */
+    public function grantMembership(
+        string $projectId,
+        string $actorId,
+        string $principalId,
+        string $membershipRole,
+        string $recordedAt,
+    ): void {
+        if ($projectId === '' || $actorId === '' || $principalId === ''
+            || !in_array($membershipRole, ['PROJECT_PRINCIPAL', 'PARTICIPANT'], true)) {
+            throw new DomainException('Invalid PPAM project membership.');
+        }
+        new DateTimeImmutable($recordedAt);
+        $this->pdo->prepare("INSERT INTO ppam_project_memberships(project_id,actor_id,principal_id,membership_role,status,created_at) VALUES(?,?,?,?, 'ACTIVE',?)")
+            ->execute([$projectId, $actorId, $principalId, $membershipRole, $recordedAt]);
+    }
+
+    public function resolveMembership(string $issuer, string $subject, string $projectId): PPAMActorMembership
+    {
+        $q = $this->pdo->prepare(<<<'SQL'
+SELECT b.actor_id, m.principal_id, m.project_id, m.membership_role
+FROM ppam_identity_bindings b
+JOIN ppam_project_memberships m ON m.actor_id=b.actor_id
+WHERE b.issuer=? AND b.subject=? AND b.status='ACTIVE'
+  AND m.project_id=? AND m.status='ACTIVE'
+ORDER BY m.principal_id, m.membership_role
+SQL);
+        $q->execute([$issuer, $subject, $projectId]);
+        $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+        if (count($rows) !== 1) throw new DomainException('PPAM_IDENTITY_NOT_MAPPED');
+        $row = $rows[0];
+        return new PPAMActorMembership(
+            (string) $row['actor_id'],
+            (string) $row['principal_id'],
+            (string) $row['project_id'],
+            (string) $row['membership_role'],
+        );
+    }
+}
+
+/**
+ * Application boundary: accepts verified issuer/subject only from the
+ * authenticated CLM service adapter, resolves all domain snapshots in PPAM,
+ * and persists the real matching→negotiation→draft lifecycle.
+ */
+final class PPAMApplicationService
+{
+    private readonly NegotiationEngine $negotiation;
+
+    public function __construct(
+        private readonly PDO $pdo,
+        private readonly SqliteLifecycleRepository $lifecycle,
+        private readonly SqliteDisclosureGrantRepository $disclosures,
+        private readonly SqliteIdentityRepository $identities,
+    ) {
+        $this->negotiation = new NegotiationEngine(
+            new SystemNegotiationClock(),
+            new SqliteNegotiationDisclosureGuard($disclosures),
+        );
+    }
+
+    private function now(): string
+    {
+        return (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.u\Z');
+    }
+
+    private function profileSnapshotsFor(RoleAssignment $role): array
+    {
+        $q = $this->pdo->query('SELECT payload_json FROM ppam_profile_snapshots');
+        $latest = [];
+        foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $json) {
+            $profile = LifecycleJsonCodec::profileSnapshot((string) $json);
+            $expectedContext = match ($profile->contextType) {
+                ContextType::ROLE => $role->roleAssignmentId,
+                ContextType::PROJECT => $role->projectId,
+                ContextType::PARTICIPANT => $role->participantId,
+            };
+            if ($profile->participantId !== $role->participantId || $profile->contextId !== $expectedContext) continue;
+            $key = $profile->contextType->value;
+            if (!isset($latest[$key]) || $profile->version > $latest[$key]->version) $latest[$key] = $profile;
+        }
+        ksort($latest);
+        return array_values($latest);
+    }
+
+    private function assertProjectPrincipal(string $issuer, string $subject, RoleAssignment $role): PPAMActorMembership
+    {
+        $membership = $this->identities->resolveMembership($issuer, $subject, $role->projectId);
+        if ($membership->membershipRole !== 'PROJECT_PRINCIPAL'
+            || $membership->principalId === $role->participantId) {
+            throw new DomainException('FORBIDDEN');
+        }
+        return $membership;
+    }
+
+    private function sessionMembership(string $issuer, string $subject, NegotiationSession $session): PPAMActorMembership
+    {
+        $membership = $this->identities->resolveMembership($issuer, $subject, $session->projectId);
+        $isProjectPrincipal = $membership->membershipRole === 'PROJECT_PRINCIPAL'
+            && $membership->principalId === $session->projectPrincipalId;
+        $isCandidate = $membership->membershipRole === 'PARTICIPANT'
+            && $membership->principalId === $session->candidatePrincipalId;
+        if (!$isProjectPrincipal && !$isCandidate) throw new DomainException('FORBIDDEN');
+        return $membership;
+    }
+
+    public function createMatchingRun(string $issuer, string $subject, array $payload, string $idempotencyKey): array
+    {
+        self::assertKeys($payload, ['roleAssignmentId', 'requirementProfileId', 'requirementProfileVersion', 'evaluationInstant']);
+        $roleId = self::requiredString($payload, 'roleAssignmentId');
+        $requirementId = self::requiredString($payload, 'requirementProfileId');
+        $requirementVersion = self::requiredInt($payload, 'requirementProfileVersion');
+        $evaluationInstant = self::requiredString($payload, 'evaluationInstant');
+        new DateTimeImmutable($evaluationInstant);
+        if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
+
+        $role = $this->lifecycle->loadRoleAssignment($roleId);
+        $this->assertProjectPrincipal($issuer, $subject, $role);
+        $requirements = $this->lifecycle->loadRequirementProfile($requirementId, $requirementVersion);
+        $profiles = $this->profileSnapshotsFor($role);
+        $createdAt = $this->now();
+        $runId = 'matching-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
+
+        try {
+            $existing = $this->lifecycle->loadMatchingRun($runId);
+            if ($existing->evaluationInstant !== (new DateTimeImmutable($evaluationInstant))->format('Y-m-d\TH:i:s.uP')
+                && (new DateTimeImmutable($existing->evaluationInstant))->format('U.u') !== (new DateTimeImmutable($evaluationInstant))->format('U.u')) {
+                throw new DomainException('IDEMPOTENCY_CONFLICT');
+            }
+            if (($existing->inputRefs['roleAssignmentId'] ?? null) !== $roleId
+                || ($existing->inputRefs['requirementProfile']['id'] ?? null) !== $requirementId
+                || ($existing->inputRefs['requirementProfile']['version'] ?? null) !== $requirementVersion) {
+                throw new DomainException('IDEMPOTENCY_CONFLICT');
+            }
+            return $this->matchingSummary($existing);
+        } catch (DomainException $e) {
+            if ($e->getMessage() !== 'MatchingRun not found.') throw $e;
+        }
+
+        $propertyIds = array_map(
+            static fn(RequirementProperty $property): string => $property->definition->propertyId,
+            $requirements->properties,
+        );
+        $resolved = (new DisclosureResolver($this->disclosures))->resolve(
+            $role, $profiles, $propertyIds, $evaluationInstant, $createdAt,
+        );
+        $matching = (new MatchingEngine())->match(new MatchingInput(
+            $runId, $createdAt, $evaluationInstant, $requirements, $role,
+            $resolved['projection'], $resolved['disclosureSnapshot'], [],
+        ));
+        $this->lifecycle->saveMatchingRun($matching);
+        return $this->matchingSummary($matching);
+    }
+
+    private function matchingSummary(MatchingResult $matching): array
+    {
+        return [
+            'runId' => $matching->runId,
+            'createdAt' => $matching->createdAt,
+            'evaluationInstant' => $matching->evaluationInstant,
+            'inputSnapshotHash' => $matching->inputSnapshotHash,
+            'eligibility' => $matching->eligibility->value,
+            'agreementReadiness' => $matching->agreementReadiness->value,
+            'participantId' => $matching->inputRefs['participantId'] ?? null,
+            'roleAssignmentId' => $matching->inputRefs['roleAssignmentId'] ?? null,
+            'requirementProfile' => $matching->inputRefs['requirementProfile'] ?? null,
+            'properties' => $matching->properties,
+        ];
+    }
+
+    public function getMatchingRun(string $issuer, string $subject, string $runId): array
+    {
+        $matching = $this->lifecycle->loadMatchingRun($runId);
+        $roleId = $matching->inputRefs['roleAssignmentId'] ?? '';
+        $role = $this->lifecycle->loadRoleAssignment((string) $roleId);
+        $this->identities->resolveMembership($issuer, $subject, $role->projectId);
+        return $this->matchingSummary($matching);
+    }
+
+    public function startNegotiation(string $issuer, string $subject, array $payload, string $idempotencyKey): array
+    {
+        self::assertKeys($payload, ['matchingRunId']);
+        $matchingRunId = self::requiredString($payload, 'matchingRunId');
+        if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
+        $matching = $this->lifecycle->loadMatchingRun($matchingRunId);
+        $role = $this->lifecycle->loadRoleAssignment((string) ($matching->inputRefs['roleAssignmentId'] ?? ''));
+        $requirementsRef = $matching->inputRefs['requirementProfile'] ?? [];
+        $requirements = $this->lifecycle->loadRequirementProfile(
+            (string) ($requirementsRef['id'] ?? ''),
+            (int) ($requirementsRef['version'] ?? 0),
+        );
+        $membership = $this->assertProjectPrincipal($issuer, $subject, $role);
+        $sessionId = 'negotiation-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
+
+        try {
+            $existing = $this->lifecycle->loadNegotiationSession($sessionId);
+            if ($existing->matchingRunId !== $matchingRunId
+                || $existing->projectPrincipalId !== $membership->principalId) {
+                throw new DomainException('IDEMPOTENCY_CONFLICT');
+            }
+            return $this->sessionSummary($existing);
+        } catch (DomainException $e) {
+            if ($e->getMessage() !== 'Negotiation session not found.') throw $e;
+        }
+
+        $session = $this->lifecycle->startAndPersistSession(
+            $this->negotiation, $sessionId, $membership->principalId, $role, $requirements, $matching,
+        );
+        return $this->sessionSummary($session);
+    }
+
+    public function negotiationCommand(
+        string $issuer,
+        string $subject,
+        string $route,
+        array $payload,
+        string $idempotencyKey,
+    ): array {
+        $sessionId = self::requiredString($payload, 'sessionId');
+        $session = $this->lifecycle->loadNegotiationSession($sessionId);
+        $membership = $this->sessionMembership($issuer, $subject, $session);
+        $actorId = $membership->actorId;
+        $principalId = $membership->principalId;
+        $before = $session->replay()->sessionRevision;
+        $expectedSession = $payload['expectedSessionRevision'] ?? null;
+        $expectedProperty = $payload['expectedPropertyRevision'] ?? null;
+        $propertyId = $payload['propertyId'] ?? null;
+
+        $next = match ($route) {
+            'propose' => (function () use ($payload, $session, $actorId, $principalId, $expectedProperty, $propertyId, $idempotencyKey) {
+                self::assertKeys($payload, ['sessionId','propertyId','value','expectedPropertyRevision']);
+                return $this->negotiation->propose($session, self::stringValue($propertyId), $payload['value'] ?? null, $actorId, $principalId, self::intValue($expectedProperty), $idempotencyKey);
+            })(),
+            'counterpropose' => (function () use ($payload, $session, $actorId, $principalId, $expectedProperty, $propertyId, $idempotencyKey) {
+                self::assertKeys($payload, ['sessionId','propertyId','value','expectedPropertyRevision']);
+                return $this->negotiation->counterPropose($session, self::stringValue($propertyId), $payload['value'] ?? null, $actorId, $principalId, self::intValue($expectedProperty), $idempotencyKey);
+            })(),
+            'accept' => (function () use ($payload, $session, $actorId, $principalId, $expectedProperty, $propertyId, $idempotencyKey) {
+                self::assertKeys($payload, ['sessionId','propertyId','proposalRevision','expectedPropertyRevision']);
+                return $this->negotiation->accept($session, self::stringValue($propertyId), self::requiredInt($payload, 'proposalRevision'), $actorId, $principalId, self::intValue($expectedProperty), $idempotencyKey);
+            })(),
+            'reject' => (function () use ($payload, $session, $actorId, $principalId, $expectedProperty, $propertyId, $idempotencyKey) {
+                self::assertKeys($payload, ['sessionId','propertyId','reason','expectedPropertyRevision']);
+                return $this->negotiation->reject($session, self::stringValue($propertyId), self::requiredString($payload, 'reason'), $actorId, $principalId, self::intValue($expectedProperty), $idempotencyKey);
+            })(),
+            'withdraw' => (function () use ($payload, $session, $actorId, $principalId, $expectedProperty, $propertyId, $idempotencyKey) {
+                self::assertKeys($payload, ['sessionId','propertyId','expectedPropertyRevision']);
+                return $this->negotiation->withdraw($session, self::stringValue($propertyId), $actorId, $principalId, self::intValue($expectedProperty), $idempotencyKey);
+            })(),
+            'complete' => (function () use ($payload, $session, $actorId, $principalId, $expectedSession, $idempotencyKey) {
+                self::assertKeys($payload, ['sessionId','expectedSessionRevision']);
+                return $this->negotiation->complete($session, $actorId, $principalId, self::intValue($expectedSession), $idempotencyKey);
+            })(),
+            default => throw new DomainException('NOT_FOUND'),
+        };
+
+        $this->lifecycle->appendNegotiationSession($next, $before);
+        return $this->sessionSummary($this->lifecycle->loadNegotiationSession($sessionId));
+    }
+
+    public function getNegotiation(string $issuer, string $subject, string $sessionId): array
+    {
+        $session = $this->lifecycle->loadNegotiationSession($sessionId);
+        $this->sessionMembership($issuer, $subject, $session);
+        return $this->sessionSummary($session);
+    }
+
+    private function sessionSummary(NegotiationSession $session): array
+    {
+        $replay = $session->replay();
+        $properties = [];
+        foreach ($replay->properties as $id => $state) {
+            $properties[$id] = [
+                'status' => $state->status->value,
+                'revision' => $state->revision,
+                'activeProposalRevision' => $state->activeProposalRevision,
+                'agreedProposalRevision' => $state->agreedProposalRevision,
+            ];
+        }
+        ksort($properties);
+        return [
+            'sessionId' => $session->sessionId,
+            'status' => $replay->sessionStatus->value,
+            'revision' => $replay->sessionRevision,
+            'eventCount' => count($session->events),
+            'matchingRunId' => $session->matchingRunId,
+            'projectPrincipalId' => $session->projectPrincipalId,
+            'candidatePrincipalId' => $session->candidatePrincipalId,
+            'startupWarnings' => $session->startupWarnings(),
+            'properties' => $properties,
+        ];
+    }
+
+    public function composeDraft(string $issuer, string $subject, array $payload, string $idempotencyKey): array
+    {
+        self::assertKeys($payload, ['sessionId','draftId','draftVersion']);
+        $sessionId = self::requiredString($payload, 'sessionId');
+        $session = $this->lifecycle->loadNegotiationSession($sessionId);
+        $this->sessionMembership($issuer, $subject, $session);
+        $draftId = self::requiredString($payload, 'draftId');
+        $version = self::requiredInt($payload, 'draftVersion');
+        if ($version < 1 || trim($idempotencyKey) === '') throw new DomainException('INVALID_REQUEST');
+        $snapshot = new DraftInclusionSnapshot(
+            'inclusion-' . substr(hash('sha256', $sessionId . ':' . $version), 0, 24),
+            $sessionId,
+            $version,
+            [],
+        );
+        $draft = (new AgreementDraftComposer())->compose(
+            $draftId, $version, $session, $snapshot,
+            new CompositionRuleSet(getenv('PPAM_COMPOSITION_RULESET') ?: 'PPAM-COMPOSITION-1', 1),
+        );
+        $this->lifecycle->saveDraft($draft);
+        return $draft->jsonSerialize();
+    }
+
+    public function getDraft(string $issuer, string $subject, string $draftId, int $version): array
+    {
+        $draft = $this->lifecycle->loadDraft($draftId, $version);
+        $session = $this->lifecycle->loadNegotiationSession((string) ($draft['sessionId'] ?? ''));
+        $this->sessionMembership($issuer, $subject, $session);
+        return $draft;
+    }
+
+    private static function assertKeys(array $payload, array $allowed): void
+    {
+        if (array_is_list($payload) || array_diff(array_keys($payload), $allowed) !== []) {
+            throw new DomainException('INVALID_REQUEST');
+        }
+    }
+
+    private static function requiredString(array $payload, string $key): string
+    {
+        $value = $payload[$key] ?? null;
+        if (!is_string($value) || trim($value) === '') throw new DomainException('INVALID_REQUEST');
+        return $value;
+    }
+
+    private static function requiredInt(array $payload, string $key): int
+    {
+        $value = $payload[$key] ?? null;
+        if (!is_int($value)) throw new DomainException('INVALID_REQUEST');
+        return $value;
+    }
+
+    private static function stringValue(mixed $value): string
+    {
+        if (!is_string($value) || trim($value) === '') throw new DomainException('INVALID_REQUEST');
+        return $value;
+    }
+
+    private static function intValue(mixed $value): int
+    {
+        if (!is_int($value)) throw new DomainException('INVALID_REQUEST');
+        return $value;
+    }
+}
