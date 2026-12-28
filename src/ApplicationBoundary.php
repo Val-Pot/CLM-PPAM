@@ -161,7 +161,44 @@ CREATE TABLE IF NOT EXISTS ppam_matching_batches (
     result_json TEXT,
     UNIQUE(issuer, subject, idempotency_key)
 );
+CREATE TABLE IF NOT EXISTS ppam_application_idempotency (
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    input_hash TEXT NOT NULL,
+    response_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(issuer, subject, operation, idempotency_key)
+);
 SQL);
+    }
+
+    private function idempotentReplay(string $issuer, string $subject, string $operation, string $key, array $payload): ?array
+    {
+        $q = $this->pdo->prepare('SELECT input_hash,response_json FROM ppam_application_idempotency WHERE issuer=? AND subject=? AND operation=? AND idempotency_key=?');
+        $q->execute([$issuer, $subject, $operation, $key]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) return null;
+        if (!hash_equals((string) $row['input_hash'], CanonicalJson::hash($payload))) throw new DomainException('IDEMPOTENCY_CONFLICT');
+        $response = json_decode((string) $row['response_json'], true, 128, JSON_THROW_ON_ERROR);
+        if (!is_array($response)) throw new RuntimeException('Persisted idempotency response is invalid.');
+        return $response;
+    }
+
+    private function rememberIdempotentResponse(string $issuer, string $subject, string $operation, string $key, array $payload, array $response): array
+    {
+        $inputHash = CanonicalJson::hash($payload);
+        $json = json_encode($response, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $q = $this->pdo->prepare('INSERT OR IGNORE INTO ppam_application_idempotency(issuer,subject,operation,idempotency_key,input_hash,response_json,created_at) VALUES(?,?,?,?,?,?,?)');
+        $q->execute([$issuer, $subject, $operation, $key, $inputHash, $json, $this->now()]);
+        $stored = $this->pdo->prepare('SELECT input_hash,response_json FROM ppam_application_idempotency WHERE issuer=? AND subject=? AND operation=? AND idempotency_key=?');
+        $stored->execute([$issuer, $subject, $operation, $key]);
+        $row = $stored->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row) || !hash_equals((string) $row['input_hash'], $inputHash)) throw new DomainException('IDEMPOTENCY_CONFLICT');
+        $decoded = json_decode((string) $row['response_json'], true, 128, JSON_THROW_ON_ERROR);
+        if (!is_array($decoded)) throw new RuntimeException('Persisted idempotency response is invalid.');
+        return $decoded;
     }
 
     private function now(): string
@@ -489,6 +526,7 @@ SQL);
         self::assertKeys($payload, ['matchingRunId']);
         $matchingRunId = self::requiredString($payload, 'matchingRunId');
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
+        if ($replay = $this->idempotentReplay($issuer, $subject, 'negotiations.start', $idempotencyKey, $payload)) return $replay;
         $matching = $this->lifecycle->loadMatchingRun($matchingRunId);
         $role = $this->lifecycle->loadRoleAssignment((string) ($matching->inputRefs['roleAssignmentId'] ?? ''));
         $requirementsRef = $matching->inputRefs['requirementProfile'] ?? [];
@@ -505,7 +543,7 @@ SQL);
                 || $existing->projectPrincipalId !== $membership->principalId) {
                 throw new DomainException('IDEMPOTENCY_CONFLICT');
             }
-            return $this->sessionSummary($existing);
+            return $this->rememberIdempotentResponse($issuer, $subject, 'negotiations.start', $idempotencyKey, $payload, $this->sessionSummary($existing));
         } catch (DomainException $e) {
             if ($e->getMessage() !== 'Negotiation session not found.') throw $e;
         }
@@ -513,7 +551,7 @@ SQL);
         $session = $this->lifecycle->startAndPersistSession(
             $this->negotiation, $sessionId, $membership->principalId, $role, $requirements, $matching,
         );
-        return $this->sessionSummary($session);
+        return $this->rememberIdempotentResponse($issuer, $subject, 'negotiations.start', $idempotencyKey, $payload, $this->sessionSummary($session));
     }
 
     public function negotiationCommand(
@@ -523,6 +561,9 @@ SQL);
         array $payload,
         string $idempotencyKey,
     ): array {
+        if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
+        $operation = 'negotiations.' . $route;
+        if ($replay = $this->idempotentReplay($issuer, $subject, $operation, $idempotencyKey, $payload)) return $replay;
         $sessionId = self::requiredString($payload, 'sessionId');
         $session = $this->lifecycle->loadNegotiationSession($sessionId);
         $membership = $this->sessionMembership($issuer, $subject, $session);
@@ -566,7 +607,7 @@ SQL);
         } elseif (count($next->events) !== $before) {
             throw new DomainException('STATE_CONFLICT');
         }
-        return $this->sessionSummary($this->lifecycle->loadNegotiationSession($sessionId));
+        return $this->rememberIdempotentResponse($issuer, $subject, $operation, $idempotencyKey, $payload, $this->sessionSummary($this->lifecycle->loadNegotiationSession($sessionId)));
     }
 
     public function getNegotiation(string $issuer, string $subject, string $sessionId): array
@@ -585,6 +626,9 @@ SQL);
                 'status' => $state->status->value,
                 'revision' => $state->revision,
                 'activeProposalRevision' => $state->activeProposalRevision,
+                'activeProposalSequence' => $state->activeProposalSequence,
+                'activeProposerPrincipalId' => $state->activeProposerPrincipalId,
+                'activeValue' => $state->activeValue,
                 'agreedProposalRevision' => $state->agreedProposalRevision,
             ];
         }
@@ -605,6 +649,8 @@ SQL);
     public function composeDraft(string $issuer, string $subject, array $payload, string $idempotencyKey): array
     {
         self::assertKeys($payload, ['sessionId','draftId','draftVersion']);
+        if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
+        if ($replay = $this->idempotentReplay($issuer, $subject, 'drafts.compose', $idempotencyKey, $payload)) return $replay;
         $sessionId = self::requiredString($payload, 'sessionId');
         $session = $this->lifecycle->loadNegotiationSession($sessionId);
         $this->sessionMembership($issuer, $subject, $session);
@@ -622,7 +668,7 @@ SQL);
             new CompositionRuleSet(getenv('PPAM_COMPOSITION_RULESET') ?: 'PPAM-COMPOSITION-1', 1),
         );
         $this->lifecycle->saveDraft($draft);
-        return $draft->jsonSerialize();
+        return $this->rememberIdempotentResponse($issuer, $subject, 'drafts.compose', $idempotencyKey, $payload, $draft->jsonSerialize());
     }
 
     public function getDraft(string $issuer, string $subject, string $draftId, int $version): array
