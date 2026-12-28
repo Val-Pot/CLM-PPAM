@@ -37,12 +37,13 @@ $role = new RoleAssignment('role-assignment-1', 'project-1', 'participant-1', 'r
 $repository->appendRevision(grant('grant-valid', 1, ['prop-visible', 'prop-negotiation']), '2026-01-01T00:00:01Z');
 $repository->appendRevision(grant('grant-expired', 1, ['prop-expired'], [DisclosurePurpose::MATCHING], null, '2026-12-20T11:00:00Z'), '2026-01-01T00:00:01Z');
 $repository->appendRevision(grant('grant-wrong-role', 1, ['prop-wrong-role'], [DisclosurePurpose::MATCHING], 'another-role'), '2026-01-01T00:00:01Z');
+$repository->appendRevision(grant('grant-role-scoped', 1, ['prop-role-scoped'], [DisclosurePurpose::MATCHING], 'role-assignment-1'), '2026-01-01T00:00:01Z');
 $repository->appendRevision(grant('grant-negotiation-only', 1, ['prop-negotiation-only'], [DisclosurePurpose::NEGOTIATION]), '2026-01-01T00:00:01Z');
 $repository->appendRevision(grant('grant-revoked', 1, ['prop-revoked']), '2026-01-01T00:00:01Z');
 $repository->revoke('grant-revoked', 1, '2026-12-20T13:00:00Z', 'participant-1');
 
 $snapshot = $repository->snapshotFor($role);
-expect(count($snapshot->grants) === 5, 'Snapshot must include the latest scoped grant revisions, including expired and revoked grants for audit.');
+expect(count($snapshot->grants) === 6, 'Snapshot must include the latest scoped grant revisions, including expired and revoked grants for audit.');
 $byId = [];
 foreach ($snapshot->grants as $item) $byId[$item->grantId] = $item;
 expect($byId['grant-revoked']->revokedAt === '2026-12-20T13:00:00Z', 'Revocation timestamp must be read from append-only revocation history.');
@@ -50,6 +51,9 @@ expect($byId['grant-valid']->permits($role, 'prop-visible', '2026-12-20T12:00:00
 expect(!$byId['grant-valid']->permits($role, 'prop-not-listed', '2026-12-20T12:00:00Z', '2026-12-20T12:30:00Z'), 'Property scope must be enforced.');
 expect(!$byId['grant-expired']->permits($role, 'prop-expired', '2026-12-20T12:00:00Z', '2026-12-20T12:30:00Z'), 'Expired disclosure must be denied.');
 expect(!$byId['grant-wrong-role']->permits($role, 'prop-wrong-role', '2026-12-20T12:00:00Z', '2026-12-20T12:30:00Z'), 'Wrong-role disclosure must be denied.');
+expect($byId['grant-role-scoped']->permits($role, 'prop-role-scoped', '2026-12-20T12:00:00Z', '2026-12-20T12:30:00Z'), 'An exact role-scoped disclosure must be permitted.');
+expect(count($repository->snapshotFor(new RoleAssignment('other-project-role', 'project-2', 'participant-1', 'role-template-1', 1))->grants) === 0, 'A different project must not read this participant-project grant history.');
+expect(count($repository->snapshotFor(new RoleAssignment('other-participant-role', 'project-1', 'participant-2', 'role-template-1', 1))->grants) === 0, 'A different participant must not read this participant-project grant history.');
 expect(!$byId['grant-negotiation-only']->permits($role, 'prop-negotiation-only', '2026-12-20T12:00:00Z', '2026-12-20T12:30:00Z'), 'Negotiation-only disclosure must not authorize matching.');
 expect($byId['grant-revoked']->permits($role, 'prop-revoked', '2026-12-20T12:00:00Z', '2026-12-20T12:30:00Z'), 'A run created before revocation must remain reproducible.');
 expect(!$byId['grant-revoked']->permits($role, 'prop-revoked', '2026-12-20T12:00:00Z', '2026-12-20T13:30:00Z'), 'A run created after revocation must be denied.');
@@ -82,6 +86,7 @@ $next = $repository->snapshotFor($role);
 $latest = array_values(array_filter($next->grants, static fn(DisclosureGrant $g): bool => $g->grantId === 'grant-valid'))[0] ?? null;
 expect($latest instanceof DisclosureGrant && $latest->revision === 2, 'Future snapshots must pin the latest immutable grant revision.');
 expect(!$latest->permits($role, 'prop-hidden', '2026-12-20T12:00:00Z', '2026-12-20T14:30:00Z'), 'A new grant revision must not inherit properties omitted from its scope.');
+expectDomain(fn() => $repository->revoke('grant-valid', 1, '2026-12-20T14:30:00Z', 'participant-1'), 'A superseded grant revision cannot be revoked as current consent.');
 
 echo "PASS PPAM durable disclosure grant persistence and server-side projection\n";
 echo "PASS scope, purpose, role, expiry, revocation, historical replay, immutability and revision lifecycle\n";
