@@ -279,7 +279,7 @@ final class AgreementDraftComposer
                         $decision->principalId,
                         NegotiationAction::DRAFT_SCOPE,
                         $decision->propertyId,
-                        new \\DateTimeImmutable($decision->decidedAt),
+                        new \DateTimeImmutable($decision->decidedAt),
                     ) && hash_equals($grant->authorityReference, (string) $decision->authorityReference)) {
                         $authorized = true;
                         break;
