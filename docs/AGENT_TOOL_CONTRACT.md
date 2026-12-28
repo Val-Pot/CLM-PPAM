@@ -54,8 +54,6 @@ Starts a session from a trusted, immutable MatchingResult, RoleAssignment, and R
 Arguments:
 - `sessionId: string`
 
-The project principal is resolved by the trusted application/test fixture; the agent does not submit a principal identity.
-
 The candidate principal is taken from the pinned RoleAssignment, not from agent input. The project principal is resolved by the trusted application boundary; it is not a command argument.
 
 ### `ppam.negotiation.propose`
