@@ -151,7 +151,7 @@ check('P2 SET proposal order survives SQLite reload', function () {
     $matching = (new MatchingEngine())->match(new MatchingInput('match-set', NOW, NOW, $requirements, $role,
         $resolved['projection'], $resolved['disclosureSnapshot'], []));
     $store->saveMatchingRun($matching);
-    $engine = new NegotiationEngine(new FixedNegotiationClock(new \\DateTimeImmutable(NOW)),
+    $engine = new NegotiationEngine(new FixedNegotiationClock(new \DateTimeImmutable(NOW)),
         new SqliteNegotiationDisclosureGuard($grants));
     $session = $store->startAndPersistSession($engine, 'session-set', 'owner', $role, $requirements, $matching);
     $session = $store->appendNegotiationSession($engine->propose($session, 'languages', ['EN','RU'],
