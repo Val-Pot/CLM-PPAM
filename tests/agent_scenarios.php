@@ -26,6 +26,11 @@ use PPAM\RequirementProfile;
 use PPAM\RequirementProperty;
 use PPAM\RoleAssignment;
 
+final class TestAgentNegotiationDisclosureGuard implements NegotiationDisclosureGuard
+{
+    public function assertCanStart(PPAM\\MatchingResult $matchingResult, PPAM\\RoleAssignment $roleAssignment, PPAM\\RequirementProfile $requirements, DateTimeImmutable $at): void {}
+}
+
 function agentScenarioAssert(bool $condition, string $message): void
 {
     if (!$condition) throw new RuntimeException($message);
@@ -94,7 +99,7 @@ final class AgentScenarioHarness
         private readonly MatchingResult $matching,
     ) {
         $clock = new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z'));
-        $this->negotiation = new NegotiationEngine($clock);
+        $this->negotiation = new NegotiationEngine($clock, new TestAgentNegotiationDisclosureGuard());
         $this->composer = new AgreementDraftComposer();
         $this->rules = new CompositionRuleSet('AGENT-COMPOSITION', 1);
     }
