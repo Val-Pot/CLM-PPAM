@@ -131,9 +131,9 @@ final class AgentScenarioHarness
 
     private function start(array $a): array
     {
-        $this->keys($a, ['sessionId', 'projectPrincipalId']);
+        $this->keys($a, ['sessionId']);
         if ($this->session !== null) throw new DomainException('SESSION_ALREADY_STARTED');
-        $this->session = $this->negotiation->startSession($a['sessionId'], $a['projectPrincipalId'], $this->role, $this->requirements, $this->matching);
+        $this->session = $this->negotiation->startSession($a['sessionId'], 'agent-project-principal', $this->role, $this->requirements, $this->matching);
         return $this->sessionSummary();
     }
 
@@ -214,20 +214,10 @@ final class AgentScenarioHarness
         foreach ($required as $key) {
             if (!array_key_exists($key, $arguments)) throw new DomainException('MISSING_ARGUMENT:' . $key);
         }
-        $allowed = match (true) {
-            $required === ['sessionId', 'projectPrincipalId'] => $required,
-            $required === ['propertyId', 'value', 'actorId', 'principalId', 'expectedPropertyRevision', 'idempotencyKey'] => $required,
-            $required === ['propertyId', 'proposalRevision', 'actorId', 'principalId', 'expectedPropertyRevision', 'idempotencyKey'] => $required,
-            $required === ['actorId', 'principalId', 'expectedSessionRevision', 'idempotencyKey'] => $required,
-            default => $required,
-        };
         foreach (array_keys($arguments) as $key) {
-            if (!in_array($key, $allowed, true) && !in_array($key, ['draftId', 'draftVersion'], true)) {
-                throw new DomainException('UNKNOWN_ARGUMENT:' . $key);
-            }
+            if (!in_array($key, $required, true)) throw new DomainException('UNKNOWN_ARGUMENT:' . $key);
         }
-    }
-}
+    }}
 
 function agentToolAssert(array $response, bool $ok, string $message): void
 {
@@ -238,7 +228,7 @@ $tests = [];
 $tests['P5-AGT-001 agent can complete a pinned negotiation and compose a complete draft'] = static function (): void {
     [$role, $requirements, $matching] = agentScenarioFixture();
     $h = new AgentScenarioHarness($role, $requirements, $matching);
-    agentToolAssert($h->invoke('ppam.negotiation.start', ['sessionId' => 'agent-session-1', 'projectPrincipalId' => 'agent-project-principal']), true, 'start');
+    agentToolAssert($h->invoke('ppam.negotiation.start', ['sessionId' => 'agent-session-1']), true, 'start');
     agentToolAssert($h->invoke('ppam.negotiation.propose', [
         'propertyId' => 'p-rate', 'value' => 30, 'actorId' => 'agent-candidate', 'principalId' => 'agent-candidate',
         'expectedPropertyRevision' => 0, 'idempotencyKey' => 'agent-rate-propose',
@@ -271,7 +261,7 @@ $tests['P5-AGT-001 agent can complete a pinned negotiation and compose a complet
 $tests['P5-AGT-002 incomplete negotiation produces an inspectable incomplete draft'] = static function (): void {
     [$role, $requirements, $matching] = agentScenarioFixture();
     $h = new AgentScenarioHarness($role, $requirements, $matching);
-    $h->invoke('ppam.negotiation.start', ['sessionId' => 'agent-session-2', 'projectPrincipalId' => 'agent-project-principal']);
+    $h->invoke('ppam.negotiation.start', ['sessionId' => 'agent-session-2']);
     $h->invoke('ppam.negotiation.propose', [
         'propertyId' => 'p-rate', 'value' => 30, 'actorId' => 'agent-candidate', 'principalId' => 'agent-candidate',
         'expectedPropertyRevision' => 0, 'idempotencyKey' => 'incomplete-rate-propose',
@@ -285,7 +275,7 @@ $tests['P5-AGT-002 incomplete negotiation produces an inspectable incomplete dra
 $tests['P5-AGT-003 stale proposal revision is rejected with a stable failure envelope'] = static function (): void {
     [$role, $requirements, $matching] = agentScenarioFixture();
     $h = new AgentScenarioHarness($role, $requirements, $matching);
-    $h->invoke('ppam.negotiation.start', ['sessionId' => 'agent-session-3', 'projectPrincipalId' => 'agent-project-principal']);
+    $h->invoke('ppam.negotiation.start', ['sessionId' => 'agent-session-3']);
     $h->invoke('ppam.negotiation.propose', [
         'propertyId' => 'p-rate', 'value' => 30, 'actorId' => 'agent-candidate', 'principalId' => 'agent-candidate',
         'expectedPropertyRevision' => 0, 'idempotencyKey' => 'stale-rate-propose',
@@ -302,7 +292,7 @@ $tests['P5-AGT-003 stale proposal revision is rejected with a stable failure env
 $tests['P5-AGT-004 identical retry is idempotent and does not append a duplicate event'] = static function (): void {
     [$role, $requirements, $matching] = agentScenarioFixture();
     $h = new AgentScenarioHarness($role, $requirements, $matching);
-    $h->invoke('ppam.negotiation.start', ['sessionId' => 'agent-session-4', 'projectPrincipalId' => 'agent-project-principal']);
+    $h->invoke('ppam.negotiation.start', ['sessionId' => 'agent-session-4']);
     $args = [
         'propertyId' => 'p-rate', 'value' => 30, 'actorId' => 'agent-candidate', 'principalId' => 'agent-candidate',
         'expectedPropertyRevision' => 0, 'idempotencyKey' => 'retry-rate-propose',
@@ -320,9 +310,19 @@ $tests['P5-AGT-005 unknown tool and unknown argument are rejected'] = static fun
     $unknownTool = $h->invoke('ppam.web.create', []);
     agentToolAssert($unknownTool, false, 'unknown tool');
     agentScenarioAssert($unknownTool['error']['message'] === 'UNKNOWN_AGENT_TOOL', 'Unknown tool must be explicit.');
-    $unknownArg = $h->invoke('ppam.negotiation.start', ['sessionId' => 's', 'projectPrincipalId' => 'p', 'admin' => true]);
+    $unknownArg = $h->invoke('ppam.negotiation.start', ['sessionId' => 's', 'draftId' => 'injected-draft', 'draftVersion' => 99]);
     agentToolAssert($unknownArg, false, 'unknown argument');
     agentScenarioAssert(str_contains($unknownArg['error']['message'], 'UNKNOWN_ARGUMENT'), 'Unknown argument must be rejected.');
+};
+
+$tests['P5-AGT-006 each command accepts only its own documented arguments'] = static function (): void {
+    [$role, $requirements, $matching] = agentScenarioFixture();
+    $h = new AgentScenarioHarness($role, $requirements, $matching);
+    $start = $h->invoke('ppam.negotiation.start', ['sessionId' => 'strict-args-session']);
+    agentToolAssert($start, true, 'start with trusted project principal');
+    $badDraft = $h->invoke('ppam.draft.compose', ['draftId' => 'strict-draft', 'draftVersion' => 1, 'principalId' => 'forged']);
+    agentToolAssert($badDraft, false, 'draft command rejects negotiation identity fields');
+    agentScenarioAssert(str_contains($badDraft['error']['message'], 'UNKNOWN_ARGUMENT'), 'Command-specific argument validation must be exact.');
 };
 
 $passed = 0;
