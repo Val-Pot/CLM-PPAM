@@ -271,19 +271,27 @@ try {
         return $decoded['data'];
     };
 
-    $httpMatching = $httpCall('matching/run', [
-        'roleAssignmentId' => $role->roleAssignmentId,
+    $httpBatch = $httpCall('matching/batch', [
+        'roleAssignmentIds' => [$role->roleAssignmentId, $role2->roleAssignmentId],
         'requirementProfileId' => $requirements->profileId,
         'requirementProfileVersion' => 1,
         'evaluationInstant' => $evaluationInstant,
-    ], 'http-matching-001', $projectIdentity);
-    appAssert($httpMatching['eligibility'] === Eligibility::ELIGIBLE->value,
-        'HTTP matching must resolve the actual persisted profile and requirement snapshots.');
-    appAssert(($httpMatching['roleAssignmentId'] ?? null) === $role->roleAssignmentId,
-        'HTTP MatchingRun must pin the persisted role assignment.');
+    ], 'http-matching-batch-001', $projectIdentity);
+    $httpMatching = $httpBatch['matchingRuns'][0];
+    $httpMatching2 = $httpBatch['matchingRuns'][1];
+    appAssert(count($httpBatch['matchingRuns']) === 2,
+        'Matching batch must resolve both persisted candidate profiles.');
+    appAssert($httpMatching['eligibility'] === Eligibility::ELIGIBLE->value
+        && $httpMatching2['eligibility'] === Eligibility::ELIGIBLE->value,
+        'Batch matching must evaluate both persisted candidate snapshots.');
+    appAssert($httpMatching['createdAt'] === $httpMatching2['createdAt'],
+        'Batch matching runs must share one server-controlled creation instant.');
+    appAssert(($httpMatching['roleAssignmentId'] ?? null) === $role->roleAssignmentId
+        && ($httpMatching2['roleAssignmentId'] ?? null) === $role2->roleAssignmentId,
+        'Each MatchingRun must pin its own persisted role assignment.');
 
-    $httpRanking = $httpCall('ranking/run', [
-        'matchingRunIds' => [$httpMatching['runId']],
+    $httpRankingPayload = [
+        'matchingRunIds' => [$httpMatching['runId'], $httpMatching2['runId']],
         'rankingProfile' => [
             'profileId' => 'http-ranking-profile-1',
             'version' => 1,
@@ -299,51 +307,22 @@ try {
                 'missingScoreBasisPoints' => 0,
             ]],
         ],
-    ], 'http-ranking-001', $projectIdentity);
-    appAssert(count($httpRanking['candidates'] ?? []) === 1
+    ];
+    $httpRanking = $httpCall('ranking/run', $httpRankingPayload, 'http-ranking-001', $projectIdentity);
+    appAssert(count($httpRanking['candidates'] ?? []) === 2
         && ($httpRanking['candidates'][0]['rank'] ?? null) === 1
-        && ($httpRanking['candidates'][0]['status'] ?? null) === 'RANKED',
-        'HTTP ranking must score the matching result using the pinned preferred profile property.');
-    $httpRankingReplay = $httpCall('ranking/run', [
-        'matchingRunIds' => [$httpMatching['runId']],
-        'rankingProfile' => [
-            'profileId' => 'http-ranking-profile-1',
-            'version' => 1,
-            'requirementProfileId' => $requirements->profileId,
-            'requirementProfileVersion' => 1,
-            'minimumCoverageBasisPoints' => 10000,
-            'rules' => [[
-                'propertyId' => 'p-language',
-                'weight' => 100,
-                'matchScoreBasisPoints' => 10000,
-                'mismatchScoreBasisPoints' => 0,
-                'missingTreatment' => 'SCORE',
-                'missingScoreBasisPoints' => 0,
-            ]],
-        ],
-    ], 'http-ranking-001', $projectIdentity);
+        && ($httpRanking['candidates'][1]['rank'] ?? null) === 1
+        && ($httpRanking['candidates'][0]['status'] ?? null) === 'RANKED'
+        && ($httpRanking['candidates'][1]['status'] ?? null) === 'RANKED',
+        'HTTP ranking must compare both matching results using the pinned preferred profile property.');
+    $httpRankingReplay = $httpCall('ranking/run', $httpRankingPayload, 'http-ranking-001', $projectIdentity);
     appAssert($httpRankingReplay['runId'] === $httpRanking['runId']
         && $httpRankingReplay['inputSnapshotHash'] === $httpRanking['inputSnapshotHash'],
         'Ranking retry with the same idempotency key and payload must replay the immutable result.');
+    $differentRankingPayload = $httpRankingPayload;
+    $differentRankingPayload['rankingProfile']['profileId'] = 'different-ranking-profile';
     try {
-        $httpCall('ranking/run', [
-            'matchingRunIds' => [$httpMatching['runId']],
-            'rankingProfile' => [
-                'profileId' => 'different-ranking-profile',
-                'version' => 1,
-                'requirementProfileId' => $requirements->profileId,
-                'requirementProfileVersion' => 1,
-                'minimumCoverageBasisPoints' => 10000,
-                'rules' => [[
-                    'propertyId' => 'p-language',
-                    'weight' => 100,
-                    'matchScoreBasisPoints' => 10000,
-                    'mismatchScoreBasisPoints' => 0,
-                    'missingTreatment' => 'SCORE',
-                    'missingScoreBasisPoints' => 0,
-                ]],
-            ],
-        ], 'http-ranking-001', $projectIdentity);
+        $httpCall('ranking/run', $differentRankingPayload, 'http-ranking-001', $projectIdentity);
         throw new RuntimeException('Ranking idempotency key must reject a different payload.');
     } catch (RuntimeException $error) {
         appAssert(str_contains($error->getMessage(), 'IDEMPOTENCY_CONFLICT'),
