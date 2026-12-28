@@ -16,7 +16,8 @@ use PPAM\Eligibility;
 use PPAM\EvidenceState;
 use PPAM\FixedNegotiationClock;
 use PPAM\MatchingResult;
-use PPAM\NegotiationAction;\nuse PPAM\NegotiationAuthorityGrant;
+use PPAM\NegotiationAction;
+use PPAM\NegotiationAuthorityGrant;
 use PPAM\NegotiationEngine;
 use PPAM\NegotiationDisclosureGuard;
 use PPAM\NegotiationEvent;
@@ -271,6 +272,48 @@ $tests['P4-CMP-013 composer output is explicitly non-binding and contains no CLM
     $json = json_encode($composer->compose('draft-1', 1, $session, composerSnapshot(), $rules), JSON_THROW_ON_ERROR);
     composerAssert(str_contains($json, 'Non-binding PPAM draft'));
     composerAssert(!str_contains($json, 'CLM AgreementVersion') && !str_contains($json, 'createAgreement'));
+};
+
+
+$tests['P4-CMP-014 representative inclusion requires exact pinned authority grant'] = static function () use ($composer, $rules): void {
+    [$role, $requirements, $matching] = composerFixture('MATCH', EvidenceState::NOT_REQUIRED, false, true);
+    $grant = new NegotiationAuthorityGrant('project-assistant', 'project-principal', 'authority-draft-1',
+        [NegotiationAction::DRAFT_SCOPE], ['p-language'], '2026-12-27T10:00:00Z', '2026-12-27T11:00:00Z');
+    $engine = new NegotiationEngine(new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z')), new TestComposerNegotiationDisclosureGuard());
+    $session = $engine->startSession('session-1', 'project-principal', $role, $requirements, $matching, [$grant]);
+    $session = composerAgreeAll($engine, $session);
+    $decision = new DraftInclusionDecision('session-1', 'p-language', 1, DraftInclusionAction::INCLUDE, 1,
+        'project-assistant', 'project-principal', 'authority-draft-1', '2026-12-27T10:05:00Z', 'Include language preference', 'PROJECT_DRAFT_PREPARER', 1);
+    $draft = $composer->compose('draft-1', 1, $session, composerSnapshot('session-1', 1, [$decision]), $rules);
+    composerAssert($draft->status === AgreementDraftStatus::COMPLETE && count($draft->supplemental) === 1);
+};
+
+$tests['P4-CMP-015 representative inclusion rejects fabricated authority reference'] = static function () use ($composer, $rules): void {
+    [$role, $requirements, $matching] = composerFixture('MATCH', EvidenceState::NOT_REQUIRED, false, true);
+    $grant = new NegotiationAuthorityGrant('project-assistant', 'project-principal', 'authority-draft-real',
+        [NegotiationAction::DRAFT_SCOPE], ['p-language'], '2026-12-27T10:00:00Z', '2026-12-27T11:00:00Z');
+    $engine = new NegotiationEngine(new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z')), new TestComposerNegotiationDisclosureGuard());
+    $session = $engine->startSession('session-1', 'project-principal', $role, $requirements, $matching, [$grant]);
+    $session = composerAgreeAll($engine, $session);
+    $decision = new DraftInclusionDecision('session-1', 'p-language', 1, DraftInclusionAction::INCLUDE, 1,
+        'project-assistant', 'project-principal', 'fabricated-reference', '2026-12-27T10:05:00Z', 'Include language preference', 'PROJECT_DRAFT_PREPARER', 1);
+    $draft = $composer->compose('draft-1', 1, $session, composerSnapshot('session-1', 1, [$decision]), $rules);
+    composerAssert($draft->status === AgreementDraftStatus::INCOMPLETE);
+    composerAssert(in_array('INCLUSION_AUTHORITY_NOT_VERIFIED', array_map(static fn($i) => $i->code, $draft->validationErrors), true));
+};
+
+$tests['P4-CMP-016 representative inclusion rejects expired or out-of-scope authority'] = static function () use ($composer, $rules): void {
+    [$role, $requirements, $matching] = composerFixture('MATCH', EvidenceState::NOT_REQUIRED, false, true);
+    $grant = new NegotiationAuthorityGrant('project-assistant', 'project-principal', 'authority-wrong-scope',
+        [NegotiationAction::DRAFT_SCOPE], ['p-rate'], '2026-12-27T09:00:00Z', '2026-12-27T10:00:00Z');
+    $engine = new NegotiationEngine(new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z')), new TestComposerNegotiationDisclosureGuard());
+    $session = $engine->startSession('session-1', 'project-principal', $role, $requirements, $matching, [$grant]);
+    $session = composerAgreeAll($engine, $session);
+    $decision = new DraftInclusionDecision('session-1', 'p-language', 1, DraftInclusionAction::INCLUDE, 1,
+        'project-assistant', 'project-principal', 'authority-wrong-scope', '2026-12-27T10:05:00Z', 'Include language preference', 'PROJECT_DRAFT_PREPARER', 1);
+    $draft = $composer->compose('draft-1', 1, $session, composerSnapshot('session-1', 1, [$decision]), $rules);
+    composerAssert($draft->status === AgreementDraftStatus::INCOMPLETE);
+    composerAssert(in_array('INCLUSION_AUTHORITY_NOT_VERIFIED', array_map(static fn($i) => $i->code, $draft->validationErrors), true));
 };
 
 $passed = 0;
