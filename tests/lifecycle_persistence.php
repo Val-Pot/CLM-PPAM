@@ -100,6 +100,8 @@ try {
     $pdo = new PDO('sqlite:' . $path);
     $disclosures = new SqliteDisclosureGrantRepository($pdo);
     $store = new SqliteLifecycleRepository($pdo);
+    $role = $store->loadRoleAssignment('role-assignment-1');
+    $requirements = $store->loadRequirementProfile('requirements-v1', 1);
     $matching = $store->loadMatchingRun('lifecycle-matching-run-1');
     $guard = new SqliteNegotiationDisclosureGuard($disclosures);
     $engine = new NegotiationEngine(
