@@ -125,6 +125,8 @@ final readonly class RequirementProperty
         if ($comparator === Comparator::MAX && !isset($constraint['max'])) throw new DomainException('MAX comparator requires max.');
         if ($comparator === Comparator::RANGE && (!isset($constraint['min'], $constraint['max']) || $constraint['min'] > $constraint['max'])) throw new DomainException('RANGE comparator requires a valid min/max pair.');
         if ($comparator === Comparator::EXACT && !array_key_exists('value', $constraint)) throw new DomainException('EXACT comparator requires value.');
+        if ($comparator === Comparator::EXACT && $definition->valueType === 'INTEGER' && !is_int($constraint['value'])) throw new DomainException('INTEGER EXACT constraints must be integers before evaluation and persistence.');
+        if ($comparator === Comparator::EXACT && $definition->valueType === 'SET' && (!is_array($constraint['value']) || !array_is_list($constraint['value']) || count($constraint['value']) !== count(array_unique($constraint['value'])) || array_reduce($constraint['value'], static fn(bool $ok, mixed $item): bool => $ok && is_string($item), true) === false)) throw new DomainException('SET EXACT constraints must be unique lists of strings.');
         foreach (['min', 'max'] as $bound) if (isset($constraint[$bound]) && !is_numeric($constraint[$bound])) throw new DomainException('Numeric comparator bounds must be numeric.');
         if (($comparator === Comparator::ANY_OF || $comparator === Comparator::ALL_OF) && array_diff($constraint['values'], $definition->allowedValues) !== [] && $definition->allowedValues !== []) throw new DomainException('Set requirement contains values outside the property definition.');
     }
@@ -729,13 +731,16 @@ final class RankingEngine
         $requirementProfileHash = null;
         $matchingEvaluationInstant = null;
         $matchingCreatedAt = null;
+        $seenParticipants = [];
         foreach ($candidateResults as $participantKey => $result) {
             if (!$result instanceof MatchingResult) throw new DomainException('Candidate results must be MatchingResult values keyed by participant ID.');
-            // PHP casts numeric-string array keys (for example "42") to integers.
-            // Recover the authoritative string identifier from the immutable MatchingRun snapshot.
-            $participantId = is_string($participantKey) ? $participantKey : ($result->inputRefs['participantId'] ?? null);
+            // PHP casts canonical numeric-string keys (for example "42") to integers.
+            $participantId = is_int($participantKey) ? (string) $participantKey : $participantKey;
             if (!is_string($participantId) || trim($participantId) === '') throw new DomainException('Candidate participant ID must be a non-empty string.');
             if (($result->inputRefs['participantId'] ?? null) !== $participantId) throw new DomainException('Candidate result key does not match the participant pinned in its matching snapshot.');
+            $participantIdentity = 'participant:' . $participantId;
+            if (isset($seenParticipants[$participantIdentity])) throw new DomainException('Ranking run must contain one result per distinct participant.');
+            $seenParticipants[$participantIdentity] = true;
             $roleAssignmentId = $result->inputRefs['roleAssignmentId'] ?? null;
             if (!is_string($roleAssignmentId) || $roleAssignmentId === '' || isset($seenRoleAssignments[$roleAssignmentId])) throw new DomainException('Ranking run must contain one result per distinct role assignment.');
             $seenRoleAssignments[$roleAssignmentId] = true;
@@ -891,7 +896,7 @@ final class MatchingEngine
         $sortedEvidence = $input->evidenceRecords;
         usort($sortedEvidence, static fn(EvidenceRecord $a, EvidenceRecord $b): int => [$a->evidenceId, $a->revision] <=> [$b->evidenceId, $b->revision]);
         $sortedGrants = $input->disclosureSnapshot->grants;
-        usort($sortedGrants, static fn(DisclosureGrant $a, DisclosureGrant $b): int => [$a->grantId, $a->revision] <=> [$b->grantId, $b->revision]);
+        usort($sortedGrants, static fn(DisclosureGrant $a, DisclosureGrant $b): int => strcmp($a->grantId, $b->grantId) ?: ($a->revision <=> $b->revision));
         $hashPayload = [
             'requirements' => ['profileId' => $input->requirements->profileId, 'version' => $input->requirements->version, 'projectId' => $input->requirements->projectId, 'roleTemplateId' => $input->requirements->roleTemplateId, 'roleTemplateVersion' => $input->requirements->roleTemplateVersion, 'properties' => $sortedRequirements],
             'roleAssignment' => $input->roleAssignment,
@@ -929,7 +934,7 @@ final class MatchingEngine
         ];
         $evidenceDecision = $evidence === null ? null : [
             'evidenceId' => $evidence->evidenceId, 'revision' => $evidence->revision,
-            'assignmentRevision' => $evidence->assignmentRevision, 'state' => $evidence->state->value,
+            'assignmentId' => $evidence->assignmentId, 'assignmentRevision' => $evidence->assignmentRevision, 'state' => $evidence->state->value,
             'immutableReference' => $evidence->immutableReference, 'contentHash' => $evidence->contentHash,
             'submittedBy' => $evidence->submittedBy, 'submittedAt' => $evidence->submittedAt,
             'reviewedBy' => $evidence->reviewedBy, 'decisionAt' => $evidence->decisionAt,
@@ -1006,7 +1011,7 @@ final class MatchingEngine
             Comparator::RANGE => is_numeric($value) && $value >= $constraint['min'] && $value <= $constraint['max'],
             Comparator::EXACT => match ($requirement->definition->valueType) {
                 'INTEGER' => is_int($value) && is_int($constraint['value']) && $value === $constraint['value'],
-                'DECIMAL' => is_numeric($value) && is_numeric($constraint['value']) && (float) $value === (float) $constraint['value'],
+                'DECIMAL' => (is_int($value) || is_float($value)) && (is_int($constraint['value']) || is_float($constraint['value'])) && self::decimalEquals($value, $constraint['value']),
                 'SET' => is_array($value) && is_array($constraint['value'])
                     && self::sameStringSet($value, $constraint['value']),
                 default => $value === $constraint['value'],
@@ -1014,6 +1019,34 @@ final class MatchingEngine
             Comparator::ANY_OF => array_intersect($value, $constraint['values']) !== [],
             Comparator::ALL_OF => array_diff($constraint['values'], $value) === [],
         };
+    }
+
+    private static function decimalEquals(int|float $left, int|float $right): bool
+    {
+        return self::canonicalDecimal($left) === self::canonicalDecimal($right);
+    }
+
+    private static function canonicalDecimal(int|float $value): string
+    {
+        if (is_int($value)) return (string) $value;
+        if (!is_finite($value)) return 'invalid';
+        $raw = json_encode($value, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+        $sign = '';
+        if (str_starts_with($raw, '-')) { $sign = '-'; $raw = substr($raw, 1); }
+        $parts = preg_split('/e/i', $raw);
+        $mantissa = $parts[0];
+        $exponent = isset($parts[1]) ? (int) $parts[1] : 0;
+        $dot = strpos($mantissa, '.');
+        $fraction = $dot === false ? 0 : strlen($mantissa) - $dot - 1;
+        $digits = str_replace('.', '', $mantissa);
+        $scale = $fraction - $exponent;
+        if ($scale <= 0) $digits .= str_repeat('0', -$scale);
+        elseif (strlen($digits) <= $scale) $digits = str_repeat('0', $scale - strlen($digits) + 1) . $digits;
+        if ($scale > 0) $digits = substr($digits, 0, -$scale) . '.' . substr($digits, -$scale);
+        if (str_contains($digits, '.')) $digits = rtrim(rtrim($digits, '0'), '.');
+        $digits = ltrim($digits, '0');
+        if ($digits === '' || str_starts_with($digits, '.')) $digits = '0' . $digits;
+        return ($digits === '0' ? '' : $sign) . $digits;
     }
 
     private static function sameStringSet(array $left, array $right): bool
