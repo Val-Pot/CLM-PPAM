@@ -559,11 +559,14 @@ SQL);
         string $subject,
         string $route,
         array $payload,
-        string $idempotencyKey,
+        string $engineIdempotencyKey,
     ): array {
-        if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
+        if (trim($engineIdempotencyKey) === '' || strlen($engineIdempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
         $operation = 'negotiations.' . $route;
-        if ($replay = $this->idempotentReplay($issuer, $subject, $operation, $idempotencyKey, $payload)) return $replay;
+        if ($replay = $this->idempotentReplay($issuer, $subject, $operation, $engineIdempotencyKey, $payload)) return $replay;
+        // Domain event keys are scoped by verified participant and operation as
+        // well as the caller's opaque key; the same key may be used by both sides.
+        $engineIdempotencyKey = hash('sha256', $issuer . "\\0" . $subject . "\\0" . $route . "\\0" . $idempotencyKey);
         $sessionId = self::requiredString($payload, 'sessionId');
         $session = $this->lifecycle->loadNegotiationSession($sessionId);
         $membership = $this->sessionMembership($issuer, $subject, $session);
@@ -575,29 +578,29 @@ SQL);
         $propertyId = $payload['propertyId'] ?? null;
 
         $next = match ($route) {
-            'propose' => (function () use ($payload, $session, $actorId, $principalId, $expectedProperty, $propertyId, $idempotencyKey) {
+            'propose' => (function () use ($payload, $session, $actorId, $principalId, $expectedProperty, $propertyId, $engineIdempotencyKey) {
                 self::assertKeys($payload, ['sessionId','propertyId','value','expectedPropertyRevision']);
-                return $this->negotiation->propose($session, self::stringValue($propertyId), $payload['value'] ?? null, $actorId, $principalId, self::intValue($expectedProperty), $idempotencyKey);
+                return $this->negotiation->propose($session, self::stringValue($propertyId), $payload['value'] ?? null, $actorId, $principalId, self::intValue($expectedProperty), $engineIdempotencyKey);
             })(),
-            'counterpropose' => (function () use ($payload, $session, $actorId, $principalId, $expectedProperty, $propertyId, $idempotencyKey) {
+            'counterpropose' => (function () use ($payload, $session, $actorId, $principalId, $expectedProperty, $propertyId, $engineIdempotencyKey) {
                 self::assertKeys($payload, ['sessionId','propertyId','value','expectedPropertyRevision']);
-                return $this->negotiation->counterPropose($session, self::stringValue($propertyId), $payload['value'] ?? null, $actorId, $principalId, self::intValue($expectedProperty), $idempotencyKey);
+                return $this->negotiation->counterPropose($session, self::stringValue($propertyId), $payload['value'] ?? null, $actorId, $principalId, self::intValue($expectedProperty), $engineIdempotencyKey);
             })(),
-            'accept' => (function () use ($payload, $session, $actorId, $principalId, $expectedProperty, $propertyId, $idempotencyKey) {
+            'accept' => (function () use ($payload, $session, $actorId, $principalId, $expectedProperty, $propertyId, $engineIdempotencyKey) {
                 self::assertKeys($payload, ['sessionId','propertyId','proposalRevision','expectedPropertyRevision']);
-                return $this->negotiation->accept($session, self::stringValue($propertyId), self::requiredInt($payload, 'proposalRevision'), $actorId, $principalId, self::intValue($expectedProperty), $idempotencyKey);
+                return $this->negotiation->accept($session, self::stringValue($propertyId), self::requiredInt($payload, 'proposalRevision'), $actorId, $principalId, self::intValue($expectedProperty), $engineIdempotencyKey);
             })(),
-            'reject' => (function () use ($payload, $session, $actorId, $principalId, $expectedProperty, $propertyId, $idempotencyKey) {
+            'reject' => (function () use ($payload, $session, $actorId, $principalId, $expectedProperty, $propertyId, $engineIdempotencyKey) {
                 self::assertKeys($payload, ['sessionId','propertyId','reason','expectedPropertyRevision']);
-                return $this->negotiation->reject($session, self::stringValue($propertyId), self::requiredString($payload, 'reason'), $actorId, $principalId, self::intValue($expectedProperty), $idempotencyKey);
+                return $this->negotiation->reject($session, self::stringValue($propertyId), self::requiredString($payload, 'reason'), $actorId, $principalId, self::intValue($expectedProperty), $engineIdempotencyKey);
             })(),
-            'withdraw' => (function () use ($payload, $session, $actorId, $principalId, $expectedProperty, $propertyId, $idempotencyKey) {
+            'withdraw' => (function () use ($payload, $session, $actorId, $principalId, $expectedProperty, $propertyId, $engineIdempotencyKey) {
                 self::assertKeys($payload, ['sessionId','propertyId','expectedPropertyRevision']);
-                return $this->negotiation->withdraw($session, self::stringValue($propertyId), $actorId, $principalId, self::intValue($expectedProperty), $idempotencyKey);
+                return $this->negotiation->withdraw($session, self::stringValue($propertyId), $actorId, $principalId, self::intValue($expectedProperty), $engineIdempotencyKey);
             })(),
-            'complete' => (function () use ($payload, $session, $actorId, $principalId, $expectedSession, $idempotencyKey) {
+            'complete' => (function () use ($payload, $session, $actorId, $principalId, $expectedSession, $engineIdempotencyKey) {
                 self::assertKeys($payload, ['sessionId','expectedSessionRevision']);
-                return $this->negotiation->complete($session, $actorId, $principalId, self::intValue($expectedSession), $idempotencyKey);
+                return $this->negotiation->complete($session, $actorId, $principalId, self::intValue($expectedSession), $engineIdempotencyKey);
             })(),
             default => throw new DomainException('NOT_FOUND'),
         };
@@ -607,7 +610,7 @@ SQL);
         } elseif (count($next->events) !== $before) {
             throw new DomainException('STATE_CONFLICT');
         }
-        return $this->rememberIdempotentResponse($issuer, $subject, $operation, $idempotencyKey, $payload, $this->sessionSummary($this->lifecycle->loadNegotiationSession($sessionId)));
+        return $this->rememberIdempotentResponse($issuer, $subject, $operation, $engineIdempotencyKey, $payload, $this->sessionSummary($this->lifecycle->loadNegotiationSession($sessionId)));
     }
 
     public function getNegotiation(string $issuer, string $subject, string $sessionId): array
