@@ -6,13 +6,14 @@ function httpAssert(bool $condition, string $message): void
     if (!$condition) throw new RuntimeException($message);
 }
 
-function httpRequest(string $url, string $token, string $requestId, string $body, string $contentType = 'application/json'): array
+function httpRequest(string $url, string $token, string $secret, string $requestId, string $body, string $contentType = 'application/json'): array
 {
     $headers = [
         'Content-Type: ' . $contentType,
         'X-Request-ID: ' . $requestId,
     ];
     if ($token !== '') $headers[] = 'Authorization: Bearer ' . $token;
+    if ($secret !== '') $headers[] = 'X-CLM-Signature: sha256=' . hash_hmac('sha256', $body, $secret);
     $context = stream_context_create([
         'http' => [
             'method' => 'POST',
@@ -34,6 +35,7 @@ $root = sys_get_temp_dir() . '/ppam-http-' . bin2hex(random_bytes(6));
 if (!mkdir($root, 0700, true)) throw new RuntimeException('Cannot create HTTP test directory.');
 $db = $root . '/ppam.sqlite';
 $token = bin2hex(random_bytes(32));
+$secret = bin2hex(random_bytes(32));
 $socket = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
 if ($socket === false) throw new RuntimeException('Cannot allocate HTTP test port.');
 $address = stream_socket_get_name($socket, false);
@@ -43,6 +45,7 @@ $command = [
     '/usr/bin/env',
     'PPAM_DB_PATH=' . $db,
     'PPAM_SERVICE_TOKEN=' . $token,
+    'PPAM_IDENTITY_HMAC_SECRET=' . $secret,
     PHP_BINARY,
     '-S',
     '127.0.0.1:' . $port,
@@ -71,15 +74,15 @@ try {
     }
     httpAssert($ready, 'Private PPAM HTTP process did not become ready.');
     $base = 'http://127.0.0.1:' . $port . '/internal/v1/not-registered';
-    [$unauthStatus, $unauth] = httpRequest($base, '', 'request-unauth-1', '{}');
+    [$unauthStatus, $unauth] = httpRequest($base, '', $secret, 'request-unauth-1', '{}');
     httpAssert($unauthStatus === 401 && ($unauth['error']['code'] ?? null) === 'SERVICE_UNAUTHENTICATED',
         'Missing service credential must be rejected before route execution.');
 
-    [$badJsonStatus, $badJson] = httpRequest($base, $token, 'request-badjson-1', '{');
+    [$badJsonStatus, $badJson] = httpRequest($base, $token, $secret, 'request-badjson-1', '{');
     httpAssert($badJsonStatus === 400 && ($badJson['error']['code'] ?? null) === 'INVALID_REQUEST',
         'Malformed JSON must produce a bounded 400 response.');
 
-    [$unknownStatus, $unknown] = httpRequest($base, $token, 'request-unknown-1', json_encode([
+    [$unknownStatus, $unknown] = httpRequest($base, $token, $secret, 'request-unknown-1', json_encode([
         'schema_version' => '1',
         'request_id' => 'request-unknown-1',
         'verified_identity' => ['issuer' => 'https://id.example/', 'subject' => 'not-provisioned'],
