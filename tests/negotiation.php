@@ -51,7 +51,7 @@ function negotiationFixture(Eligibility $eligibility = Eligibility::ELIGIBLE, bo
     $role = new RoleAssignment('role-assignment-candidate-1', 'project-demo', 'candidate-1', 'role-engineer', 1);
     $properties = [
         new PropertyMatchResult('p-experience', 'EXPERIENCE_YEARS', 1, RequirementLevel::MANDATORY, PropertyOutcome::MATCH, 5, 'DECLARED', PPAM\EvidenceState::NOT_REQUIRED, null, null, null, [], 'Satisfied.', [], null),
-        new PropertyMatchResult('p-rate', 'HOURLY_RATE', 1, RequirementLevel::CONTRACTUAL, PropertyOutcome::NEGOTIABLE, 40, 'DECLARED', PPAM\EvidenceState::NOT_REQUIRED, null, null, 'READY', [], 'Negotiable.', [], null),
+        new PropertyMatchResult('p-rate', 'HOURLY_RATE', 1, RequirementLevel::CONTRACTUAL, PropertyOutcome::NEGOTIABLE, 40, 'DECLARED', $contractualEvidenceState, null, null, 'READY', [], 'Negotiable.', [], null),
         new PropertyMatchResult('p-hours', 'WEEKLY_HOURS', 1, RequirementLevel::CONTRACTUAL, PropertyOutcome::NEGOTIABLE, 20, 'DECLARED', PPAM\EvidenceState::NOT_REQUIRED, null, null, 'READY', [], 'Negotiable.', [], null),
     ];
     $matching = new MatchingResult(
