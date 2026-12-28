@@ -152,16 +152,21 @@ The Python adapter maps these bounded responses to safe MCP tool errors. Interna
 
 The PPAM service owns PPAM persistence. It does not read or write CLM tables.
 
-P1–P5 profile/matching/negotiation/draft flows currently use in-memory domain objects and test fixtures. A narrow PPAM-owned SQLite persistence slice now exists for disclosure grant revisions and revocation events (src/DisclosurePersistence.php); this API contract does not claim that broader persistence is implemented. Before production use, PPAM requires:
+The P6 SQLite lifecycle pilot now persists immutable profile snapshots, requirement versions, role assignments, MatchingRuns, negotiation session contexts, append-only negotiation events, and immutable draft JSON artifacts in addition to disclosure grant revisions/revocations. The explicit JSON codec reconstructs typed domain objects; it does not use PHP object serialization.
 
-- durable profile, requirement, matching and ranking snapshots;
-- durable negotiation sessions and append-only event history;
+`SqliteLifecycleRepository::startAndPersistSession()` wraps the mandatory disclosure guard and session insertion in `BEGIN IMMEDIATE`. For that guarantee, the `SqliteDisclosureGrantRepository` injected into `SqliteNegotiationDisclosureGuard` and the lifecycle repository must share the same PDO connection. Negotiation commands are persisted with expected-revision compare-and-swap; event idempotency keys are unique per session. The acceptance test drives profile → matching → negotiation → draft in four independent PHP CLI processes against the same SQLite file.
+
+This is a working SQLite pilot persistence path, not yet the production HTTP application boundary. Before production use, PPAM still requires:
+
+- durable ranking snapshots and ranking-run orchestration; the current lifecycle pilot persists MatchingRuns but does not yet persist RankingRuns;
+- provider-backed identity mapping and PPAM authorization records;
 - durable identity mapping and PPAM authorization records;
 - a production /disclosure/resolve route that derives actor, role assignment, and timestamps from trusted PPAM state and invokes the disclosure resolver;
-- atomic state transition plus idempotency record;
-- optimistic concurrency across service processes;
-- transactional draft snapshot creation;
-- recovery and replay tests.
+- production application-service routing and operation-specific DTOs;
+- durable idempotency records for all application commands;
+- production concurrency/load testing beyond the SQLite pilot's session revision compare-and-swap;
+- transactional draft inclusion snapshot persistence;
+- production recovery, backup/restore and migration rehearsal.
 
 The database engine and schema are intentionally not selected by this transport contract. They must be decided as a separate PPAM persistence design, not inherited from CLM by accident.
 
