@@ -181,7 +181,7 @@ SQL);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         if (!is_array($row)) return null;
         if (!hash_equals((string) $row['input_hash'], CanonicalJson::hash($payload))) throw new DomainException('IDEMPOTENCY_CONFLICT');
-        $response = json_decode((string) $row['response_json'], true, 128, JSON_THROW_ON_ERROR);
+        $response = json_decode((string) $row['response_json'], true, 128, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
         if (!is_array($response)) throw new RuntimeException('Persisted idempotency response is invalid.');
         return $response;
     }
@@ -189,7 +189,7 @@ SQL);
     private function rememberIdempotentResponse(string $issuer, string $subject, string $operation, string $key, array $payload, array $response): array
     {
         $inputHash = CanonicalJson::hash($payload);
-        $json = json_encode($response, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $json = json_encode($response, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
         $q = $this->pdo->prepare('INSERT OR IGNORE INTO ppam_application_idempotency(issuer,subject,operation,idempotency_key,input_hash,response_json,created_at) VALUES(?,?,?,?,?,?,?)');
         $q->execute([$issuer, $subject, $operation, $key, $inputHash, $json, $this->now()]);
         $stored = $this->pdo->prepare('SELECT input_hash,response_json FROM ppam_application_idempotency WHERE issuer=? AND subject=? AND operation=? AND idempotency_key=?');
