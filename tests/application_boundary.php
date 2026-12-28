@@ -58,6 +58,8 @@ $requirements = new RequirementProfile('requirements-application-1', 1, $role->p
         RequirementLevel::CONTRACTUAL, Comparator::RANGE, ['min' => 20, 'max' => 35], false, true),
     new RequirementProperty(new PropertyDefinition('p-hours', 1, 'WEEKLY_HOURS', 'INTEGER'),
         RequirementLevel::CONTRACTUAL, Comparator::MIN, ['min' => 10], false, true),
+    new RequirementProperty(new PropertyDefinition('p-language', 1, 'LANGUAGE', 'STRING'),
+        RequirementLevel::PREFERRED, Comparator::EXACT, ['value' => 'EN']),
 ]);
 $profile = new ProfileSnapshot('candidate-profile-application-1', 1, ContextType::PARTICIPANT,
     $role->participantId, $role->participantId, [
@@ -70,13 +72,16 @@ $profile = new ProfileSnapshot('candidate-profile-application-1', 1, ContextType
         new PropertyAssignment('assignment-hours-1', 1, $role->participantId, 'p-hours', 1, 20,
             ContextType::PARTICIPANT, $role->participantId, $validFrom, null, AssignmentStatus::ACTIVE,
             'SELF_DECLARATION', null, $role->participantId, $validFrom),
+        new PropertyAssignment('assignment-language-1', 1, $role->participantId, 'p-language', 1, 'EN',
+            ContextType::PARTICIPANT, $role->participantId, $validFrom, null, AssignmentStatus::ACTIVE,
+            'SELF_DECLARATION', null, $role->participantId, $validFrom),
     ]);
 $store->saveRoleAssignment($role);
 $store->saveRequirementProfile($requirements);
 $store->saveProfileSnapshot($profile);
 $disclosures->appendRevision(new DisclosureGrant(
     'grant-application-1', 1, $role->participantId, $role->projectId, $role->roleAssignmentId,
-    ['p-license', 'p-rate', 'p-hours'],
+    ['p-license', 'p-rate', 'p-hours', 'p-language'],
     [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION],
     $validFrom, null, $role->participantId,
 ), $recordedAt);
@@ -252,6 +257,29 @@ try {
         'HTTP matching must resolve the actual persisted profile and requirement snapshots.');
     appAssert(($httpMatching['roleAssignmentId'] ?? null) === $role->roleAssignmentId,
         'HTTP MatchingRun must pin the persisted role assignment.');
+
+    $httpRanking = $httpCall('ranking/run', [
+        'matchingRunIds' => [$httpMatching['runId']],
+        'rankingProfile' => [
+            'profileId' => 'http-ranking-profile-1',
+            'version' => 1,
+            'requirementProfileId' => $requirements->profileId,
+            'requirementProfileVersion' => 1,
+            'minimumCoverageBasisPoints' => 10000,
+            'rules' => [[
+                'propertyId' => 'p-language',
+                'weight' => 100,
+                'matchScoreBasisPoints' => 10000,
+                'mismatchScoreBasisPoints' => 0,
+                'missingTreatment' => 'SCORE',
+                'missingScoreBasisPoints' => 0,
+            ]],
+        ],
+    ], 'http-ranking-001', $projectIdentity);
+    appAssert(count($httpRanking['candidates'] ?? []) === 1
+        && ($httpRanking['candidates'][0]['rank'] ?? null) === 1
+        && ($httpRanking['candidates'][0]['status'] ?? null) === 'RANKED',
+        'HTTP ranking must score the matching result using the pinned preferred profile property.');
 
     $httpStarted = $httpCall('negotiations/start', [
         'matchingRunId' => $httpMatching['runId'],
