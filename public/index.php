@@ -141,6 +141,9 @@ try {
         '/internal/v1/matching/run' => $application->createMatchingRun(
             $identity['issuer'], $identity['subject'], $payload, $idempotencyKey,
         ),
+        '/internal/v1/ranking/run' => $application->rankMatchingRuns(
+            $identity['issuer'], $identity['subject'], $payload, $idempotencyKey,
+        ),
         '/internal/v1/matching/get' => (function () use ($application, $identity, $payload): array {
             ppam_assert_keys($payload, ['runId']);
             return $application->getMatchingRun(
