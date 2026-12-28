@@ -18,6 +18,7 @@ use PPAM\FixedNegotiationClock;
 use PPAM\MatchingResult;
 use PPAM\NegotiationAction;
 use PPAM\NegotiationEngine;
+use PPAM\NegotiationDisclosureGuard;
 use PPAM\NegotiationEvent;
 use PPAM\NegotiationSession;
 use PPAM\NegotiationPropertyStatus;
@@ -28,6 +29,11 @@ use PPAM\RequirementLevel;
 use PPAM\RequirementProfile;
 use PPAM\RequirementProperty;
 use PPAM\RoleAssignment;
+
+final class TestComposerNegotiationDisclosureGuard implements NegotiationDisclosureGuard
+{
+    public function assertCanStart(PPAM\\MatchingResult $matchingResult, PPAM\\RoleAssignment $roleAssignment, PPAM\\RequirementProfile $requirements, DateTimeImmutable $at): void {}
+}
 
 function composerAssert(bool $condition, string $message = 'Assertion failed.'): void
 {
@@ -127,7 +133,7 @@ function composerFixture(
 function composerNewSession(array $fixture): array
 {
     [$role, $requirements, $matching] = $fixture;
-    $engine = new NegotiationEngine(new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z')));
+    $engine = new NegotiationEngine(new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z')), new TestComposerNegotiationDisclosureGuard());
     $session = $engine->startSession('session-1', 'project-principal', $role, $requirements, $matching);
     return [$engine, $session];
 }
