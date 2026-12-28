@@ -22,16 +22,16 @@ The P1/P2 runner executes profile resolution, matching, ranking, and boundary sc
 ## Implemented domain slices
 
 - **P1 — Profile resolution and matching:** three-context precedence, scoped disclosure projection, evidence-aware outcomes, eligibility, and pre-negotiation readiness.
-- **P2 — Deterministic ranking:** explicit PREFERRED-property scoring, minimum coverage, same-batch validation, stable ranking hashes, and competition ties.
+- **P2 — Deterministic ranking:** explicit PREFERRED-property scoring, minimum coverage, same-batch validation, stable ranking hashes, and competition ties. The pilot entry point requires SCORE with zero for missing values.
 - **P3 — Negotiation engine:** immutable session context, two-principal negotiation, exact-revision offers and acceptance, counterproposals, rejection, withdrawal, scoped representative authority, idempotency, optimistic revision checks, append-only event replay, and explicit prior-term re-proposal.
 - **P4 — Agreement Draft Composer:** deterministic non-binding draft composition, mandatory qualification section, contractual term provenance, explicit inclusion snapshots, completeness diagnostics, and immutable content hashes.
 - **P5 — Agent scenario contract:** structured command names and envelopes, revision-aware state handoff, agent-style end-to-end negotiation-to-draft tests, and explicit production boundaries.
-- **P6 — Shared CLM MCP integration:** private API contract plus PPAM-owned SQLite persistence and server-side resolution of immutable disclosure grant revisions. The disclosure resolver is a domain application component; it is not yet a production HTTP route or MCP registration.
+- **P6 — Shared CLM MCP integration:** private API contract, PPAM-owned SQLite disclosure history, server-side projection, and current disclosure revalidation before negotiation. The HTTP bridge and MCP path remain CI-only.
 
 ## Architecture and boundaries
 
 - `src/PPAM.php` — P1 matching core and P2 ranking engine.
-- `src/DisclosurePersistence.php` — append-only SQLite grant revisions, revocation history, and trusted server-side disclosure projection.
+- `src/DisclosurePersistence.php` — append-only SQLite grant revisions, revocation history, trusted matching projection, and negotiation-start consent guard.
 - `src/Negotiation.php` — standalone P3 negotiation engine.
 - `src/AgreementDraft.php` — standalone P4 Agreement Draft Composer.
 - `tests/run.php` — P1/P2 acceptance and boundary scenarios.
@@ -49,4 +49,4 @@ See [P5 Agent Tool Contract](docs/AGENT_TOOL_CONTRACT.md), [P5 implementation st
 
 ## Current boundary
 
-P1–P5 domain flows remain standalone in-memory prototypes. P6 now includes a PPAM-owned SQLite disclosure repository and authoritative grant snapshot/projection resolver. The broader profile, requirement, MatchingRun, negotiation, and draft persistence is not implemented. The private HTTP contract is specified, but there is no production HTTP route, production identity mapping, trusted MatchingRun orchestration, production CLM adapter, or approved MCP registration. The disclosure repository is an isolated persistence slice, not a claim of overall PPAM production readiness. P5's agent harness is test-only and uses synthetic fixtures. Production use requires trusted identity/authority validation, server-side time, current disclosure revalidation, atomic persistence and concurrency control, and durable append-only event storage. PPAM creates no CLM Agreement, AgreementVersion, ACL, obligation, reserve, repayment, or ledger entry.
+P1–P5 domain flows remain standalone in-memory prototypes. P6 includes a PPAM-owned SQLite disclosure repository, authoritative grant snapshot/projection resolver, and a mandatory guard that revalidates pinned matching grants plus current NEGOTIATION-purpose consent before a new session starts. Profile, MatchingRun, negotiation-session/event, and draft persistence is not implemented; the consent check is not yet transactionally coupled to session persistence. The private HTTP contract is specified, but there is no production HTTP route, production identity mapping, trusted MatchingRun orchestration, production CLM adapter, or approved MCP registration. The disclosure repository is an isolated persistence slice, not a claim of overall PPAM production readiness. P5's agent harness is test-only and uses synthetic fixtures. Production use requires trusted identity/authority validation, server-side time, current disclosure revalidation, atomic persistence and concurrency control, and durable append-only event storage. PPAM creates no CLM Agreement, AgreementVersion, ACL, obligation, reserve, repayment, or ledger entry.
