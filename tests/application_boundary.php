@@ -206,6 +206,11 @@ $draft = $app->composeDraft($projectIdentity['issuer'], $projectIdentity['subjec
     ['sessionId' => $sessionId, 'draftId' => 'application-draft-1', 'draftVersion' => 1], 'draft-compose-1');
 appAssert(($draft['status'] ?? null) === 'COMPLETE', 'Agreement Draft must compose from the persisted negotiation session.');
 appAssert(count($draft['terms'] ?? []) === 2, 'Draft must contain both agreed contractual terms.');
+$draftReplay = $app->composeDraft($projectIdentity['issuer'], $projectIdentity['subject'],
+    ['sessionId' => $sessionId, 'draftId' => 'application-draft-1', 'draftVersion' => 1], 'draft-compose-1');
+appAssert($draftReplay === $draft, 'A repeated draft compose must replay the original immutable draft response.');
+appThrows(fn() => $app->composeDraft($projectIdentity['issuer'], $projectIdentity['subject'],
+    ['sessionId' => $sessionId, 'draftId' => 'application-draft-1', 'draftVersion' => 2], 'draft-compose-1'), 'IDEMPOTENCY_CONFLICT');
 $draftReloaded = $app->getDraft($candidateIdentity['issuer'], $candidateIdentity['subject'], 'application-draft-1', 1);
 appAssert($draftReloaded['contentHash'] === $draft['contentHash'], 'Draft read must return the same immutable persisted artifact.');
 
@@ -391,6 +396,13 @@ try {
         'HTTP Agreement Draft must be composed from persisted negotiation state.');
     appAssert(count($httpDraft['terms'] ?? []) === 2,
         'HTTP Agreement Draft must include both accepted contractual terms.');
+    $httpDraftReplay = $httpCall('drafts/compose', [
+        'sessionId' => $httpSessionId,
+        'draftId' => 'http-application-draft-001',
+        'draftVersion' => 1,
+    ], 'http-draft-compose-001', $projectIdentity);
+    appAssert($httpDraftReplay === $httpDraft,
+        'HTTP retry of draft compose must replay the original draft response.');
     $httpDraftReload = $httpCall('drafts/get', [
         'draftId' => 'http-application-draft-001', 'draftVersion' => 1,
     ], '', $candidateIdentity);
