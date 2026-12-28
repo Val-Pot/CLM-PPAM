@@ -375,7 +375,7 @@ final class CanonicalJson
             if (array_is_list($value)) return array_map(self::normalize(...), $value);
             $result = [];
             foreach ($value as $key => $item) {
-                if ($key === 'values' && is_array($item) && array_is_list($item) && array_reduce($item, static fn(bool $ok, mixed $entry): bool => $ok && is_string($entry), true)) sort($item, SORT_STRING);
+                if (in_array($key, ['value', 'values'], true) && is_array($item) && array_is_list($item) && array_reduce($item, static fn(bool $ok, mixed $entry): bool => $ok && is_string($entry), true)) sort($item, SORT_STRING);
                 $result[$key] = self::normalize($item);
             }
             ksort($result);
