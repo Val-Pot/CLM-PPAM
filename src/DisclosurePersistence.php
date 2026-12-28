@@ -255,3 +255,78 @@ final class DisclosureResolver
         return ['disclosureSnapshot' => $snapshot, 'projection' => $projection];
     }
 }
+
+
+/**
+ * Revalidates the exact disclosure revisions consumed by a MatchingRun before
+ * allowing those values to enter a new negotiation session.
+ *
+ * MatchingRun snapshots remain historically reproducible, but they are not
+ * standing consent for future negotiation. A current grant revision must
+ * still exist, remain unrevoked and explicitly authorize NEGOTIATION.
+ */
+final class SqliteNegotiationDisclosureGuard implements NegotiationDisclosureGuard
+{
+    public function __construct(private readonly SqliteDisclosureGrantRepository $repository) {}
+
+    public function assertCanStart(
+        MatchingResult $matchingResult,
+        RoleAssignment $roleAssignment,
+        RequirementProfile $requirements,
+        \DateTimeImmutable $at,
+    ): void {
+        $refs = $matchingResult->inputRefs['disclosureGrantRevisions'] ?? null;
+        if (!is_array($refs) || !array_is_list($refs)) {
+            throw new DomainException('Negotiation requires pinned disclosure grant revisions from the MatchingRun.');
+        }
+
+        $snapshot = $this->repository->snapshotFor($roleAssignment);
+        $current = [];
+        foreach ($snapshot->grants as $grant) $current[$grant->grantId . ':' . $grant->revision] = $grant;
+
+        $pinned = [];
+        foreach ($refs as $ref) {
+            if (!is_array($ref) || !is_string($ref['id'] ?? null) || !is_int($ref['revision'] ?? null)) {
+                throw new DomainException('MatchingRun disclosure grant references are malformed.');
+            }
+            $key = $ref['id'] . ':' . $ref['revision'];
+            if (isset($pinned[$key])) throw new DomainException('MatchingRun contains duplicate disclosure grant references.');
+            $grant = $current[$key] ?? null;
+            if (!$grant instanceof DisclosureGrant) {
+                throw new DomainException('Negotiation denied because a MatchingRun disclosure grant revision is no longer current.');
+            }
+            $pinned[$key] = $grant;
+        }
+
+        $requiredProperties = [];
+        foreach ($matchingResult->properties as $result) {
+            if (!$result instanceof PropertyMatchResult) throw new DomainException('MatchingRun property snapshot is invalid.');
+            if (is_string($result->provenance['assignmentId'] ?? null)) {
+                $requiredProperties[$result->propertyId] = true;
+            }
+        }
+
+        foreach (array_keys($requiredProperties) as $propertyId) {
+            $authorized = false;
+            foreach ($pinned as $grant) {
+                if ($grant->permitsPurpose(
+                    $roleAssignment,
+                    $propertyId,
+                    DisclosurePurpose::NEGOTIATION,
+                    $at->format(DATE_ATOM),
+                    $at->format(DATE_ATOM),
+                )) {
+                    $authorized = true;
+                    break;
+                }
+            }
+            if (!$authorized) {
+                throw new DomainException('Negotiation denied because current disclosure consent is missing, expired, revoked, or not scoped for this property and purpose.');
+            }
+        }
+
+        if ($requiredProperties !== [] && $pinned === []) {
+            throw new DomainException('Negotiation denied because the MatchingRun has no pinned disclosure grants.');
+        }
+    }
+}
