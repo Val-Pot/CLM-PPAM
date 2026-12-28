@@ -28,7 +28,7 @@ use PPAM\RoleAssignment;
 
 final class TestAgentNegotiationDisclosureGuard implements NegotiationDisclosureGuard
 {
-    public function assertCanStart(PPAM\\MatchingResult $matchingResult, PPAM\\RoleAssignment $roleAssignment, PPAM\\RequirementProfile $requirements, DateTimeImmutable $at): void {}
+    public function assertCanStart(PPAM\MatchingResult $matchingResult, PPAM\RoleAssignment $roleAssignment, PPAM\RequirementProfile $requirements, DateTimeImmutable $at): void {}
 }
 
 function agentScenarioAssert(bool $condition, string $message): void
