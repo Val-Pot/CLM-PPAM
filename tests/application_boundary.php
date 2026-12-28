@@ -36,7 +36,10 @@ function appThrows(callable $callback, string $expected): void
     throw new RuntimeException('Expected exception: ' . $expected);
 }
 
-$pdo = new PDO('sqlite::memory:');
+$httpDbRoot = sys_get_temp_dir() . '/ppam-app-http-' . bin2hex(random_bytes(6));
+if (!mkdir($httpDbRoot, 0700, true)) throw new RuntimeException('Cannot create application HTTP test directory.');
+$httpDbPath = $httpDbRoot . '/ppam.sqlite';
+$pdo = new PDO('sqlite:' . $httpDbPath);
 $store = new SqliteLifecycleRepository($pdo);
 $disclosures = new SqliteDisclosureGrantRepository($pdo);
 $identities = new SqliteIdentityRepository($pdo);
@@ -160,5 +163,145 @@ appAssert(($draft['status'] ?? null) === 'COMPLETE', 'Agreement Draft must compo
 appAssert(count($draft['terms'] ?? []) === 2, 'Draft must contain both agreed contractual terms.');
 $draftReloaded = $app->getDraft($candidateIdentity['issuer'], $candidateIdentity['subject'], 'application-draft-1', 1);
 appAssert($draftReloaded['contentHash'] === $draft['contentHash'], 'Draft read must return the same immutable persisted artifact.');
+
+
+/* Full signed HTTP E2E over the same persisted profile and identity fixtures. */
+$httpToken = bin2hex(random_bytes(32));
+$httpSecret = bin2hex(random_bytes(32));
+$socket = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+if ($socket === false) throw new RuntimeException('Cannot allocate application HTTP test port.');
+$address = stream_socket_get_name($socket, false);
+fclose($socket);
+$port = (int) substr(strrchr((string) $address, ':'), 1);
+$server = proc_open([
+    '/usr/bin/env',
+    'PPAM_DB_PATH=' . $httpDbPath,
+    'PPAM_SERVICE_TOKEN=' . $httpToken,
+    'PPAM_IDENTITY_HMAC_SECRET=' . $httpSecret,
+    PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t',
+    __DIR__ . '/../public', __DIR__ . '/../public/index.php',
+], [
+    0 => ['pipe', 'r'],
+    1 => ['file', '/dev/null', 'a'],
+    2 => ['file', '/dev/null', 'a'],
+], $pipes, __DIR__ . '/..');
+if (!is_resource($server)) throw new RuntimeException('Cannot start private PPAM application HTTP process.');
+fclose($pipes[0]);
+
+try {
+    $ready = false;
+    for ($attempt = 0; $attempt < 60; $attempt++) {
+        $probe = @fsockopen('127.0.0.1', $port, $probeErrno, $probeError, 0.1);
+        if (is_resource($probe)) {
+            fclose($probe);
+            $ready = true;
+            break;
+        }
+        usleep(50000);
+    }
+    appAssert($ready, 'Signed PPAM application HTTP process did not become ready.');
+
+    $httpCall = static function (string $route, array $payload, string $key, array $identity) use ($port, $httpToken, $httpSecret): array {
+        $requestId = sprintf('%s-%s-%s-%s-%s',
+            bin2hex(random_bytes(4)), bin2hex(random_bytes(2)),
+            bin2hex(random_bytes(2)), bin2hex(random_bytes(2)), bin2hex(random_bytes(6)));
+        $envelope = [
+            'schema_version' => '1',
+            'request_id' => $requestId,
+            'verified_identity' => $identity,
+            'payload' => $payload,
+        ];
+        if ($key !== '') $envelope['idempotency_key'] = $key;
+        $raw = json_encode($envelope, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $signature = hash_hmac('sha256', $raw, $httpSecret);
+        $headers = [
+            'Content-Type: application/json',
+            'Authorization: Bearer ' . $httpToken,
+            'X-Request-Id: ' . $requestId,
+            'X-CLM-Signature: sha256=' . $signature,
+        ];
+        $context = stream_context_create(['http' => [
+            'method' => 'POST',
+            'header' => implode("\r\n", $headers),
+            'content' => $raw,
+            'timeout' => 5,
+            'ignore_errors' => true,
+        ]]);
+        $response = file_get_contents('http://127.0.0.1:' . $port . '/internal/v1/' . $route, false, $context);
+        $status = 0;
+        foreach ($http_response_header ?? [] as $header) {
+            if (preg_match('/^HTTP\/\S+\s+(\d+)/', $header, $matches) === 1) $status = (int) $matches[1];
+        }
+        $decoded = is_string($response) ? json_decode($response, true) : null;
+        appAssert(is_array($decoded), 'PPAM HTTP response must be valid JSON.');
+        appAssert(($decoded['request_id'] ?? null) === $requestId, 'PPAM HTTP response must preserve request correlation.');
+        if ($status < 200 || $status >= 300) {
+            throw new RuntimeException('PPAM HTTP ' . $route . ' failed: ' . ($decoded['error']['code'] ?? 'unknown'));
+        }
+        appAssert(($decoded['ok'] ?? false) === true, 'PPAM HTTP operation must return ok=true.');
+        return $decoded['data'];
+    };
+
+    $httpMatching = $httpCall('matching/run', [
+        'roleAssignmentId' => $role->roleAssignmentId,
+        'requirementProfileId' => $requirements->profileId,
+        'requirementProfileVersion' => 1,
+        'evaluationInstant' => $evaluationInstant,
+    ], 'http-matching-001', $projectIdentity);
+    appAssert($httpMatching['eligibility'] === Eligibility::ELIGIBLE->value,
+        'HTTP matching must resolve the actual persisted profile and requirement snapshots.');
+    appAssert(($httpMatching['roleAssignmentId'] ?? null) === $role->roleAssignmentId,
+        'HTTP MatchingRun must pin the persisted role assignment.');
+
+    $httpStarted = $httpCall('negotiations/start', [
+        'matchingRunId' => $httpMatching['runId'],
+    ], 'http-start-001', $projectIdentity);
+    $httpSessionId = $httpStarted['sessionId'];
+    appAssert($httpStarted['status'] === 'OPEN', 'HTTP negotiation must start OPEN from MatchingRun.');
+
+    $httpCall('negotiations/propose', [
+        'sessionId' => $httpSessionId, 'propertyId' => 'p-rate',
+        'value' => 30, 'expectedPropertyRevision' => 0,
+    ], 'http-propose-rate-001', $candidateIdentity);
+    $httpCall('negotiations/accept', [
+        'sessionId' => $httpSessionId, 'propertyId' => 'p-rate',
+        'proposalRevision' => 1, 'expectedPropertyRevision' => 1,
+    ], 'http-accept-rate-001', $projectIdentity);
+    $httpCall('negotiations/propose', [
+        'sessionId' => $httpSessionId, 'propertyId' => 'p-hours',
+        'value' => 20, 'expectedPropertyRevision' => 0,
+    ], 'http-propose-hours-001', $projectIdentity);
+    $httpCall('negotiations/accept', [
+        'sessionId' => $httpSessionId, 'propertyId' => 'p-hours',
+        'proposalRevision' => 1, 'expectedPropertyRevision' => 1,
+    ], 'http-accept-hours-001', $candidateIdentity);
+    $httpComplete = $httpCall('negotiations/complete', [
+        'sessionId' => $httpSessionId, 'expectedSessionRevision' => 4,
+    ], 'http-complete-001', $projectIdentity);
+    appAssert($httpComplete['status'] === 'COMPLETE' && $httpComplete['revision'] === 5,
+        'HTTP negotiation completion must persist the complete lifecycle.');
+
+    $httpDraft = $httpCall('drafts/compose', [
+        'sessionId' => $httpSessionId,
+        'draftId' => 'http-application-draft-001',
+        'draftVersion' => 1,
+    ], 'http-draft-compose-001', $projectIdentity);
+    appAssert(($httpDraft['status'] ?? null) === 'COMPLETE',
+        'HTTP Agreement Draft must be composed from persisted negotiation state.');
+    appAssert(count($httpDraft['terms'] ?? []) === 2,
+        'HTTP Agreement Draft must include both accepted contractual terms.');
+    $httpDraftReload = $httpCall('drafts/get', [
+        'draftId' => 'http-application-draft-001', 'draftVersion' => 1,
+    ], '', $candidateIdentity);
+    appAssert(($httpDraftReload['contentHash'] ?? null) === ($httpDraft['contentHash'] ?? null),
+        'HTTP draft read must return the same immutable persisted artifact.');
+} finally {
+    proc_terminate($server);
+    proc_close($server);
+    foreach (glob($httpDbRoot . '/*') ?: [] as $file) @unlink($file);
+    @rmdir($httpDbRoot);
+}
+
+echo "PPAM signed HTTP application E2E: 12 passed, 0 failed\n";
 
 echo "PPAM application boundary: 10 passed, 0 failed\n";
