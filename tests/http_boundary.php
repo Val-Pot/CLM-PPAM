@@ -89,7 +89,7 @@ try {
         'payload' => ['probe' => 'unknown-route'],
     ], JSON_THROW_ON_ERROR));
     httpAssert($unknownStatus === 404 && ($unknown['error']['code'] ?? null) === 'NOT_FOUND',
-        'Unknown paths must fail closed with a stable 404 envelope.');
+        'Unknown paths must fail closed with a stable 404 envelope; got status=' . $unknownStatus . ' body=' . json_encode($unknown));
     httpAssert(!str_contains(json_encode($unknown), 'ApplicationBoundary.php')
         && !str_contains(json_encode($unknown), 'Stack trace'),
         'HTTP failures must not expose internal implementation details.');
