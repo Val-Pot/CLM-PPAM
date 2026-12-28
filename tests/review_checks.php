@@ -63,8 +63,10 @@ foreach ([30,35] as $amount) {
             $t?->valueOrigin, $t?->sourceAssignment['assignmentId'] ?? null, $t?->evidence['evidenceId'] ?? null,
             $t?->evidence['assignmentId'] ?? null];
         $ok = $amount === 30
-            ? ($draft->status === AgreementDraftStatus::COMPLETE && $t?->value === 30 && $t?->evidence['assignmentId'] === 'assignment-1')
-            : ($draft->status === AgreementDraftStatus::INCOMPLETE && ($t === null || $t->valueOrigin === 'EXPLICIT_NEGOTIATED_VALUE'));
+            ? ($draft->status === AgreementDraftStatus::COMPLETE && $t?->value === 30
+                && $t?->sourceAssignment['assignmentId'] === 'assignment-1'
+                && $t?->evidence['evidenceId'] === 'proof-30')
+            : ($draft->status === AgreementDraftStatus::INCOMPLETE && $t === null);
         return [$ok, $data];
     });
 }

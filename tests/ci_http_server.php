@@ -141,7 +141,7 @@ function ci_summary(NegotiationSession $session): array
 function ci_payload(array $body, array $allowed): array
 {
     $payload = $body['payload'] ?? null;
-    if (!is_array($payload) || array_is_list($payload)) {
+    if (!is_array($payload) || ($payload !== [] && array_is_list($payload))) {
         throw new DomainException('INVALID_REQUEST');
     }
     $unknown = array_diff(array_keys($payload), $allowed);
