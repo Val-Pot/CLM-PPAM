@@ -15,9 +15,11 @@ php tests/run.php
 php tests/negotiation.php
 php tests/composer.php
 php tests/agent_scenarios.php
+php tests/disclosure_persistence.php
+php tests/lifecycle_persistence.php
 ```
 
-The P1/P2 runner executes profile resolution, matching, ranking, and boundary scenarios. The P3 runner executes negotiation transitions. The P4 runner executes draft composition. The P5 runner exercises the structured agent command contract over P3/P4. The P1/P2 runner writes `build/ppam-test-report.json`.
+The P1/P2 runner executes profile resolution, matching, ranking, and boundary scenarios. The P3 runner executes negotiation transitions. The P4 runner executes draft composition. The P5 runner exercises the structured agent command contract over P3/P4. The P1/P2 runner writes `build/ppam-test-report.json`. The lifecycle persistence test starts four independent PHP processes against a temporary SQLite file.
 
 ## Implemented domain slices
 
