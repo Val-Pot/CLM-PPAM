@@ -162,7 +162,7 @@ function ci_idempotent(array $actor, string $operation, string $key, array $payl
 {
     if ($key === '') throw new DomainException('IDEMPOTENCY_KEY_REQUIRED');
     $scope = hash('sha256', $actor['principalId'] . "\0" . $operation . "\0" . $key);
-    $commandHash = PPAM\\CanonicalJson::hash($payload);
+    $commandHash = PPAM\CanonicalJson::hash($payload);
     $existing = $_SESSION['idempotency'][$scope] ?? null;
     if (is_array($existing)) {
         if (!is_string($existing['hash'] ?? null) || !hash_equals($existing['hash'], $commandHash)) {
