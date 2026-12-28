@@ -301,6 +301,30 @@ try {
     appAssert($httpRankingReplay['runId'] === $httpRanking['runId']
         && $httpRankingReplay['inputSnapshotHash'] === $httpRanking['inputSnapshotHash'],
         'Ranking retry with the same idempotency key and payload must replay the immutable result.');
+    try {
+        $httpCall('ranking/run', [
+            'matchingRunIds' => [$httpMatching['runId']],
+            'rankingProfile' => [
+                'profileId' => 'different-ranking-profile',
+                'version' => 1,
+                'requirementProfileId' => $requirements->profileId,
+                'requirementProfileVersion' => 1,
+                'minimumCoverageBasisPoints' => 10000,
+                'rules' => [[
+                    'propertyId' => 'p-language',
+                    'weight' => 100,
+                    'matchScoreBasisPoints' => 10000,
+                    'mismatchScoreBasisPoints' => 0,
+                    'missingTreatment' => 'SCORE',
+                    'missingScoreBasisPoints' => 0,
+                ]],
+            ],
+        ], 'http-ranking-001', $projectIdentity);
+        throw new RuntimeException('Ranking idempotency key must reject a different payload.');
+    } catch (RuntimeException $error) {
+        appAssert(str_contains($error->getMessage(), 'IDEMPOTENCY_CONFLICT'),
+            'Ranking key reuse with a different payload must return IDEMPOTENCY_CONFLICT.');
+    }
 
     $httpStarted = $httpCall('negotiations/start', [
         'matchingRunId' => $httpMatching['runId'],
