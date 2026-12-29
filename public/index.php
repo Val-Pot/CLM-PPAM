@@ -9,6 +9,11 @@ use PPAM\SqliteDisclosureGrantRepository;
 use PPAM\SqliteIdentityRepository;
 use PPAM\SqliteLifecycleRepository;
 
+function ppam_test_debug(string $message): void
+{
+    if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] ' . $message);
+}
+
 function ppam_response(int $status, array $body): never
 {
     http_response_code($status);
@@ -58,6 +63,7 @@ function ppam_public_error(Throwable $error, string $requestId): never
 }
 
 $requestId = $_SERVER['HTTP_X_REQUEST_ID'] ?? '';
+ppam_test_debug('request start route=' . ($_SERVER['REQUEST_URI'] ?? ''));
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     ppam_response(405, ['schema_version' => '1', 'request_id' => $requestId, 'ok' => false,
         'error' => ['code' => 'METHOD_NOT_ALLOWED', 'message' => 'POST is required.', 'retryable' => false]]);
@@ -122,21 +128,27 @@ try {
         throw new DomainException('INVALID_REQUEST');
     }
 
+    ppam_test_debug('request envelope verified');
     $databasePath = getenv('PPAM_DB_PATH') ?: '';
     if ($databasePath === '' || $databasePath === ':memory:') {
         throw new RuntimeException('Production PPAM_DB_PATH must be a persistent SQLite file.');
     }
+    ppam_test_debug('before database open');
     $pdo = new PDO('sqlite:' . $databasePath, null, null, [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     ]);
+    ppam_test_debug('database opened');
     $pdo->exec('PRAGMA journal_mode = WAL');
+    ppam_test_debug('WAL enabled');
     $pdo->exec('PRAGMA synchronous = FULL');
     $lifecycle = new SqliteLifecycleRepository($pdo);
     $disclosures = new SqliteDisclosureGrantRepository($pdo);
     $identities = new SqliteIdentityRepository($pdo);
     $application = new PPAMApplicationService($pdo, $lifecycle, $disclosures, $identities);
+    ppam_test_debug('application constructed');
 
+    ppam_test_debug('before route dispatch');
     $data = match ($route) {
         '/internal/v1/matching/run' => $application->createMatchingRun(
             $identity['issuer'], $identity['subject'], $payload, $idempotencyKey,
@@ -184,6 +196,7 @@ try {
         default => throw new DomainException('NOT_FOUND'),
     };
 
+    ppam_test_debug('route completed');
     ppam_response(200, ['schema_version' => '1', 'request_id' => $requestId, 'ok' => true, 'data' => $data]);
 } catch (Throwable $error) {
     ppam_public_error($error, $requestId);
