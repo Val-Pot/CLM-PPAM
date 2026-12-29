@@ -11,7 +11,7 @@ foreach ([
     'propose' => 'ppam_negotiation_events',
     'compose' => 'ppam_agreement_drafts',
 ] as $label => $table) {
-    $db = new \\PDO('sqlite::memory:');
+    $db = new \PDO('sqlite::memory:');
     [$app, $sid, $match] = review4_seed($db);
     $submit = match ($label) {
         'start' => fn() => $app->startNegotiation(
@@ -34,10 +34,10 @@ foreach ([
                WHEN NEW.idempotency_key='additional' BEGIN SELECT RAISE(ABORT,'test response fault'); END");
     try {
         $submit();
-        throw new \\RuntimeException('Expected an injected SQLite write error');
+        throw new \RuntimeException('Expected an injected SQLite write error');
     } catch (DomainException $error) {
         if ($error->getMessage() !== 'PPAM lifecycle persistence conflict.') throw $error;
-    } catch (\\PDOException $error) {
+    } catch (\PDOException $error) {
         if (!str_contains($error->getMessage(), 'test response fault')) throw $error;
     }
     $afterFailure = $count() - $initial;
