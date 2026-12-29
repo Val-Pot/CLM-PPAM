@@ -134,11 +134,15 @@ check('P2 associative SET proposal is rejected before sorting', function () use 
     return [false, 'Associative SET was accepted as a list'];
 });
 
-check('P3 DECIMAL rejects imprecise large float inputs', function () {
-    $req = new RequirementProperty(new PropertyDefinition('number', 1, 'NUMBER', 'DECIMAL'),
-        RequirementLevel::MANDATORY, Comparator::EXACT, ['value' => 9007199254740992]);
-    $m = assessment($req, 9007199254740992.0)[2];
-    return [$m->eligibility === Eligibility::INELIGIBLE, [$m->eligibility, $m->properties[0]->outcome]];
+check('P3 DECIMAL rejects imprecise large float inputs before hashing or persistence', function () {
+    try {
+        $req = new RequirementProperty(new PropertyDefinition('number', 1, 'NUMBER', 'DECIMAL'),
+            RequirementLevel::MANDATORY, Comparator::EXACT, ['value' => 9007199254740992]);
+        assessment($req, 9007199254740992.0);
+    } catch (DomainException $error) {
+        return [true, $error->getMessage()];
+    }
+    return [false, 'Imprecise float was accepted'];
 });
 
 check('P5 numeric-looking grant IDs have bytewise stable snapshot hashes', function () {
