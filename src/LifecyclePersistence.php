@@ -427,7 +427,30 @@ SQL);
 
     public function appendNegotiationSession(NegotiationSession $session, int $expectedRevision): NegotiationSession
     {
-        return $this->transaction(function () use ($session, $expectedRevision): NegotiationSession {
+        return $this->transaction(fn(): NegotiationSession =>
+            $this->appendNegotiationSessionInTransaction($session, $expectedRevision)
+        );
+    }
+
+    /**
+     * Persist the command event and its application-level idempotency response
+     * in one SQLite transaction on the shared application connection.
+     */
+    public function appendNegotiationSessionAndThen(
+        NegotiationSession $session,
+        int $expectedRevision,
+        callable $afterPersist,
+    ): mixed {
+        return $this->transaction(function () use ($session, $expectedRevision, $afterPersist): mixed {
+            $persisted = $this->appendNegotiationSessionInTransaction($session, $expectedRevision);
+            return $afterPersist($persisted);
+        });
+    }
+
+    private function appendNegotiationSessionInTransaction(
+        NegotiationSession $session,
+        int $expectedRevision,
+    ): NegotiationSession {
             $q = $this->pdo->prepare('SELECT h.revision,s.context_hash FROM ppam_negotiation_session_heads h JOIN ppam_negotiation_sessions s ON s.session_id=h.session_id WHERE h.session_id=?');
             $q->execute([$session->sessionId]);
             $row = $q->fetch(PDO::FETCH_ASSOC);
@@ -469,7 +492,6 @@ SQL);
             $update->execute([count($session->events), $session->sessionId, $expectedRevision]);
             if ($update->rowCount() !== 1) throw new DomainException('STALE_SESSION_REVISION: concurrent command won the session revision.');
             return $session;
-        });
     }
 
     public function loadNegotiationSession(string $sessionId): NegotiationSession
@@ -486,19 +508,34 @@ SQL);
 
     public function saveDraft(AgreementDraftResult $draft): void
     {
+        $this->transaction(fn() => $this->saveDraftInTransaction($draft));
+    }
+
+    /**
+     * Persist a draft and its idempotency response atomically.
+     * The callback must use the same PDO connection as this repository.
+     */
+    public function saveDraftAndThen(AgreementDraftResult $draft, callable $afterSave): mixed
+    {
+        return $this->transaction(function () use ($draft, $afterSave): mixed {
+            $this->saveDraftInTransaction($draft);
+            return $afterSave();
+        });
+    }
+
+    private function saveDraftInTransaction(AgreementDraftResult $draft): void
+    {
         $payload = $draft->jsonSerialize();
         $json = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        $this->transaction(function () use ($draft, $json): void {
-            $q = $this->pdo->prepare('SELECT content_hash FROM ppam_agreement_drafts WHERE draft_id=? AND draft_version=?');
-            $q->execute([$draft->draftId, $draft->draftVersion]);
-            $existing = $q->fetchColumn();
-            if (is_string($existing)) {
-                if (!hash_equals($existing, $draft->contentHash)) throw new DomainException('Draft revision already exists with different immutable content.');
-                return;
-            }
-            $this->pdo->prepare('INSERT INTO ppam_agreement_drafts(draft_id,draft_version,session_id,content_hash,payload_json) VALUES(?,?,?,?,?)')
-                ->execute([$draft->draftId, $draft->draftVersion, $draft->sessionId, $draft->contentHash, $json]);
-        });
+        $q = $this->pdo->prepare('SELECT content_hash FROM ppam_agreement_drafts WHERE draft_id=? AND draft_version=?');
+        $q->execute([$draft->draftId, $draft->draftVersion]);
+        $existing = $q->fetchColumn();
+        if (is_string($existing)) {
+            if (!hash_equals($existing, $draft->contentHash)) throw new DomainException('Draft revision already exists with different immutable content.');
+            return;
+        }
+        $this->pdo->prepare('INSERT INTO ppam_agreement_drafts(draft_id,draft_version,session_id,content_hash,payload_json) VALUES(?,?,?,?,?)')
+            ->execute([$draft->draftId, $draft->draftVersion, $draft->sessionId, $draft->contentHash, $json]);
     }
 
     public function loadDraft(string $draftId, int $version): array
