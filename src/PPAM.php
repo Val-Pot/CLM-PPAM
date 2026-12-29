@@ -1033,8 +1033,7 @@ final class MatchingEngine
             'evaluationInstant' => $input->evaluationInstant,
             'matchingRuleSetVersion' => $input->matchingRuleSetVersion,
         ];
-        $inputHash = CanonicalJson::hash($hashPayload);
-        return new MatchingResult($input->runId, $input->createdAt, $input->evaluationInstant, $inputHash, $input->matchingRuleSetVersion, $eligibility, $readiness, $results, $auditTrace, [
+        return new MatchingResult($input->runId, $input->createdAt, $input->evaluationInstant, CanonicalJson::hash($hashPayload), $input->matchingRuleSetVersion, $eligibility, $readiness, $results, $auditTrace, [
             'requirementProfile' => ['id' => $input->requirements->profileId, 'version' => $input->requirements->version],
             'requirementProfileHash' => CanonicalJson::hash(['profileId' => $input->requirements->profileId, 'version' => $input->requirements->version, 'projectId' => $input->requirements->projectId, 'roleTemplateId' => $input->requirements->roleTemplateId, 'roleTemplateVersion' => $input->requirements->roleTemplateVersion, 'properties' => $sortedRequirements]),
             'participantId' => $input->roleAssignment->participantId,
