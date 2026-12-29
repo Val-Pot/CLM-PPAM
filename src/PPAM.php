@@ -991,9 +991,7 @@ final class MatchingEngine
 
     public function match(MatchingInput $input): MatchingResult
     {
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] engine match begin run=' . $input->runId);
         $this->validateEvidenceSnapshot($input);
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] engine evidence validated run=' . $input->runId);
         $results = [];
         $auditTrace = [];
         $eligibility = Eligibility::ELIGIBLE;
@@ -1003,9 +1001,7 @@ final class MatchingEngine
 
         foreach ($requirements as $requirement) {
             $definition = $requirement->definition;
-            if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] engine property begin=' . $definition->propertyId);
             $resolution = $this->resolver->resolve($definition->propertyId, $input);
-            if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] engine property resolved=' . $definition->propertyId);
             foreach ($resolution->auditTrace as $entry) $auditTrace[] = $entry + ['propertyId' => $definition->propertyId];
             if ($resolution->outcome === PropertyOutcome::CONFLICT) $result = $this->nonValueResult($requirement, PropertyOutcome::CONFLICT, 'PROFILE_VALUE_CONFLICT', 'Competing values exist at the same profile precedence.');
             elseif ($resolution->assignment === null) $result = $this->nonValueResult($requirement, PropertyOutcome::UNKNOWN, 'VALUE_UNKNOWN', 'No applicable disclosed value is available.');
@@ -1020,7 +1016,6 @@ final class MatchingEngine
             }
             $results[] = $result;
             [$eligibility, $readiness] = $this->aggregate($eligibility, $readiness, $requirement, $result);
-            if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] engine property complete=' . $definition->propertyId);
         }
 
         $sortedRequirements = $input->requirements->properties;
@@ -1038,9 +1033,7 @@ final class MatchingEngine
             'evaluationInstant' => $input->evaluationInstant,
             'matchingRuleSetVersion' => $input->matchingRuleSetVersion,
         ];
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] engine hash begin run=' . $input->runId);
         $inputHash = CanonicalJson::hash($hashPayload);
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] engine hash complete run=' . $input->runId);
         return new MatchingResult($input->runId, $input->createdAt, $input->evaluationInstant, $inputHash, $input->matchingRuleSetVersion, $eligibility, $readiness, $results, $auditTrace, [
             'requirementProfile' => ['id' => $input->requirements->profileId, 'version' => $input->requirements->version],
             'requirementProfileHash' => CanonicalJson::hash(['profileId' => $input->requirements->profileId, 'version' => $input->requirements->version, 'projectId' => $input->requirements->projectId, 'roleTemplateId' => $input->requirements->roleTemplateId, 'roleTemplateVersion' => $input->requirements->roleTemplateVersion, 'properties' => $sortedRequirements]),
