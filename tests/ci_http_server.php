@@ -35,13 +35,6 @@ const CI_ISSUER = 'https://ci.ppam.test/';
 const CI_PROJECT_SUBJECT = 'project-owner';
 const CI_CANDIDATE_SUBJECT = 'candidate';
 
-function ci_debug(string $message): void
-{
-    if (getenv('PPAM_CI_DEBUG') === '1') {
-        error_log('[ppam-ci] ' . $message);
-    }
-}
-
 function ci_json_response(int $status, array $body): never
 {
     http_response_code($status);
@@ -168,18 +161,14 @@ function ci_engine_key(array $actor, string $operation, string $key): string
 function ci_idempotent(array $actor, string $operation, string $key, array $payload, callable $execute): array
 {
     if ($key === '') throw new DomainException('IDEMPOTENCY_KEY_REQUIRED');
-    ci_debug('idempotency begin operation=' . $operation);
     $scope = hash('sha256', $actor['principalId'] . "\0" . $operation . "\0" . $key);
-    ci_debug('idempotency payload=' . json_encode($payload, JSON_PARTIAL_OUTPUT_ON_ERROR));
     // This CI-only transport stub checks exact JSON replay; production
     // application idempotency is exercised through ApplicationBoundary tests.
     $commandHash = hash('sha256', json_encode(
         $payload,
         JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
     ));
-    ci_debug('idempotency hash_done operation=' . $operation);
     $existing = $_SESSION['idempotency'][$scope] ?? null;
-    ci_debug('idempotency lookup_done operation=' . $operation);
     if (is_array($existing)) {
         if (!is_string($existing['hash'] ?? null) || !hash_equals($existing['hash'], $commandHash)) {
             throw new DomainException('IDEMPOTENCY_KEY_REUSED: key already belongs to a different command.');
@@ -225,7 +214,6 @@ try {
     $identity = $body['verified_identity'];
     $actor = ci_actor($identity);
     $route = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
-    ci_debug('route=' . $route . ' before session_start');
     $idempotencyKey = $body['idempotency_key'] ?? null;
     $queryRoutes = [
         '/internal/v1/negotiations/get',
@@ -239,14 +227,10 @@ try {
     session_name('PPAM_CI_SESSION');
     session_set_cookie_params(['httponly' => true, 'samesite' => 'Strict', 'secure' => false, 'path' => '/']);
     session_start();
-    ci_debug('route=' . $route . ' session_started');
 
     $clock = new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z'));
-    ci_debug('route=' . $route . ' clock_ready');
     $pdo = new PDO('sqlite::memory:');
-    ci_debug('route=' . $route . ' pdo_ready');
     $disclosureRepository = new SqliteDisclosureGrantRepository($pdo);
-    ci_debug('route=' . $route . ' repository_ready');
     $disclosureRepository->appendRevision(new DisclosureGrant(
         'ci-grant-1',
         1,
@@ -259,9 +243,7 @@ try {
         null,
         CI_CANDIDATE_SUBJECT,
     ), '2026-12-27T08:00:00Z');
-    ci_debug('route=' . $route . ' grant_saved');
     $engine = new NegotiationEngine($clock, new SqliteNegotiationDisclosureGuard($disclosureRepository));
-    ci_debug('route=' . $route . ' engine_ready');
     $data = match ($route) {
         '/internal/v1/negotiations/start' => (function () use ($actor, $idempotencyKey, $engine, $body): array {
             if ($actor['principalId'] !== CI_PROJECT_SUBJECT) throw new DomainException('FORBIDDEN');
@@ -289,12 +271,10 @@ try {
         '/internal/v1/negotiations/accept' => (function () use ($body, $actor, $engine, $idempotencyKey): array {
             $p = ci_payload($body, ['propertyId', 'proposalRevision', 'expectedPropertyRevision']);
             return ci_idempotent($actor, 'negotiations.accept', (string) $idempotencyKey, $p, function () use ($p, $actor, $engine, $idempotencyKey): array {
-                ci_debug('accept begin property=' . (string) ($p['propertyId'] ?? ''));
                 $session = ci_session();
                 $next = $engine->accept($session, (string) ($p['propertyId'] ?? ''), (int) ($p['proposalRevision'] ?? -1),
                     $actor['actorId'], $actor['principalId'], (int) ($p['expectedPropertyRevision'] ?? -1),
                     ci_engine_key($actor, 'negotiations.accept', (string) $idempotencyKey));
-                ci_debug('accept engine_done property=' . (string) ($p['propertyId'] ?? ''));
                 $_SESSION['negotiation'] = $next;
                 return ci_summary($next);
             });
@@ -334,9 +314,7 @@ try {
         })(),
         default => throw new DomainException('NOT_FOUND'),
     };
-    ci_debug('route=' . $route . ' before session_write_close');
     session_write_close();
-    ci_debug('route=' . $route . ' after session_write_close');
     ci_json_response(200, ['schema_version' => '1', 'request_id' => $body['request_id'], 'ok' => true, 'data' => $data]);
 } catch (DomainException $error) {
     if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
