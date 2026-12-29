@@ -188,7 +188,9 @@ $legacyStored = $pdo->prepare(
     'SELECT result_json FROM ppam_matching_batches WHERE issuer=? AND subject=? AND idempotency_key=?'
 );
 $legacyStored->execute([$projectIdentity['issuer'], $projectIdentity['subject'], 'legacy-batch-response-001']);
-$legacyBatchJson = json_decode((string) $legacyStored->fetchColumn(), true, 64, JSON_THROW_ON_ERROR);
+$legacyBatchRaw = $legacyStored->fetchColumn();
+$legacyStored->closeCursor();
+$legacyBatchJson = json_decode((string) $legacyBatchRaw, true, 64, JSON_THROW_ON_ERROR);
 foreach ($legacyBatchJson['matchingRuns'] as &$legacyRun) {
     $legacyRun['properties'] = $store->loadMatchingRun($legacyRun['runId'])->properties;
 }
@@ -200,6 +202,8 @@ $legacyBatchUpdate->execute([
     json_encode($legacyBatchJson, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
     $projectIdentity['issuer'], $projectIdentity['subject'], 'legacy-batch-response-001',
 ]);
+$legacyBatchUpdate->closeCursor();
+unset($legacyStored, $legacyBatchUpdate);
 $matchingRowsBeforeBatchReplay = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn();
 $legacyBatchReplay = $app->createMatchingBatch(
     $projectIdentity['issuer'], $projectIdentity['subject'], $batchPayload, 'legacy-batch-response-001',
