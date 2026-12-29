@@ -236,8 +236,11 @@ try {
     ci_debug('route=' . $route . ' session_started');
 
     $clock = new FixedNegotiationClock(new DateTimeImmutable('2026-12-27T10:00:00Z'));
+    ci_debug('route=' . $route . ' clock_ready');
     $pdo = new PDO('sqlite::memory:');
+    ci_debug('route=' . $route . ' pdo_ready');
     $disclosureRepository = new SqliteDisclosureGrantRepository($pdo);
+    ci_debug('route=' . $route . ' repository_ready');
     $disclosureRepository->appendRevision(new DisclosureGrant(
         'ci-grant-1',
         1,
@@ -250,7 +253,9 @@ try {
         null,
         CI_CANDIDATE_SUBJECT,
     ), '2026-12-27T08:00:00Z');
+    ci_debug('route=' . $route . ' grant_saved');
     $engine = new NegotiationEngine($clock, new SqliteNegotiationDisclosureGuard($disclosureRepository));
+    ci_debug('route=' . $route . ' engine_ready');
     $data = match ($route) {
         '/internal/v1/negotiations/start' => (function () use ($actor, $idempotencyKey, $engine, $body): array {
             if ($actor['principalId'] !== CI_PROJECT_SUBJECT) throw new DomainException('FORBIDDEN');
