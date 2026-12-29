@@ -383,4 +383,49 @@ check('P2 canonical command hash is stable for scalar acceptance payloads', func
     return [$first === $second && strlen($first) === 64, [$first, $second]];
 });
 
+check('P6 numeric-looking SET/property IDs start in either supplied order', function () {
+    $results = [];
+    foreach ([['02', '010'], ['010', '02']] as $index => $ids) {
+        $db = new \\PDO('sqlite::memory:');
+        $store = new SqliteLifecycleRepository($db);
+        $grants = new SqliteDisclosureGrantRepository($db);
+        $role = new RoleAssignment('numeric-order-role-' . $index, 'project', 'candidate', 'template', 1);
+        $terms = [];
+        $assignments = [];
+        foreach ($ids as $position => $id) {
+            $terms[] = new RequirementProperty(
+                new PropertyDefinition($id, 1, 'PROPERTY_' . $id, 'STRING'),
+                RequirementLevel::CONTRACTUAL,
+                Comparator::EXACT,
+                ['value' => 'v' . $position],
+                false,
+                true,
+            );
+            $assignments[] = new PropertyAssignment('assignment-' . $id, 1, 'candidate', $id, 1, 'v' . $position,
+                ContextType::PARTICIPANT, 'candidate', START, null);
+        }
+        $requirements = new RequirementProfile('numeric-order-profile-' . $index, 1, 'project', 'template', 1, $terms);
+        $profile = new ProfileSnapshot('numeric-order-candidate-' . $index, 1, ContextType::PARTICIPANT,
+            'candidate', 'candidate', $assignments);
+        $grant = new DisclosureGrant('numeric-order-grant-' . $index, 1, 'candidate', 'project', null, $ids,
+            [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION], START, null, 'candidate');
+        $projection = (new DisclosureProjector())->project($role, [$profile], $ids, [$grant]);
+        $snapshot = new DisclosureSnapshot('numeric-order-snapshot-' . $index, 1, [$grant], START, null);
+        $matching = (new MatchingEngine())->match(new MatchingInput('numeric-order-match-' . $index,
+            NOW, NOW, $requirements, $role, $projection, $snapshot, []));
+        $store->saveRoleAssignment($role);
+        $store->saveRequirementProfile($requirements);
+        $store->saveProfileSnapshot($profile);
+        $grants->appendRevision($grant, START);
+        $store->saveMatchingRun($matching);
+        $engine = new NegotiationEngine(new FixedNegotiationClock(new \\DateTimeImmutable(NOW)),
+            new SqliteNegotiationDisclosureGuard($grants));
+        $session = $store->startAndPersistSession($engine, 'numeric-order-session-' . $index,
+            'owner', $role, $requirements, $matching);
+        $results[] = array_keys($session->replay()->properties);
+    }
+    $ok = $results === [['010', '02'], ['010', '02']];
+    return [$ok, $results];
+});
+
 exit($failures === 0 ? 0 : 1);
