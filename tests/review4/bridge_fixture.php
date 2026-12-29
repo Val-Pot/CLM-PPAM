@@ -10,12 +10,12 @@ const REVIEW4_BUYER = 'buyer';
 const REVIEW4_SELLER = 'seller';
 const REVIEW4_SINCE = '2020-01-01T00:00:00Z';
 
-function review4_application(\\PDO $pdo): PPAMApplicationService {
+function review4_application(\PDO $pdo): PPAMApplicationService {
     return new PPAMApplicationService($pdo, new SqliteLifecycleRepository($pdo),
         new SqliteDisclosureGrantRepository($pdo), new SqliteIdentityRepository($pdo));
 }
 
-function review4_seed(\\PDO $pdo, ?RequirementProperty $term = null, mixed $value = 30): array {
+function review4_seed(\PDO $pdo, ?RequirementProperty $term = null, mixed $value = 30): array {
     $repository = new SqliteLifecycleRepository($pdo);
     $grants = new SqliteDisclosureGrantRepository($pdo);
     $people = new SqliteIdentityRepository($pdo);
@@ -36,7 +36,7 @@ function review4_seed(\\PDO $pdo, ?RequirementProperty $term = null, mixed $valu
     }
     $match = $app->createMatchingRun(REVIEW4_ISSUER, REVIEW4_BUYER, ['roleAssignmentId' => 'role',
         'requirementProfileId' => 'profile', 'requirementProfileVersion' => 1,
-        'evaluationInstant' => gmdate('Y-m-d\\TH:i:s\\Z', time() - 60)], 'match');
+        'evaluationInstant' => gmdate('Y-m-d\TH:i:s\Z', time() - 60)], 'match');
     $opened = $app->startNegotiation(REVIEW4_ISSUER, REVIEW4_BUYER, ['matchingRunId' => $match['runId']], 'start');
     return [$app, $opened['sessionId'], $match];
 }
