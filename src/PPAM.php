@@ -377,8 +377,21 @@ final class DecimalExact
     private static function canonical(int|float|string $value): string
     {
         if (is_int($value)) $raw = (string) $value;
-        elseif (is_float($value)) $raw = json_encode($value, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
-        else $raw = $value;
+        elseif (is_float($value)) {
+            $raw = json_encode($value, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+            if (stripos($raw, 'e') !== false) {
+                [$mantissa, $exponent] = preg_split('/e/i', $raw);
+                $negativeExponent = (int) $exponent;
+                $negativeSign = str_starts_with($mantissa, '-') ? '-' : '';
+                if ($negativeSign !== '') $mantissa = substr($mantissa, 1);
+                [$integerPart, $fractionPart] = array_pad(explode('.', $mantissa, 2), 2, '');
+                $digits = $integerPart . $fractionPart;
+                $decimalPosition = strlen($integerPart) + $negativeExponent;
+                if ($decimalPosition <= 0) $raw = $negativeSign . '0.' . str_repeat('0', -$decimalPosition) . $digits;
+                elseif ($decimalPosition >= strlen($digits)) $raw = $negativeSign . $digits . str_repeat('0', $decimalPosition - strlen($digits));
+                else $raw = $negativeSign . substr($digits, 0, $decimalPosition) . '.' . substr($digits, $decimalPosition);
+            }
+        } else $raw = $value;
         $sign = '';
         if (str_starts_with($raw, '-')) { $sign = '-'; $raw = substr($raw, 1); }
         $parts = explode('.', $raw, 2);
