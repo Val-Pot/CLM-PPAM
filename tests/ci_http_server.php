@@ -35,18 +35,10 @@ const CI_ISSUER = 'https://ci.ppam.test/';
 const CI_PROJECT_SUBJECT = 'project-owner';
 const CI_CANDIDATE_SUBJECT = 'candidate';
 
-function ci_debug(string $message): void
-{
-    if (getenv('PPAM_CI_DEBUG') === '1') error_log('[ppam-ci] ' . $message);
-}
-
 function ci_json_response(int $status, array $body): never
 {
-    ci_debug('response begin status=' . $status);
     if (session_status() === PHP_SESSION_ACTIVE) {
-        ci_debug('response session close begin');
         session_write_close();
-        ci_debug('response session close complete');
     }
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
@@ -173,14 +165,12 @@ function ci_idempotent(array $actor, string $operation, string $key, array $payl
 {
     if ($key === '') throw new DomainException('IDEMPOTENCY_KEY_REQUIRED');
     $scope = hash('sha256', $actor['principalId'] . "\0" . $operation . "\0" . $key);
-    ci_debug('idempotency begin operation=' . $operation);
     // This CI-only transport stub checks exact JSON replay; production
     // application idempotency is exercised through ApplicationBoundary tests.
     $commandHash = hash('sha256', json_encode(
         $payload,
         JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
     ));
-    ci_debug('idempotency hash complete operation=' . $operation);
     $existing = $_SESSION['idempotency'][$scope] ?? null;
     if (is_array($existing)) {
         if (!is_string($existing['hash'] ?? null) || !hash_equals($existing['hash'], $commandHash)) {
@@ -306,12 +296,9 @@ try {
         '/internal/v1/drafts/compose' => (function () use ($body, $actor, $idempotencyKey): array {
             $p = ci_payload($body, ['draftId', 'draftVersion']);
             return ci_idempotent($actor, 'drafts.compose', (string) $idempotencyKey, $p, function () use ($p): array {
-                ci_debug('compose closure begin');
                 $session = ci_session();
-                ci_debug('compose session loaded');
                 $snapshot = new DraftInclusionSnapshot('ci-inclusion-' . (int) ($p['draftVersion'] ?? 1),
                     $session->sessionId, (int) ($p['draftVersion'] ?? 1), []);
-                ci_debug('compose before composer');
                 $draft = (new AgreementDraftComposer())->compose(
                     (string) ($p['draftId'] ?? 'ci-draft'),
                     (int) ($p['draftVersion'] ?? 1),
@@ -319,9 +306,7 @@ try {
                     $snapshot,
                     new CompositionRuleSet('CI-COMPOSITION', 1)
                 );
-                ci_debug('compose after composer');
                 $_SESSION['draft'] = $draft->jsonSerialize();
-                ci_debug('compose draft serialized');
                 return $_SESSION['draft'];
             });
         })(),
