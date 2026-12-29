@@ -409,7 +409,7 @@ check('P6 numeric-looking SET/property IDs start in either supplied order', func
             'candidate', 'candidate', $assignments);
         $grant = new DisclosureGrant('numeric-order-grant-' . $index, 1, 'candidate', 'project', null, $ids,
             [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION], START, null, 'candidate');
-        $snapshot = new DisclosureSnapshot('numeric-order-snapshot-' . $index, 1, [$grant], START, null);
+        $snapshot = new DisclosureSnapshot('numeric-order-snapshot-' . $index, [$grant]);
         $projection = (new DisclosureProjector())->project($role, [$profile], $snapshot, $ids, NOW, NOW);
         $matching = (new MatchingEngine())->match(new MatchingInput('numeric-order-match-' . $index,
             NOW, NOW, $requirements, $role, $projection, $snapshot, []));
