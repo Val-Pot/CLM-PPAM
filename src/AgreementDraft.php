@@ -509,7 +509,7 @@ final class AgreementDraftComposer
     {
         $definition = $requirement->definition;
         $validType = match ($definition->valueType) {
-            'DECIMAL' => is_int($value) || is_float($value),
+            'DECIMAL' => DecimalExact::isSupported($value),
             'INTEGER' => is_int($value),
             'STRING' => is_string($value),
             'BOOLEAN' => is_bool($value),
@@ -521,12 +521,12 @@ final class AgreementDraftComposer
         if (!$validType) return false;
         $constraint = $requirement->constraint;
         return match ($requirement->comparator) {
-            Comparator::MIN => is_numeric($value) && $value >= $constraint['min'],
-            Comparator::MAX => is_numeric($value) && $value <= $constraint['max'],
-            Comparator::RANGE => is_numeric($value) && $value >= $constraint['min'] && $value <= $constraint['max'],
+            Comparator::MIN => is_numeric($value) && DecimalExact::compare($value, $constraint['min']) >= 0,
+            Comparator::MAX => is_numeric($value) && DecimalExact::compare($value, $constraint['max']) <= 0,
+            Comparator::RANGE => is_numeric($value) && DecimalExact::compare($value, $constraint['min']) >= 0 && DecimalExact::compare($value, $constraint['max']) <= 0,
             Comparator::EXACT => match ($definition->valueType) {
                 'INTEGER' => is_int($value) && is_int($constraint['value']) && $value === $constraint['value'],
-                'DECIMAL' => (is_int($value) || is_float($value)) && (is_int($constraint['value']) || is_float($constraint['value'])) && (!is_float($value) || abs($value) <= 9007199254740991) && (!is_float($constraint['value']) || abs($constraint['value']) <= 9007199254740991) && CanonicalJson::encode($value) === CanonicalJson::encode($constraint['value']),
+                'DECIMAL' => DecimalExact::equals($value, $constraint['value']),
                 'SET' => is_array($value) && is_array($constraint['value'])
                     && self::sameStringSet($value, $constraint['value']),
                 default => $value === $constraint['value'],
