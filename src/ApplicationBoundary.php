@@ -254,7 +254,7 @@ SQL);
         $requirementId = self::requiredString($payload, 'requirementProfileId');
         $requirementVersion = self::requiredInt($payload, 'requirementProfileVersion');
         $evaluationInstant = self::requiredString($payload, 'evaluationInstant');
-        new DateTimeImmutable($evaluationInstant);
+        self::parseEvaluationInstant($evaluationInstant);
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
 
         $role = $this->lifecycle->loadRoleAssignment($roleId);
@@ -311,18 +311,7 @@ SQL);
         $requirementId = self::requiredString($payload, 'requirementProfileId');
         $requirementVersion = self::requiredInt($payload, 'requirementProfileVersion');
         $evaluationInstant = self::requiredString($payload, 'evaluationInstant');
-        if (preg_match('/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-](?:0\\d|1\\d|2[0-3]):[0-5]\\d)$/D', $evaluationInstant) !== 1) {
-            throw new DomainException('INVALID_REQUEST');
-        }
-        try {
-            new DateTimeImmutable($evaluationInstant);
-            $dateErrors = DateTimeImmutable::getLastErrors();
-            if (is_array($dateErrors) && ($dateErrors['warning_count'] > 0 || $dateErrors['error_count'] > 0)) {
-                throw new DomainException('INVALID_REQUEST');
-            }
-        } catch (\Throwable) {
-            throw new DomainException('INVALID_REQUEST');
-        }
+        self::parseEvaluationInstant($evaluationInstant);
 
         $inputHash = CanonicalJson::hash($payload);
         $batchId = 'matching-batch-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 28);
@@ -803,6 +792,25 @@ SQL);
         $session = $this->lifecycle->loadNegotiationSession((string) ($draft['sessionId'] ?? ''));
         $this->sessionMembership($issuer, $subject, $session);
         return $draft;
+    }
+
+    private static function parseEvaluationInstant(string $value): DateTimeImmutable
+    {
+        // DateTimeImmutable normalizes invalid calendar dates and accepts
+        // relative expressions. Matching requires an explicit RFC 3339 instant.
+        if (preg_match('/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-](?:0\\d|1\\d|2[0-3]):[0-5]\\d)$/D', $value) !== 1) {
+            throw new DomainException('INVALID_REQUEST');
+        }
+        try {
+            $instant = new DateTimeImmutable($value);
+            $errors = DateTimeImmutable::getLastErrors();
+            if (is_array($errors) && ($errors['warning_count'] > 0 || $errors['error_count'] > 0)) {
+                throw new DomainException('INVALID_REQUEST');
+            }
+            return $instant;
+        } catch (\\Throwable) {
+            throw new DomainException('INVALID_REQUEST');
+        }
     }
 
     private static function assertKeys(array $payload, array $allowed): void
