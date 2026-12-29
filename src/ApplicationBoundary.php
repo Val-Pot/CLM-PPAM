@@ -271,17 +271,12 @@ SQL);
         $requirementVersion = self::requiredInt($payload, 'requirementProfileVersion');
         $evaluationInstant = self::requiredString($payload, 'evaluationInstant');
         self::assertEvaluationInstant($evaluationInstant);
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run date validated role=' . $roleId);
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
 
         $role = $this->lifecycle->loadRoleAssignment($roleId);
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run role loaded role=' . $roleId);
         $this->assertProjectPrincipal($issuer, $subject, $role);
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run principal verified role=' . $roleId);
         $requirements = $this->lifecycle->loadRequirementProfile($requirementId, $requirementVersion);
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run requirements loaded role=' . $roleId);
         $profiles = $this->profileSnapshotsFor($role);
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run profiles loaded role=' . $roleId);
         $createdAt = $batchCreatedAt ?? $this->now();
         $runId = 'matching-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
 
@@ -308,16 +303,12 @@ SQL);
         $resolved = (new DisclosureResolver($this->disclosures))->resolve(
             $role, $profiles, $propertyIds, $evaluationInstant, $createdAt,
         );
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run disclosure resolved role=' . $roleId);
         $matchingEngine = new MatchingEngine();
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run matching begin role=' . $roleId);
         $matching = $matchingEngine->match(new MatchingInput(
             $runId, $createdAt, $evaluationInstant, $requirements, $role,
             $resolved['projection'], $resolved['disclosureSnapshot'], [],
         ));
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run matching complete role=' . $roleId);
         $this->lifecycle->saveMatchingRun($matching);
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run persisted role=' . $roleId);
         return $this->matchingSummary($matching);
     }
 
@@ -338,17 +329,14 @@ SQL);
         $requirementVersion = self::requiredInt($payload, 'requirementProfileVersion');
         $evaluationInstant = self::requiredString($payload, 'evaluationInstant');
         self::assertEvaluationInstant($evaluationInstant);
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] batch date validated');
 
         $inputHash = CanonicalJson::hash($payload);
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] batch input hash computed');
         $batchId = 'matching-batch-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 28);
         $lookup = $this->pdo->prepare(
             'SELECT input_hash, status, created_at, result_json FROM ppam_matching_batches WHERE issuer = :issuer AND subject = :subject AND idempotency_key = :key'
         );
         $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
         $existing = $lookup->fetch(PDO::FETCH_ASSOC);
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] batch idempotency lookup complete');
         if (is_array($existing) && !hash_equals((string) $existing['input_hash'], $inputHash)) {
             throw new DomainException('IDEMPOTENCY_CONFLICT');
         }
@@ -366,12 +354,10 @@ SQL);
                 "INSERT INTO ppam_matching_batches (batch_id, issuer, subject, idempotency_key, input_hash, status, created_at, result_json) VALUES (:batch_id, :issuer, :subject, :key, :input_hash, 'PROCESSING', :created_at, NULL)"
             );
             try {
-                if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] batch insert begin');
                 $insertBatch->execute([
                     'batch_id' => $batchId, 'issuer' => $issuer, 'subject' => $subject,
                     'key' => $idempotencyKey, 'input_hash' => $inputHash, 'created_at' => $createdAt,
                 ]);
-                if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] batch insert complete');
             } catch (\PDOException) {
                 $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
                 $existing = $lookup->fetch(PDO::FETCH_ASSOC);
@@ -389,7 +375,6 @@ SQL);
 
         $runs = [];
         foreach ($roleIds as $roleId) {
-            if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] batch run begin role=' . $roleId);
             $derivedKey = $idempotencyKey . ':' . substr(hash('sha256', $roleId), 0, 24);
             $run = $this->createMatchingRun($issuer, $subject, [
                 'roleAssignmentId' => $roleId,
@@ -398,7 +383,6 @@ SQL);
                 'evaluationInstant' => $evaluationInstant,
             ], $derivedKey, $createdAt);
             $runs[] = $this->matchingBatchSummary($run);
-            if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] batch run complete role=' . $roleId);
         }
         $result = [
             'batchId' => $batchId,
@@ -407,7 +391,6 @@ SQL);
             'requirementProfile' => ['id' => $requirementId, 'version' => $requirementVersion],
             'matchingRuns' => $runs,
         ];
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] batch completion update begin');
         $complete = $this->pdo->prepare(
             "UPDATE ppam_matching_batches SET status = 'COMPLETE', result_json = :result WHERE batch_id = :batch_id AND input_hash = :input_hash"
         );
@@ -416,7 +399,6 @@ SQL);
             'batch_id' => $batchId,
             'input_hash' => $inputHash,
         ]);
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] batch completion update complete');
         return $result;
     }
 
