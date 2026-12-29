@@ -315,4 +315,60 @@ check('P6 numeric-string property ID remains a string at disclosure authorizatio
     return [$session->sessionId === 'numeric-property-id', $session->sessionId];
 });
 
+check('P3 DECIMAL numeric and canonical string offers retain verified evidence', function () {
+    $db = new \\PDO('sqlite::memory:');
+    $store = new SqliteLifecycleRepository($db);
+    $grants = new SqliteDisclosureGrantRepository($db);
+    $requirement = new RequirementProperty(
+        new PropertyDefinition('rate', 1, 'RATE', 'DECIMAL'),
+        RequirementLevel::CONTRACTUAL,
+        Comparator::EXACT,
+        ['value' => '30.50'],
+        true,
+        true,
+    );
+    $role = new RoleAssignment('decimal-evidence-role', 'project', 'candidate', 'template', 1);
+    $requirements = new RequirementProfile('decimal-evidence-profile', 1, 'project', 'template', 1, [$requirement]);
+    $assignment = new PropertyAssignment('decimal-evidence-assignment', 1, 'candidate', 'rate', 1, 30.5,
+        ContextType::PARTICIPANT, 'candidate', START, null);
+    $profile = new ProfileSnapshot('decimal-evidence-profile-snapshot', 1, ContextType::PARTICIPANT,
+        'candidate', 'candidate', [$assignment]);
+    $store->saveProfileSnapshot($profile);
+    $store->saveRequirementProfile($requirements);
+    $store->saveRoleAssignment($role);
+    $grants->appendRevision(new DisclosureGrant('decimal-evidence-grant', 1, 'candidate', 'project', null,
+        ['rate'], [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION], START, null, 'candidate'), START);
+    $resolved = (new DisclosureResolver($grants))->resolve($role, [$profile], ['rate'], NOW, NOW);
+    $evidence = new EvidenceRecord('decimal-evidence-proof', 1, 'decimal-evidence-assignment', 1, 'rate',
+        EvidenceState::VERIFIED, 'example://proof', str_repeat('b', 64), 'candidate', START,
+        'verifier', REVIEW, null, 'decimal-evidence-verification');
+    $matching = (new MatchingEngine())->match(new MatchingInput('decimal-evidence-match', NOW, NOW,
+        $requirements, $role, $resolved['projection'], $resolved['disclosureSnapshot'], [$evidence]));
+    $store->saveMatchingRun($matching);
+    $engine = new NegotiationEngine(new FixedNegotiationClock(new \\DateTimeImmutable(NOW)),
+        new SqliteNegotiationDisclosureGuard($grants));
+    $outcomes = [];
+    foreach ([30.5, '30.50'] as $index => $offer) {
+        $sessionId = 'decimal-evidence-session-' . $index;
+        $session = $store->startAndPersistSession($engine, $sessionId, 'owner', $role, $requirements, $matching);
+        $session = $store->appendNegotiationSession(
+            $engine->propose($session, 'rate', $offer, 'candidate', 'candidate', 0, 'decimal-propose-' . $index), 0,
+        );
+        $session = $store->appendNegotiationSession(
+            $engine->accept($session, 'rate', 1, 'owner', 'owner', 1, 'decimal-accept-' . $index), 1,
+        );
+        $session = $store->appendNegotiationSession(
+            $engine->complete($session, 'owner', 'owner', 2, 'decimal-complete-' . $index), 2,
+        );
+        $draft = composeFor($store->loadNegotiationSession($sessionId));
+        $outcomes[] = [$draft->status, $draft->terms[0]->evidence['evidenceId'] ?? null];
+    }
+    $ok = $matching->properties[0]->outcome === PropertyOutcome::MATCH
+        && $outcomes === [
+            [AgreementDraftStatus::COMPLETE, 'decimal-evidence-proof'],
+            [AgreementDraftStatus::COMPLETE, 'decimal-evidence-proof'],
+        ];
+    return [$ok, $outcomes];
+});
+
 exit($failures === 0 ? 0 : 1);
