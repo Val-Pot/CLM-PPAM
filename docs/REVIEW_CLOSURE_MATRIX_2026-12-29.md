@@ -51,4 +51,5 @@ Scope: findings from the four review reports dated 2026-12-28/29. This ledger de
 - Added one shared strict RFC 3339 timestamp parser for `matching/run` and `matching/batch`.
 - The parser rejects relative strings, invalid calendar dates, invalid months, and missing timezone offsets before persistence.
 - Added application-boundary regression checks for invalid single-run timestamps and verified the parser logic independently with PHP CLI.
+- Extended application-boundary regression checks to invalid batch timestamps and asserted that neither batch rows nor child MatchingRuns are persisted.
 - These changes are VERIFY, not CLOSED: the repository PHP suite and HTTP E2E workflows have not yet been run on this branch.
