@@ -439,6 +439,31 @@ SQL);
         });
     }
 
+    /** Atomically persist a new session and its application-level idempotency response. */
+    public function startAndPersistSessionAndThen(
+        NegotiationEngine $engine,
+        string $sessionId,
+        string $projectPrincipalId,
+        RoleAssignment $role,
+        RequirementProfile $requirements,
+        MatchingResult $matching,
+        callable $beforePersist,
+        callable $afterPersist,
+        array $authorityGrants = [],
+    ): mixed {
+        return $this->transaction(function () use (
+            $engine, $sessionId, $projectPrincipalId, $role, $requirements, $matching,
+            $beforePersist, $afterPersist, $authorityGrants,
+        ): mixed {
+            $replay = $beforePersist();
+            if ($replay !== null) return $replay;
+            $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
+            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants);
+            $this->insertSession($session);
+            return $afterPersist($session);
+        });
+    }
+
     public function appendNegotiationSession(NegotiationSession $session, int $expectedRevision): NegotiationSession
     {
         return $this->transaction(fn(): NegotiationSession =>
