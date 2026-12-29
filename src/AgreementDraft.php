@@ -242,7 +242,6 @@ final class AgreementDraftComposer
         DraftInclusionSnapshot $inclusionSnapshot,
         CompositionRuleSet $rules,
     ): AgreementDraftResult {
-        if (getenv('PPAM_CI_DEBUG') === '1') error_log('[ppam-ci] composer begin draft=' . $draftId);
         if ($draftId === '' || $draftVersion < 1) throw new DomainException('Draft ID and positive version are required.');
         if ($inclusionSnapshot->sessionId !== $session->sessionId) throw new DomainException('Draft inclusion snapshot belongs to another negotiation session.');
 
@@ -305,7 +304,6 @@ final class AgreementDraftComposer
         foreach ($session->requirements->properties as $requirement) {
             $definition = $requirement->definition;
             $propertyId = $definition->propertyId;
-            if (getenv('PPAM_CI_DEBUG') === '1') error_log('[ppam-ci] composer property begin=' . $propertyId);
             $result = $matching[$propertyId] ?? null;
             if ($result === null || $result->definitionVersion !== $definition->version || $result->requirementLevel !== $requirement->level) {
                 $errors[] = new AgreementDraftIssue($propertyId, $definition->code, 'MATCHING_RESULT_VERSION_MISMATCH', 'Matching result does not contain the exact property definition and effective policy version pinned by the session.');
@@ -333,17 +331,12 @@ final class AgreementDraftComposer
                     $unresolved[] = new AgreementDraftIssue($propertyId, $definition->code, 'CONTRACTUAL_TERM_NOT_AGREED', 'Every in-scope CONTRACTUAL property must be agreed before it can enter the draft.');
                     continue;
                 }
-                if (getenv('PPAM_CI_DEBUG') === '1') error_log('[ppam-ci] composer agreement events begin=' . $propertyId);
                 $agreement = $this->agreementEvents($session, $propertyId, $state->agreedProposalRevision, $state->agreedValue);
-                if (getenv('PPAM_CI_DEBUG') === '1') error_log('[ppam-ci] composer agreement events complete=' . $propertyId);
                 if ($agreement === null) {
                     $errors[] = new AgreementDraftIssue($propertyId, $definition->code, 'AGREEMENT_PROVENANCE_MISSING', 'The exact accepted proposal and acceptance events could not be verified.');
                     continue;
                 }
-                if (getenv('PPAM_CI_DEBUG') === '1') error_log('[ppam-ci] composer valid value begin=' . $propertyId);
-                $isValidValue = $this->validValue($requirement, $state->agreedValue);
-                if (getenv('PPAM_CI_DEBUG') === '1') error_log('[ppam-ci] composer valid value complete=' . $propertyId);
-                if (!$isValidValue) {
+                if (!$this->validValue($requirement, $state->agreedValue)) {
                     $errors[] = new AgreementDraftIssue($propertyId, $definition->code, 'AGREED_VALUE_INVALID', 'Agreed value does not satisfy the exact pinned PropertyDefinition and contractual constraint.');
                     continue;
                 }
@@ -351,11 +344,9 @@ final class AgreementDraftComposer
                     $unresolved[] = new AgreementDraftIssue($propertyId, $definition->code, 'CONTRACTUAL_EVIDENCE_NOT_VERIFIED', 'Required evidence is not VERIFIED in the pinned MatchingRun.');
                     continue;
                 }
-                if (getenv('PPAM_CI_DEBUG') === '1') error_log('[ppam-ci] composer same value begin=' . $propertyId . ' type=' . $definition->valueType);
                 $sameValue = $definition->valueType === 'DECIMAL'
                     ? DecimalExact::equals($result->resolvedValue, $state->agreedValue)
                     : hash_equals(CanonicalJson::hash($result->resolvedValue), CanonicalJson::hash($state->agreedValue));
-                if (getenv('PPAM_CI_DEBUG') === '1') error_log('[ppam-ci] composer same value complete=' . $propertyId);
                 $sameAsDisclosedValue = is_array($source) && isset($source['assignmentId'])
                     && $result->resolvedValue !== null && $sameValue;
                 if ($requirement->evidenceRequired
@@ -490,10 +481,8 @@ final class AgreementDraftComposer
     {
         $proposal = null;
         $acceptance = null;
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] agreement events loop start property=' . $propertyId . ' count=' . count($session->events));
         foreach ($session->events as $event) {
             if ($event->propertyId !== $propertyId || $event->proposalRevision !== $revision) continue;
-            if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] agreement event match property=' . $propertyId . ' action=' . $event->type->value . ' sequence=' . $event->sequence . ' target=' . ($event->targetSequence ?? 'null'));
             if (in_array($event->type, [NegotiationAction::PROPOSE, NegotiationAction::COUNTERPROPOSE, NegotiationAction::REPROPOSE_PRIOR_TERM], true)) {
                 $proposal = $event;
             } elseif ($event->type === NegotiationAction::ACCEPT && $event->targetSequence !== null) {
@@ -501,7 +490,6 @@ final class AgreementDraftComposer
                 if ($target !== null && $target->propertyId === $propertyId && $target->proposalRevision === $revision) $acceptance = $event;
             }
         }
-        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] agreement events loop done property=' . $propertyId);
         if ($proposal === null || $acceptance === null || $proposal->principalId === $acceptance->principalId
             || !hash_equals((string) $proposal->valueHash, CanonicalJson::hash($value))
             || !hash_equals((string) $acceptance->valueHash, CanonicalJson::hash($value))) return null;
