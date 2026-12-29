@@ -371,4 +371,16 @@ check('P3 DECIMAL numeric and canonical string offers retain verified evidence',
     return [$ok, $outcomes];
 });
 
+check('P2 canonical command hash is stable for scalar acceptance payloads', function () {
+    $payload = [
+        'propertyId' => 'p-hours',
+        'proposalRevision' => 1,
+        'expectedPropertyRevision' => 1,
+    ];
+    $reversed = array_reverse($payload, true);
+    $first = CanonicalJson::hash($payload);
+    $second = CanonicalJson::hash($reversed);
+    return [$first === $second && strlen($first) === 64, [$first, $second]];
+});
+
 exit($failures === 0 ? 0 : 1);
