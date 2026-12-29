@@ -168,9 +168,12 @@ function ci_engine_key(array $actor, string $operation, string $key): string
 function ci_idempotent(array $actor, string $operation, string $key, array $payload, callable $execute): array
 {
     if ($key === '') throw new DomainException('IDEMPOTENCY_KEY_REQUIRED');
+    ci_debug('idempotency begin operation=' . $operation);
     $scope = hash('sha256', $actor['principalId'] . "\0" . $operation . "\0" . $key);
     $commandHash = PPAM\CanonicalJson::hash($payload);
+    ci_debug('idempotency hash_done operation=' . $operation);
     $existing = $_SESSION['idempotency'][$scope] ?? null;
+    ci_debug('idempotency lookup_done operation=' . $operation);
     if (is_array($existing)) {
         if (!is_string($existing['hash'] ?? null) || !hash_equals($existing['hash'], $commandHash)) {
             throw new DomainException('IDEMPOTENCY_KEY_REUSED: key already belongs to a different command.');
