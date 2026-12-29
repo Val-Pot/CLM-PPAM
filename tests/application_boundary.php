@@ -147,6 +147,69 @@ $matchingReplay = $app->createMatchingRun(
     'matching-command-1',
 );
 appAssert($matchingReplay['runId'] === $matching['runId'], 'Matching command retry must return the original immutable run.');
+$matchingRowsBeforeInvalidDates = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn();
+$batchRowsBeforeInvalidDates = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn();
+foreach (['2025-02-29T00:00:00Z', '2025-13-01T00:00:00Z', 'now'] as $index => $invalidInstant) {
+    appThrows(fn() => $app->createMatchingRun(
+        $projectIdentity['issuer'], $projectIdentity['subject'],
+        [
+            'roleAssignmentId' => $role->roleAssignmentId,
+            'requirementProfileId' => $requirements->profileId,
+            'requirementProfileVersion' => 1,
+            'evaluationInstant' => $invalidInstant,
+        ],
+        'invalid-single-date-' . $index,
+    ), 'INVALID_REQUEST');
+    appThrows(fn() => $app->createMatchingBatch(
+        $projectIdentity['issuer'], $projectIdentity['subject'],
+        [
+            'roleAssignmentIds' => [$role->roleAssignmentId],
+            'requirementProfileId' => $requirements->profileId,
+            'requirementProfileVersion' => 1,
+            'evaluationInstant' => $invalidInstant,
+        ],
+        'invalid-batch-date-' . $index,
+    ), 'INVALID_REQUEST');
+}
+appAssert((int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn() === $matchingRowsBeforeInvalidDates
+    && (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn() === $batchRowsBeforeInvalidDates,
+    'Invalid evaluation instants must be rejected before either run or batch persistence.');
+
+$batchPayload = [
+    'roleAssignmentIds' => [$role->roleAssignmentId, $role2->roleAssignmentId],
+    'requirementProfileId' => $requirements->profileId,
+    'requirementProfileVersion' => 1,
+    'evaluationInstant' => $evaluationInstant,
+];
+$legacyBatch = $app->createMatchingBatch(
+    $projectIdentity['issuer'], $projectIdentity['subject'], $batchPayload, 'legacy-batch-response-001',
+);
+$legacyStored = $pdo->prepare(
+    'SELECT result_json FROM ppam_matching_batches WHERE issuer=? AND subject=? AND idempotency_key=?'
+);
+$legacyStored->execute([$projectIdentity['issuer'], $projectIdentity['subject'], 'legacy-batch-response-001']);
+$legacyBatchJson = json_decode((string) $legacyStored->fetchColumn(), true, 64, JSON_THROW_ON_ERROR);
+foreach ($legacyBatchJson['matchingRuns'] as &$legacyRun) {
+    $legacyRun['properties'] = $store->loadMatchingRun($legacyRun['runId'])->properties;
+}
+unset($legacyRun);
+$legacyBatchUpdate = $pdo->prepare(
+    'UPDATE ppam_matching_batches SET result_json=? WHERE issuer=? AND subject=? AND idempotency_key=?'
+);
+$legacyBatchUpdate->execute([
+    json_encode($legacyBatchJson, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+    $projectIdentity['issuer'], $projectIdentity['subject'], 'legacy-batch-response-001',
+]);
+$matchingRowsBeforeBatchReplay = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn();
+$legacyBatchReplay = $app->createMatchingBatch(
+    $projectIdentity['issuer'], $projectIdentity['subject'], $batchPayload, 'legacy-batch-response-001',
+);
+appAssert($legacyBatchReplay['batchId'] === $legacyBatch['batchId']
+    && count($legacyBatchReplay['matchingRuns']) === 2
+    && !array_key_exists('properties', $legacyBatchReplay['matchingRuns'][0])
+    && (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn() === $matchingRowsBeforeBatchReplay,
+    'Legacy stored batch responses must replay as compact summaries without creating duplicate runs.');
+
 appThrows(fn() => $app->createMatchingRun(
     $projectIdentity['issuer'], $projectIdentity['subject'],
     [
