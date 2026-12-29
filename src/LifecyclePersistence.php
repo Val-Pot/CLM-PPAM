@@ -439,9 +439,14 @@ SQL);
     public function appendNegotiationSessionAndThen(
         NegotiationSession $session,
         int $expectedRevision,
+        callable $beforePersist,
         callable $afterPersist,
     ): mixed {
-        return $this->transaction(function () use ($session, $expectedRevision, $afterPersist): mixed {
+        return $this->transaction(function () use ($session, $expectedRevision, $beforePersist, $afterPersist): mixed {
+            // Recheck the application idempotency record after obtaining the
+            // SQLite write lock; an earlier optimistic lookup may have raced.
+            $replay = $beforePersist();
+            if ($replay !== null) return $replay;
             $persisted = $this->appendNegotiationSessionInTransaction($session, $expectedRevision);
             return $afterPersist($persisted);
         });
