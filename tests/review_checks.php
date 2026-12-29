@@ -268,4 +268,26 @@ foreach (['participant-42', '42'] as $participant) {
         return [$actual->status === RankingStatus::RANKED && $actual->participantId === $participant, $actual->status];
     });
 }
+check('P3 DECIMAL scientific-notation bounds remain exact across SQLite reload', function () {
+    $requirement = new RequirementProperty(
+        new PropertyDefinition('rate', 1, 'RATE', 'DECIMAL'),
+        RequirementLevel::CONTRACTUAL,
+        Comparator::MIN,
+        ['min' => '1e1'],
+        false,
+        true,
+    );
+    $db = new \\PDO('sqlite::memory:');
+    $store = new SqliteLifecycleRepository($db);
+    $profile = new RequirementProfile('scientific-bound', 1, 'project', 'template', 1, [$requirement]);
+    $store->saveRequirementProfile($profile);
+    $reloaded = $store->loadRequirementProfile('scientific-bound', 1);
+    $assert(DecimalExact::compare($reloaded->properties[0]->constraint['min'], '10.0') === 0);
+    $matching = assessment($reloaded->properties[0], 10)[2];
+    $assert($matching->eligibility === Eligibility::ELIGIBLE);
+    $assert($matching->properties[0]->outcome === PropertyOutcome::MATCH);
+    $assert(!DecimalExact::isSupported('1e257'));
+    return [true, 'legacy exponent bound preserved exactly'];
+});
+
 exit($failures === 0 ? 0 : 1);
