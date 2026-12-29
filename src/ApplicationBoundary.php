@@ -311,7 +311,18 @@ SQL);
         $requirementId = self::requiredString($payload, 'requirementProfileId');
         $requirementVersion = self::requiredInt($payload, 'requirementProfileVersion');
         $evaluationInstant = self::requiredString($payload, 'evaluationInstant');
-        new DateTimeImmutable($evaluationInstant);
+        if (preg_match('/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-](?:0\\d|1\\d|2[0-3]):[0-5]\\d)$/D', $evaluationInstant) !== 1) {
+            throw new DomainException('INVALID_REQUEST');
+        }
+        try {
+            new DateTimeImmutable($evaluationInstant);
+            $dateErrors = DateTimeImmutable::getLastErrors();
+            if (is_array($dateErrors) && ($dateErrors['warning_count'] > 0 || $dateErrors['error_count'] > 0)) {
+                throw new DomainException('INVALID_REQUEST');
+            }
+        } catch (\Throwable) {
+            throw new DomainException('INVALID_REQUEST');
+        }
 
         $inputHash = CanonicalJson::hash($payload);
         $batchId = 'matching-batch-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 28);
@@ -357,12 +368,13 @@ SQL);
         $runs = [];
         foreach ($roleIds as $roleId) {
             $derivedKey = $idempotencyKey . ':' . substr(hash('sha256', $roleId), 0, 24);
-            $runs[] = $this->createMatchingRun($issuer, $subject, [
+            $run = $this->createMatchingRun($issuer, $subject, [
                 'roleAssignmentId' => $roleId,
                 'requirementProfileId' => $requirementId,
                 'requirementProfileVersion' => $requirementVersion,
                 'evaluationInstant' => $evaluationInstant,
             ], $derivedKey, $createdAt);
+            $runs[] = $this->matchingBatchSummary($run);
         }
         $result = [
             'batchId' => $batchId,
@@ -380,6 +392,16 @@ SQL);
             'input_hash' => $inputHash,
         ]);
         return $result;
+    }
+
+    /**
+     * Batch responses carry stable identifiers and decision summaries only.
+     * Full property-level evidence remains available through getMatchingRun().
+     */
+    private function matchingBatchSummary(array $summary): array
+    {
+        unset($summary['properties']);
+        return $summary;
     }
 
     private function matchingSummary(MatchingResult $matching): array
@@ -606,11 +628,22 @@ SQL);
         };
 
         if (count($next->events) > $before) {
-            $this->lifecycle->appendNegotiationSession($next, $before);
-        } elseif (count($next->events) !== $before) {
+            return $this->lifecycle->appendNegotiationSessionAndThen(
+                $next,
+                $before,
+                fn(): ?array => $this->idempotentReplay($issuer, $subject, $operation, $idempotencyKey, $payload),
+                fn(NegotiationSession $persisted): array => $this->rememberIdempotentResponse(
+                    $issuer, $subject, $operation, $idempotencyKey, $payload, $this->sessionSummary($persisted),
+                ),
+            );
+        }
+        if (count($next->events) !== $before) {
             throw new DomainException('STATE_CONFLICT');
         }
-        return $this->rememberIdempotentResponse($issuer, $subject, $operation, $idempotencyKey, $payload, $this->sessionSummary($this->lifecycle->loadNegotiationSession($sessionId)));
+        return $this->rememberIdempotentResponse(
+            $issuer, $subject, $operation, $idempotencyKey, $payload,
+            $this->sessionSummary($this->lifecycle->loadNegotiationSession($sessionId)),
+        );
     }
 
     public function getNegotiation(string $issuer, string $subject, string $sessionId): array
@@ -670,8 +703,12 @@ SQL);
             $draftId, $version, $session, $snapshot,
             new CompositionRuleSet(getenv('PPAM_COMPOSITION_RULESET') ?: 'PPAM-COMPOSITION-1', 1),
         );
-        $this->lifecycle->saveDraft($draft);
-        return $this->rememberIdempotentResponse($issuer, $subject, 'drafts.compose', $idempotencyKey, $payload, $draft->jsonSerialize());
+        return $this->lifecycle->saveDraftAndThen(
+            $draft,
+            fn(): array => $this->rememberIdempotentResponse(
+                $issuer, $subject, 'drafts.compose', $idempotencyKey, $payload, $draft->jsonSerialize(),
+            ),
+        );
     }
 
     public function getDraft(string $issuer, string $subject, string $draftId, int $version): array
