@@ -111,6 +111,29 @@ check('P3 DECIMAL distinguishes adjacent large integer values', function () {
         [$m->properties[0]->outcome, $m->eligibility]];
 });
 
+check('P3 DECIMAL canonical decimal string equals numeric value', function () {
+    return [DecimalExact::equals('30.50', 30.5), [DecimalExact::equals('30.50', 30.5), DecimalExact::canonicalForTest ?? null]];
+});
+check('P3 DECIMAL compares large exact integer strings without float conversion', function () {
+    return [DecimalExact::compare('9007199254740993', '9007199254740992') === 1,
+        DecimalExact::compare('9007199254740993', '9007199254740992')];
+});
+check('P3 DECIMAL rejects imprecise float before persistence', function () {
+    return [!DecimalExact::isSupported(9007199254740992.0), DecimalExact::isSupported(9007199254740992.0)];
+});
+check('P2 associative SET proposal is rejected before sorting', function () use ($engine) {
+    $req = new RequirementProperty(new PropertyDefinition('languages', 1, 'LANGUAGES', 'SET', 'MULTIPLE'),
+        RequirementLevel::CONTRACTUAL, Comparator::EXACT, ['value' => ['EN','RU']], false, true);
+    $s = $engine->startSession('set-map-rejected', 'owner', ...assessment($req, ['EN','RU']));
+    try {
+        $engine->propose($s, 'languages', ['first' => 'EN', 'second' => 'RU'],
+            'candidate', 'candidate', 0, 'set-map');
+    } catch (DomainException $e) {
+        return [true, $e->getMessage()];
+    }
+    return [false, 'Associative SET was accepted as a list'];
+});
+
 check('P3 DECIMAL rejects imprecise large float inputs', function () {
     $req = new RequirementProperty(new PropertyDefinition('number', 1, 'NUMBER', 'DECIMAL'),
         RequirementLevel::MANDATORY, Comparator::EXACT, ['value' => 9007199254740992]);
