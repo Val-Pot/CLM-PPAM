@@ -112,7 +112,7 @@ check('P3 DECIMAL distinguishes adjacent large integer values', function () {
 });
 
 check('P3 DECIMAL canonical decimal string equals numeric value', function () {
-    return [DecimalExact::equals('30.50', 30.5), [DecimalExact::equals('30.50', 30.5), DecimalExact::canonicalForTest ?? null]];
+    return [DecimalExact::equals('30.50', 30.5), DecimalExact::equals('30.50', 30.5)];
 });
 check('P3 DECIMAL compares large exact integer strings without float conversion', function () {
     return [DecimalExact::compare('9007199254740993', '9007199254740992') === 1,
