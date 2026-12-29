@@ -171,7 +171,12 @@ function ci_idempotent(array $actor, string $operation, string $key, array $payl
     ci_debug('idempotency begin operation=' . $operation);
     $scope = hash('sha256', $actor['principalId'] . "\0" . $operation . "\0" . $key);
     ci_debug('idempotency payload=' . json_encode($payload, JSON_PARTIAL_OUTPUT_ON_ERROR));
-    $commandHash = PPAM\CanonicalJson::hash($payload);
+    // This CI-only transport stub checks exact JSON replay; production
+    // application idempotency is exercised through ApplicationBoundary tests.
+    $commandHash = hash('sha256', json_encode(
+        $payload,
+        JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
+    ));
     ci_debug('idempotency hash_done operation=' . $operation);
     $existing = $_SESSION['idempotency'][$scope] ?? null;
     ci_debug('idempotency lookup_done operation=' . $operation);
