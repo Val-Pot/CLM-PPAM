@@ -117,6 +117,9 @@ $identities->grantMembership($role->projectId, $role->participantId, $role->part
 
 $projectIdentity = ['issuer' => 'https://id.example/', 'subject' => 'project-subject'];
 $candidateIdentity = ['issuer' => 'https://id.example/', 'subject' => 'candidate-subject'];
+$candidate2Identity = ['issuer' => 'https://id.example/', 'subject' => 'candidate2-subject'];
+$identities->bind($candidate2Identity['issuer'], $candidate2Identity['subject'], $role2->participantId, $recordedAt);
+$identities->grantMembership($role2->projectId, $role2->participantId, $role2->participantId, 'PARTICIPANT', $recordedAt);
 
 $matching = $app->createMatchingRun(
     $projectIdentity['issuer'], $projectIdentity['subject'],
@@ -229,7 +232,7 @@ $legacyStarted = $app->startNegotiation($projectIdentity['issuer'], $projectIden
     ['matchingRunId' => $legacyMatching['runId']], 'legacy-start-command');
 $legacySessionId = $legacyStarted['sessionId'];
 $legacyOfferPayload = ['sessionId' => $legacySessionId, 'propertyId' => 'p-rate', 'value' => 30, 'expectedPropertyRevision' => 0];
-$legacyOffer = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'],
+$legacyOffer = $app->negotiationCommand($candidate2Identity['issuer'], $candidate2Identity['subject'],
     'propose', $legacyOfferPayload, 'legacy-offer');
 appAssert($legacyOffer['revision'] === 1, 'Legacy offer fixture must create event 1.');
 $pdo->exec('DROP TRIGGER IF EXISTS ppam_negotiation_events_no_update');
@@ -237,14 +240,14 @@ $legacyKeyUpdate = $pdo->prepare("UPDATE ppam_negotiation_events SET idempotency
 $legacyKeyUpdate->execute([$legacySessionId]);
 $deleteCurrentResponse = $pdo->prepare("DELETE FROM ppam_application_idempotency WHERE issuer=? AND subject=? AND operation='negotiations.propose' AND idempotency_key='legacy-offer'");
 $deleteCurrentResponse->execute([$candidateIdentity['issuer'], $candidateIdentity['subject']]);
-$app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'], 'withdraw',
+$app->negotiationCommand($candidate2Identity['issuer'], $candidate2Identity['subject'], 'withdraw',
     ['sessionId' => $legacySessionId, 'propertyId' => 'p-rate', 'expectedPropertyRevision' => 1], 'legacy-withdraw');
-$legacyReplay = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'],
+$legacyReplay = $app->negotiationCommand($candidate2Identity['issuer'], $candidate2Identity['subject'],
     'propose', $legacyOfferPayload, 'legacy-offer');
 appAssert($legacyReplay === $legacyOffer && $legacyReplay['revision'] === 1
     && $legacyReplay['properties']['p-rate']['status'] === 'PROPOSED',
     'A pre-upgrade retry must return the historical proposal response after the proposal has been withdrawn.');
-appThrows(fn() => $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'],
+appThrows(fn() => $app->negotiationCommand($candidate2Identity['issuer'], $candidate2Identity['subject'],
     'propose', ['sessionId' => $legacySessionId, 'propertyId' => 'p-rate', 'value' => 31, 'expectedPropertyRevision' => 0],
     'legacy-offer'), 'IDEMPOTENCY_CONFLICT');
 
