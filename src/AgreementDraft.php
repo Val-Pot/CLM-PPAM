@@ -490,8 +490,10 @@ final class AgreementDraftComposer
     {
         $proposal = null;
         $acceptance = null;
+        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] agreement events loop start property=' . $propertyId . ' count=' . count($session->events));
         foreach ($session->events as $event) {
             if ($event->propertyId !== $propertyId || $event->proposalRevision !== $revision) continue;
+            if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] agreement event match property=' . $propertyId . ' action=' . $event->type->value . ' sequence=' . $event->sequence . ' target=' . ($event->targetSequence ?? 'null'));
             if (in_array($event->type, [NegotiationAction::PROPOSE, NegotiationAction::COUNTERPROPOSE, NegotiationAction::REPROPOSE_PRIOR_TERM], true)) {
                 $proposal = $event;
             } elseif ($event->type === NegotiationAction::ACCEPT && $event->targetSequence !== null) {
@@ -499,6 +501,7 @@ final class AgreementDraftComposer
                 if ($target !== null && $target->propertyId === $propertyId && $target->proposalRevision === $revision) $acceptance = $event;
             }
         }
+        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] agreement events loop done property=' . $propertyId);
         if ($proposal === null || $acceptance === null || $proposal->principalId === $acceptance->principalId
             || !hash_equals((string) $proposal->valueHash, CanonicalJson::hash($value))
             || !hash_equals((string) $acceptance->valueHash, CanonicalJson::hash($value))) return null;
