@@ -320,7 +320,7 @@ SQL);
             if (is_array($dateErrors) && ($dateErrors['warning_count'] > 0 || $dateErrors['error_count'] > 0)) {
                 throw new DomainException('INVALID_REQUEST');
             }
-        } catch (\\Throwable) {
+        } catch (\Throwable) {
             throw new DomainException('INVALID_REQUEST');
         }
 
