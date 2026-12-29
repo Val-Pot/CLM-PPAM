@@ -291,4 +291,28 @@ check('P3 DECIMAL scientific-notation bounds remain exact across SQLite reload',
         $matching->properties[0]->outcome, DecimalExact::isSupported('1e257')]];
 });
 
+check('P6 numeric-string property ID remains a string at disclosure authorization', function () {
+    $requirement = new RequirementProperty(
+        new PropertyDefinition('42', 1, 'NUMERIC_PROPERTY_ID', 'DECIMAL'),
+        RequirementLevel::CONTRACTUAL,
+        Comparator::MIN,
+        ['min' => 10],
+        false,
+        true,
+    );
+    [$role, $requirements, $matching] = assessment($requirement, 30, ['grant-42']);
+    $db = new \\PDO('sqlite::memory:');
+    $grants = new SqliteDisclosureGrantRepository($db);
+    $grants->appendRevision(new DisclosureGrant(
+        'grant-42', 1, 'candidate', 'project', null, ['42'],
+        [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION], START, null, 'candidate',
+    ), START);
+    $engine = new NegotiationEngine(
+        new FixedNegotiationClock(new \\DateTimeImmutable(NOW)),
+        new SqliteNegotiationDisclosureGuard($grants),
+    );
+    $session = $engine->startSession('numeric-property-id', 'owner', $role, $requirements, $matching);
+    return [$session->sessionId === 'numeric-property-id', $session->sessionId];
+});
+
 exit($failures === 0 ? 0 : 1);
