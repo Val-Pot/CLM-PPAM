@@ -606,11 +606,21 @@ SQL);
         };
 
         if (count($next->events) > $before) {
-            $this->lifecycle->appendNegotiationSession($next, $before);
-        } elseif (count($next->events) !== $before) {
+            return $this->lifecycle->appendNegotiationSessionAndThen(
+                $next,
+                $before,
+                fn(NegotiationSession $persisted): array => $this->rememberIdempotentResponse(
+                    $issuer, $subject, $operation, $idempotencyKey, $payload, $this->sessionSummary($persisted),
+                ),
+            );
+        }
+        if (count($next->events) !== $before) {
             throw new DomainException('STATE_CONFLICT');
         }
-        return $this->rememberIdempotentResponse($issuer, $subject, $operation, $idempotencyKey, $payload, $this->sessionSummary($this->lifecycle->loadNegotiationSession($sessionId)));
+        return $this->rememberIdempotentResponse(
+            $issuer, $subject, $operation, $idempotencyKey, $payload,
+            $this->sessionSummary($this->lifecycle->loadNegotiationSession($sessionId)),
+        );
     }
 
     public function getNegotiation(string $issuer, string $subject, string $sessionId): array
@@ -670,8 +680,12 @@ SQL);
             $draftId, $version, $session, $snapshot,
             new CompositionRuleSet(getenv('PPAM_COMPOSITION_RULESET') ?: 'PPAM-COMPOSITION-1', 1),
         );
-        $this->lifecycle->saveDraft($draft);
-        return $this->rememberIdempotentResponse($issuer, $subject, 'drafts.compose', $idempotencyKey, $payload, $draft->jsonSerialize());
+        return $this->lifecycle->saveDraftAndThen(
+            $draft,
+            fn(): array => $this->rememberIdempotentResponse(
+                $issuer, $subject, 'drafts.compose', $idempotencyKey, $payload, $draft->jsonSerialize(),
+            ),
+        );
     }
 
     public function getDraft(string $issuer, string $subject, string $draftId, int $version): array
