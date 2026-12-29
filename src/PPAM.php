@@ -416,7 +416,10 @@ final class CanonicalJson
     {
         if ($value instanceof \BackedEnum) return $value->value;
         if ($value instanceof \DateTimeInterface) return $value->format(DATE_ATOM);
-        if (is_float($value) && is_finite($value) && floor($value) === $value) return (int) $value;
+        if (is_float($value) && is_finite($value) && floor($value) === $value) {
+            if (abs($value) > 9007199254740991) throw new DomainException('Float integer exceeds the exact JSON integer range.');
+            return (int) $value;
+        }
         if (is_object($value)) {
             $result = [];
             foreach ((new \ReflectionObject($value))->getProperties() as $property) {
@@ -821,7 +824,7 @@ final class RankingEngine
         }
 
         $rules = $profile->rules;
-        usort($rules, static fn(PropertyScoreRule $a, PropertyScoreRule $b): int => $a->propertyId <=> $b->propertyId);
+        usort($rules, static fn(PropertyScoreRule $a, PropertyScoreRule $b): int => strcmp($a->propertyId, $b->propertyId));
         $configuredWeight = array_sum(array_map(static fn(PropertyScoreRule $r): int => $r->weight, $rules));
         $rankable = [];
         $unrankable = [];
@@ -830,7 +833,7 @@ final class RankingEngine
             $participantId = is_int($participantKey) ? (string) $participantKey : $participantKey;
             if (!is_string($participantId) || trim($participantId) === '' || ($result->inputRefs['participantId'] ?? null) !== $participantId) throw new DomainException('Candidate result key does not match the participant pinned in its matching snapshot.');
             $normalizedProperties = $result->properties;
-            usort($normalizedProperties, static fn(PropertyMatchResult $a, PropertyMatchResult $b): int => $a->propertyId <=> $b->propertyId);
+            usort($normalizedProperties, static fn(PropertyMatchResult $a, PropertyMatchResult $b): int => strcmp($a->propertyId, $b->propertyId));
             $propertyResults = [];
             foreach ($normalizedProperties as $property) {
                 if (isset($propertyResults[$property->propertyId])) throw new DomainException('Matching result contains duplicate property outcomes.');
@@ -950,7 +953,7 @@ final class MatchingEngine
         }
 
         $sortedRequirements = $input->requirements->properties;
-        usort($sortedRequirements, static fn(RequirementProperty $a, RequirementProperty $b): int => $a->definition->propertyId <=> $b->definition->propertyId);
+        usort($sortedRequirements, static fn(RequirementProperty $a, RequirementProperty $b): int => strcmp($a->definition->propertyId, $b->definition->propertyId));
         $sortedEvidence = $input->evidenceRecords;
         usort($sortedEvidence, static fn(EvidenceRecord $a, EvidenceRecord $b): int => strcmp($a->evidenceId, $b->evidenceId) ?: ($a->revision <=> $b->revision));
         $sortedGrants = $input->disclosureSnapshot->grants;
