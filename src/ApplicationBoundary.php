@@ -808,7 +808,7 @@ SQL);
                 throw new DomainException('INVALID_REQUEST');
             }
             return $instant;
-        } catch (\\Throwable) {
+        } catch (\Throwable) {
             throw new DomainException('INVALID_REQUEST');
         }
     }
