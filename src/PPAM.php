@@ -1041,9 +1041,19 @@ final class MatchingEngine
         if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] engine hash begin run=' . $input->runId);
         $inputHash = CanonicalJson::hash($hashPayload);
         if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] engine hash complete run=' . $input->runId);
+        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] engine profile hash begin run=' . $input->runId);
+        $profileHash = CanonicalJson::hash([
+            'profileId' => $input->requirements->profileId,
+            'version' => $input->requirements->version,
+            'projectId' => $input->requirements->projectId,
+            'roleTemplateId' => $input->requirements->roleTemplateId,
+            'roleTemplateVersion' => $input->requirements->roleTemplateVersion,
+            'properties' => $sortedRequirements,
+        ]);
+        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] engine profile hash complete run=' . $input->runId);
         return new MatchingResult($input->runId, $input->createdAt, $input->evaluationInstant, $inputHash, $input->matchingRuleSetVersion, $eligibility, $readiness, $results, $auditTrace, [
             'requirementProfile' => ['id' => $input->requirements->profileId, 'version' => $input->requirements->version],
-            'requirementProfileHash' => CanonicalJson::hash(['profileId' => $input->requirements->profileId, 'version' => $input->requirements->version, 'projectId' => $input->requirements->projectId, 'roleTemplateId' => $input->requirements->roleTemplateId, 'roleTemplateVersion' => $input->requirements->roleTemplateVersion, 'properties' => $sortedRequirements]),
+            'requirementProfileHash' => $profileHash,
             'participantId' => $input->roleAssignment->participantId,
             'roleAssignmentId' => $input->roleAssignment->roleAssignmentId,
             'profileSnapshots' => $input->projection->profileRefs,
