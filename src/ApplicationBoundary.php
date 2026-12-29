@@ -609,6 +609,7 @@ SQL);
             return $this->lifecycle->appendNegotiationSessionAndThen(
                 $next,
                 $before,
+                fn(): ?array => $this->idempotentReplay($issuer, $subject, $operation, $idempotencyKey, $payload),
                 fn(NegotiationSession $persisted): array => $this->rememberIdempotentResponse(
                     $issuer, $subject, $operation, $idempotencyKey, $payload, $this->sessionSummary($persisted),
                 ),
