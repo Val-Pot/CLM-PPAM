@@ -28,7 +28,7 @@ Scope: findings from the four review reports dated 2026-12-28/29. This ledger de
 
 | ID | Finding / acceptance scope | Current status | Required closure evidence |
 |---|---|---|---|
-| TIME | matching/run and matching/batch use the same strict timestamp parser; invalid calendar dates and relative strings reject without writes | OPEN | 2024 leap day accepted; 2025-02-29, month 13, and "now" return 400 with no rows on both routes |
+| TIME | matching/run and matching/batch use the same strict timestamp parser; invalid calendar dates and relative strings reject without writes | VERIFY | 2024 leap day accepted; 2025-02-29, month 13, and "now" return 400 with no rows on both routes |
 | ATOMIC-START | Session creation and idempotent response persistence are atomic; injected response-write failure leaves no orphan session | OPEN | Fault-injection rollback and successful retry for start, propose, compose |
 | IDEMPOTENCY | Repeated start/propose/compose returns the original response for the same key and payload; changed payload conflicts; withdrawal and upgrade replay retain original semantics | PARTIAL | CI adapter and persistent HTTP API tests, including legacy SQLite upgrade fixtures |
 | B1 | Repeated negotiation start does not erase event history | VERIFY | Persistent HTTP API and CI adapter both preserve history and replay contract |
@@ -45,3 +45,10 @@ Scope: findings from the four review reports dated 2026-12-28/29. This ledger de
 - Do not merge to main.
 - CI adapter success does not establish persistent HTTP API correctness.
 - A finding is closed only against the full acceptance scope above.
+
+## Work started on 2026-12-29
+
+- Added one shared strict RFC 3339 timestamp parser for `matching/run` and `matching/batch`.
+- The parser rejects relative strings, invalid calendar dates, invalid months, and missing timezone offsets before persistence.
+- Added application-boundary regression checks for invalid single-run timestamps and verified the parser logic independently with PHP CLI.
+- These changes are VERIFY, not CLOSED: the repository PHP suite and HTTP E2E workflows have not yet been run on this branch.
