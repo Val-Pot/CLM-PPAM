@@ -343,6 +343,7 @@ $server = proc_open([
     'PPAM_DB_PATH=' . $httpDbPath,
     'PPAM_SERVICE_TOKEN=' . $httpToken,
     'PPAM_IDENTITY_HMAC_SECRET=' . $httpSecret,
+    'PPAM_TEST_DEBUG=1',
     PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t',
     __DIR__ . '/../public', __DIR__ . '/../public/index.php',
 ], [
