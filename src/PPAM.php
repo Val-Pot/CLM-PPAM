@@ -341,6 +341,64 @@ final readonly class MatchingInput
     }
 }
 
+final class DecimalExact
+{
+    public static function isSupported(mixed $value): bool
+    {
+        if (is_int($value)) return true;
+        if (is_float($value)) return is_finite($value) && abs($value) <= 9007199254740991;
+        return is_string($value) && preg_match('/^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$/D', $value) === 1;
+    }
+
+    public static function equals(mixed $left, mixed $right): bool
+    {
+        if (!self::isSupported($left) || !self::isSupported($right)) return false;
+        return self::canonical($left) === self::canonical($right);
+    }
+
+    public static function compare(mixed $left, mixed $right): int
+    {
+        if (!self::isSupported($left) || !self::isSupported($right)) {
+            throw new DomainException('DECIMAL value is outside the exact supported representation.');
+        }
+        $a = self::parts(self::canonical($left));
+        $b = self::parts(self::canonical($right));
+        if ($a[0] !== $b[0]) return $a[0] <=> $b[0];
+        if ($a[0] === 0) return 0;
+        $cmp = strlen($a[1]) <=> strlen($b[1]);
+        if ($cmp === 0) $cmp = strcmp($a[1], $b[1]) <=> 0;
+        if ($cmp === 0) {
+            $scale = max(strlen($a[2]), strlen($b[2]));
+            $cmp = strcmp(str_pad($a[2], $scale, '0'), str_pad($b[2], $scale, '0')) <=> 0;
+        }
+        return $a[0] < 0 ? -$cmp : $cmp;
+    }
+
+    private static function canonical(int|float|string $value): string
+    {
+        if (is_int($value)) $raw = (string) $value;
+        elseif (is_float($value)) $raw = json_encode($value, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+        else $raw = $value;
+        $sign = '';
+        if (str_starts_with($raw, '-')) { $sign = '-'; $raw = substr($raw, 1); }
+        $parts = explode('.', $raw, 2);
+        $whole = ltrim($parts[0], '0');
+        $fraction = rtrim($parts[1] ?? '', '0');
+        if ($whole === '') $whole = '0';
+        if ($whole === '0' && $fraction === '') return '0';
+        return $sign . $whole . ($fraction === '' ? '' : '.' . $fraction);
+    }
+
+    /** @return array{int,string,string} */
+    private static function parts(string $value): array
+    {
+        $sign = str_starts_with($value, '-') ? -1 : 1;
+        if ($sign < 0) $value = substr($value, 1);
+        [$whole, $fraction] = array_pad(explode('.', $value, 2), 2, '');
+        return [$value === '0' ? 0 : $sign, $whole, $fraction];
+    }
+}
+
 final class CanonicalJson
 {
     /** @throws \JsonException */
@@ -1006,12 +1064,12 @@ final class MatchingEngine
     {
         $constraint = $requirement->constraint;
         return match ($requirement->comparator) {
-            Comparator::MIN => is_numeric($value) && $value >= $constraint['min'],
-            Comparator::MAX => is_numeric($value) && $value <= $constraint['max'],
-            Comparator::RANGE => is_numeric($value) && $value >= $constraint['min'] && $value <= $constraint['max'],
+            Comparator::MIN => is_numeric($value) && DecimalExact::compare($value, $constraint['min']) >= 0,
+            Comparator::MAX => is_numeric($value) && DecimalExact::compare($value, $constraint['max']) <= 0,
+            Comparator::RANGE => is_numeric($value) && DecimalExact::compare($value, $constraint['min']) >= 0 && DecimalExact::compare($value, $constraint['max']) <= 0,
             Comparator::EXACT => match ($requirement->definition->valueType) {
                 'INTEGER' => is_int($value) && is_int($constraint['value']) && $value === $constraint['value'],
-                'DECIMAL' => (is_int($value) || is_float($value)) && (is_int($constraint['value']) || is_float($constraint['value'])) && self::decimalEquals($value, $constraint['value']),
+                'DECIMAL' => DecimalExact::equals($value, $constraint['value']),
                 'SET' => is_array($value) && is_array($constraint['value'])
                     && self::sameStringSet($value, $constraint['value']),
                 default => $value === $constraint['value'],
