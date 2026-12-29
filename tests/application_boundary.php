@@ -236,7 +236,10 @@ $legacyOffer = $app->negotiationCommand($candidateIdentity['issuer'], $candidate
     'propose', $legacyOfferPayload, 'legacy-offer');
 appAssert($legacyOffer['revision'] === 1, 'Legacy offer fixture must create event 1.');
 $pdo->exec('DROP TRIGGER IF EXISTS ppam_negotiation_events_no_update');
-$legacyKeyUpdate = $pdo->prepare("UPDATE ppam_negotiation_events SET idempotency_key='legacy-offer' WHERE session_id=? AND sequence=1");
+$legacyKeyUpdate = $pdo->prepare("UPDATE ppam_negotiation_events
+    SET idempotency_key='legacy-offer',
+        payload_json=json_set(payload_json,'$.idempotencyKey','legacy-offer')
+    WHERE session_id=? AND sequence=1");
 $legacyKeyUpdate->execute([$legacySessionId]);
 $deleteCurrentResponse = $pdo->prepare("DELETE FROM ppam_application_idempotency WHERE issuer=? AND subject=? AND operation='negotiations.propose' AND idempotency_key='legacy-offer'");
 $deleteCurrentResponse->execute([$candidateIdentity['issuer'], $candidateIdentity['subject']]);
