@@ -367,7 +367,7 @@ try {
     }
     appAssert($ready, 'Signed PPAM application HTTP process did not become ready.');
 
-    $httpCall = static function (string $route, array $payload, string $key, array $identity) use ($port, $httpToken, $httpSecret, $httpLogPath): array {
+    $httpCall = static function (string $route, array $payload, string $key, array $identity) use ($port, $httpToken, $httpSecret, $httpLogPath, $server): array {
         $requestId = sprintf('%s-%s-%s-%s-%s',
             bin2hex(random_bytes(4)), bin2hex(random_bytes(2)),
             bin2hex(random_bytes(2)), bin2hex(random_bytes(2)), bin2hex(random_bytes(6)));
@@ -396,7 +396,9 @@ try {
         $response = @file_get_contents('http://127.0.0.1:' . $port . '/internal/v1/' . $route, false, $context);
         if (!is_string($response)) {
             $serverLog = is_file($httpLogPath) ? (string) file_get_contents($httpLogPath) : '';
-            throw new RuntimeException('PPAM HTTP request failed; server log: ' . $serverLog);
+            $serverStatus = is_resource($server) ? proc_get_status($server) : null;
+            throw new RuntimeException('PPAM HTTP request failed; server status: '
+                . json_encode($serverStatus) . '; server log: ' . $serverLog);
         }
         $status = 0;
         foreach ($http_response_header ?? [] as $header) {
