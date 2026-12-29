@@ -271,12 +271,17 @@ SQL);
         $requirementVersion = self::requiredInt($payload, 'requirementProfileVersion');
         $evaluationInstant = self::requiredString($payload, 'evaluationInstant');
         self::assertEvaluationInstant($evaluationInstant);
+        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run date validated role=' . $roleId);
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
 
         $role = $this->lifecycle->loadRoleAssignment($roleId);
+        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run role loaded role=' . $roleId);
         $this->assertProjectPrincipal($issuer, $subject, $role);
+        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run principal verified role=' . $roleId);
         $requirements = $this->lifecycle->loadRequirementProfile($requirementId, $requirementVersion);
+        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run requirements loaded role=' . $roleId);
         $profiles = $this->profileSnapshotsFor($role);
+        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run profiles loaded role=' . $roleId);
         $createdAt = $batchCreatedAt ?? $this->now();
         $runId = 'matching-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
 
@@ -303,11 +308,16 @@ SQL);
         $resolved = (new DisclosureResolver($this->disclosures))->resolve(
             $role, $profiles, $propertyIds, $evaluationInstant, $createdAt,
         );
-        $matching = (new MatchingEngine())->match(new MatchingInput(
+        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run disclosure resolved role=' . $roleId);
+        $matchingEngine = new MatchingEngine();
+        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run matching begin role=' . $roleId);
+        $matching = $matchingEngine->match(new MatchingInput(
             $runId, $createdAt, $evaluationInstant, $requirements, $role,
             $resolved['projection'], $resolved['disclosureSnapshot'], [],
         ));
+        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run matching complete role=' . $roleId);
         $this->lifecycle->saveMatchingRun($matching);
+        if (getenv('PPAM_TEST_DEBUG') === '1') error_log('[ppam-test] run persisted role=' . $roleId);
         return $this->matchingSummary($matching);
     }
 
