@@ -13,11 +13,11 @@ if (($argv[1] ?? '') === '--seed') {
     $ordered = ['EN', 'RU'];
     $term = new RequirementProperty(new PropertyDefinition('languages', 1, 'LANGUAGES', 'SET', 'MULTIPLE'),
         RequirementLevel::CONTRACTUAL, Comparator::EXACT, ['value'=>$ordered], false, true);
-    [$app,$sid,$match] = review4_seed(new \\PDO('sqlite:'.$argv[2]), $term, $ordered);
+    [$app,$sid,$match] = review4_seed(new \PDO('sqlite:'.$argv[2]), $term, $ordered);
     $initial = $app->startNegotiation(REVIEW4_ISSUER, REVIEW4_BUYER, ['matchingRunId'=>$match['runId']], 'start');
-    if ($initial['revision'] !== 0 || $initial['sessionId'] !== $sid) throw new \\RuntimeException('Expected original start');
+    if ($initial['revision'] !== 0 || $initial['sessionId'] !== $sid) throw new \RuntimeException('Expected original start');
     $reply = $app->negotiationCommand(REVIEW4_ISSUER, REVIEW4_SELLER, 'propose', review4_offer($sid, explode(',', $argv[3])), 'offer');
-    if ($reply['revision'] !== 1) throw new \\RuntimeException('Expected proposal');
+    if ($reply['revision'] !== 1) throw new \RuntimeException('Expected proposal');
     $app->negotiationCommand(REVIEW4_ISSUER, REVIEW4_SELLER, 'withdraw', ['sessionId'=>$sid,
         'propertyId'=>'languages','expectedPropertyRevision'=>1], 'withdraw');
     exit(0);
@@ -27,10 +27,10 @@ foreach (['EN,RU','RU,EN'] as $order) {
     $file = tempnam(sys_get_temp_dir(), 'review4-replay-');
     try {
         $child = proc_open([PHP_BINARY, __FILE__, '--seed', $file, $order], [], $pipes, $argv[1]);
-        if (!is_resource($child) || proc_close($child) !== 0) throw new \\RuntimeException('Cannot initialize previous version');
-        $db = new \\PDO('sqlite:'.$file);
+        if (!is_resource($child) || proc_close($child) !== 0) throw new \RuntimeException('Cannot initialize previous version');
+        $db = new \PDO('sqlite:'.$file);
         $app = review4_application($db);
-        $row = $db->query('SELECT session_id,matching_run_id FROM ppam_negotiation_sessions')->fetch(\\PDO::FETCH_ASSOC);
+        $row = $db->query('SELECT session_id,matching_run_id FROM ppam_negotiation_sessions')->fetch(\PDO::FETCH_ASSOC);
         $sid = $row['session_id'];
         try {
             $exact = $app->negotiationCommand(REVIEW4_ISSUER, REVIEW4_SELLER, 'propose', review4_offer($sid, explode(',', $order)), 'offer')['revision'];
