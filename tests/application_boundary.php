@@ -322,7 +322,11 @@ appThrows(fn() => $app->negotiationCommand($candidateIdentity['issuer'], $candid
     'legacy-offer'), 'IDEMPOTENCY_CONFLICT');
 
 
-/* Release the direct-test connection before the separate HTTP process writes the same SQLite file. */
+/* Release and checkpoint the direct-test connection before the separate HTTP process writes the same SQLite file. */
+appAssert(!$pdo->inTransaction(), 'Direct application tests must not leave an open SQLite transaction.');
+$checkpoint = $pdo->query('PRAGMA wal_checkpoint(TRUNCATE)')->fetch(PDO::FETCH_NUM);
+appAssert(is_array($checkpoint) && (int) $checkpoint[0] === 0,
+    'Direct application tests must release the SQLite WAL before HTTP E2E.');
 unset($legacyStored, $legacyBatchUpdate, $app, $store, $disclosures, $identities, $pdo);
 
 /* Full signed HTTP E2E over the same persisted profile and identity fixtures. */
