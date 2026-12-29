@@ -55,6 +55,7 @@ jobs:
       - name: Start PHP PPAM domain service
         env:
           PPAM_CI_SERVICE_TOKEN: ci-only-ppam-service-token
+          PPAM_CI_DEBUG: '1'
         run: |
           mkdir -p /tmp/ppam-php-sessions
           php -d session.save_path=/tmp/ppam-php-sessions -S 127.0.0.1:8081 tests/ci_http_server.php > /tmp/ppam-php.log 2>&1 &
