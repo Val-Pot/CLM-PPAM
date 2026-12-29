@@ -246,7 +246,7 @@ $legacyReplay = $app->negotiationCommand($candidateIdentity['issuer'], $candidat
     'propose', $legacyOfferPayload, 'legacy-offer');
 appAssert($legacyReplay === $legacyOffer && $legacyReplay['revision'] === 1
     && $legacyReplay['properties']['p-rate']['status'] === 'PROPOSED',
-    'A pre-upgrade retry must return the historical proposal response after the proposal has been withdrawn.');
+    'Legacy replay mismatch: expected=' . var_export($legacyOffer, true) . ' actual=' . var_export($legacyReplay, true));
 appThrows(fn() => $app->negotiationCommand($candidate2Identity['issuer'], $candidate2Identity['subject'],
     'propose', ['sessionId' => $legacySessionId, 'propertyId' => 'p-rate', 'value' => 31, 'expectedPropertyRevision' => 0],
     'legacy-offer'), 'IDEMPOTENCY_CONFLICT');
