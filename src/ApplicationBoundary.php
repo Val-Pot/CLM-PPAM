@@ -303,8 +303,7 @@ SQL);
         $resolved = (new DisclosureResolver($this->disclosures))->resolve(
             $role, $profiles, $propertyIds, $evaluationInstant, $createdAt,
         );
-        $matchingEngine = new MatchingEngine();
-        $matching = $matchingEngine->match(new MatchingInput(
+        $matching = (new MatchingEngine())->match(new MatchingInput(
             $runId, $createdAt, $evaluationInstant, $requirements, $role,
             $resolved['projection'], $resolved['disclosureSnapshot'], [],
         ));
