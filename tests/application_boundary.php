@@ -221,7 +221,7 @@ appAssert($draftReloaded['contentHash'] === $draft['contentHash'], 'Draft read m
 $legacyMatching = $app->createMatchingRun(
     $projectIdentity['issuer'], $projectIdentity['subject'],
     [
-        'roleAssignmentId' => $role2->roleAssignmentId,
+        'roleAssignmentId' => $role->roleAssignmentId,
         'requirementProfileId' => $requirements->profileId,
         'requirementProfileVersion' => 1,
         'evaluationInstant' => $evaluationInstant,
@@ -232,7 +232,7 @@ $legacyStarted = $app->startNegotiation($projectIdentity['issuer'], $projectIden
     ['matchingRunId' => $legacyMatching['runId']], 'legacy-start-command');
 $legacySessionId = $legacyStarted['sessionId'];
 $legacyOfferPayload = ['sessionId' => $legacySessionId, 'propertyId' => 'p-rate', 'value' => 30, 'expectedPropertyRevision' => 0];
-$legacyOffer = $app->negotiationCommand($candidate2Identity['issuer'], $candidate2Identity['subject'],
+$legacyOffer = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'],
     'propose', $legacyOfferPayload, 'legacy-offer');
 appAssert($legacyOffer['revision'] === 1, 'Legacy offer fixture must create event 1.');
 $pdo->exec('DROP TRIGGER IF EXISTS ppam_negotiation_events_no_update');
@@ -240,9 +240,9 @@ $legacyKeyUpdate = $pdo->prepare("UPDATE ppam_negotiation_events SET idempotency
 $legacyKeyUpdate->execute([$legacySessionId]);
 $deleteCurrentResponse = $pdo->prepare("DELETE FROM ppam_application_idempotency WHERE issuer=? AND subject=? AND operation='negotiations.propose' AND idempotency_key='legacy-offer'");
 $deleteCurrentResponse->execute([$candidateIdentity['issuer'], $candidateIdentity['subject']]);
-$app->negotiationCommand($candidate2Identity['issuer'], $candidate2Identity['subject'], 'withdraw',
+$app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'], 'withdraw',
     ['sessionId' => $legacySessionId, 'propertyId' => 'p-rate', 'expectedPropertyRevision' => 1], 'legacy-withdraw');
-$legacyReplay = $app->negotiationCommand($candidate2Identity['issuer'], $candidate2Identity['subject'],
+$legacyReplay = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'],
     'propose', $legacyOfferPayload, 'legacy-offer');
 appAssert($legacyReplay === $legacyOffer && $legacyReplay['revision'] === 1
     && $legacyReplay['properties']['p-rate']['status'] === 'PROPOSED',
