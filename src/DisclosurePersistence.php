@@ -302,11 +302,13 @@ final class SqliteNegotiationDisclosureGuard implements NegotiationDisclosureGua
         foreach ($matchingResult->properties as $result) {
             if (!$result instanceof PropertyMatchResult) throw new DomainException('MatchingRun property snapshot is invalid.');
             if (is_string($result->provenance['assignmentId'] ?? null)) {
-                $requiredProperties[$result->propertyId] = true;
+                // PHP casts numeric-string array keys such as "42" to int.
+                // Retain the original string as the array value.
+                $requiredProperties[$result->propertyId] = $result->propertyId;
             }
         }
 
-        foreach (array_keys($requiredProperties) as $propertyId) {
+        foreach (array_values($requiredProperties) as $propertyId) {
             $authorized = false;
             foreach ($snapshot->grants as $grant) {
                 if ($grant->permitsPurpose(
