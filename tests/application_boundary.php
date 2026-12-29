@@ -136,6 +136,23 @@ appAssert($matching['roleAssignmentId'] === $role->roleAssignmentId, 'Matching m
 appAssert($store->loadMatchingRun($matching['runId'])->inputRefs['profileSnapshots']['PARTICIPANT']['id'] === $profile->profileId,
     'MatchingRun must pin the actual persisted profile snapshot.');
 
+// Single and batch matching must reject the same malformed instants before persistence.
+$matchingRowsBeforeDateChecks = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn();
+foreach (['2025-02-29T00:00:00Z', '2025-13-01T00:00:00Z', 'now'] as $invalidInstant) {
+    appThrows(fn() => $app->createMatchingRun(
+        $projectIdentity['issuer'], $projectIdentity['subject'],
+        [
+            'roleAssignmentId' => $role->roleAssignmentId,
+            'requirementProfileId' => $requirements->profileId,
+            'requirementProfileVersion' => 1,
+            'evaluationInstant' => $invalidInstant,
+        ],
+        'matching-invalid-date-' . hash('sha256', $invalidInstant),
+    ), 'INVALID_REQUEST');
+}
+appAssert((int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn() === $matchingRowsBeforeDateChecks,
+    'Invalid matching instants must not create persisted MatchingRuns.');
+
 $matchingReplay = $app->createMatchingRun(
     $projectIdentity['issuer'], $projectIdentity['subject'],
     [
