@@ -386,7 +386,7 @@ check('P2 canonical command hash is stable for scalar acceptance payloads', func
 check('P6 numeric-looking SET/property IDs start in either supplied order', function () {
     $results = [];
     foreach ([['02', '010'], ['010', '02']] as $index => $ids) {
-        $db = new \\PDO('sqlite::memory:');
+        $db = new \PDO('sqlite::memory:');
         $store = new SqliteLifecycleRepository($db);
         $grants = new SqliteDisclosureGrantRepository($db);
         $role = new RoleAssignment('numeric-order-role-' . $index, 'project', 'candidate', 'template', 1);
@@ -418,7 +418,7 @@ check('P6 numeric-looking SET/property IDs start in either supplied order', func
         $store->saveProfileSnapshot($profile);
         $grants->appendRevision($grant, START);
         $store->saveMatchingRun($matching);
-        $engine = new NegotiationEngine(new FixedNegotiationClock(new \\DateTimeImmutable(NOW)),
+        $engine = new NegotiationEngine(new FixedNegotiationClock(new \DateTimeImmutable(NOW)),
             new SqliteNegotiationDisclosureGuard($grants));
         $session = $store->startAndPersistSession($engine, 'numeric-order-session-' . $index,
             'owner', $role, $requirements, $matching);
