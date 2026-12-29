@@ -282,12 +282,13 @@ check('P3 DECIMAL scientific-notation bounds remain exact across SQLite reload',
     $profile = new RequirementProfile('scientific-bound', 1, 'project', 'template', 1, [$requirement]);
     $store->saveRequirementProfile($profile);
     $reloaded = $store->loadRequirementProfile('scientific-bound', 1);
-    $assert(DecimalExact::compare($reloaded->properties[0]->constraint['min'], '10.0') === 0);
     $matching = assessment($reloaded->properties[0], 10)[2];
-    $assert($matching->eligibility === Eligibility::ELIGIBLE);
-    $assert($matching->properties[0]->outcome === PropertyOutcome::MATCH);
-    $assert(!DecimalExact::isSupported('1e257'));
-    return [true, 'legacy exponent bound preserved exactly'];
+    $ok = DecimalExact::compare($reloaded->properties[0]->constraint['min'], '10.0') === 0
+        && $matching->eligibility === Eligibility::ELIGIBLE
+        && $matching->properties[0]->outcome === PropertyOutcome::MATCH
+        && !DecimalExact::isSupported('1e257');
+    return [$ok, [$reloaded->properties[0]->constraint['min'], $matching->eligibility,
+        $matching->properties[0]->outcome, DecimalExact::isSupported('1e257')]];
 });
 
 exit($failures === 0 ? 0 : 1);
