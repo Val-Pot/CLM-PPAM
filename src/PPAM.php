@@ -347,7 +347,15 @@ final class DecimalExact
     {
         if (is_int($value)) return true;
         if (is_float($value)) return is_finite($value) && abs($value) <= 9007199254740991;
-        return is_string($value) && preg_match('/^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$/D', $value) === 1;
+        if (!is_string($value) || strlen($value) > 256
+            || preg_match('/^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]{1,3})?$/D', $value) !== 1) {
+            return false;
+        }
+        if (preg_match('/[eE]([+-]?[0-9]+)$/D', $value, $match) === 1
+            && abs((int) $match[1]) > 256) {
+            return false;
+        }
+        return true;
     }
 
     public static function equals(mixed $left, mixed $right): bool
@@ -377,21 +385,9 @@ final class DecimalExact
     private static function canonical(int|float|string $value): string
     {
         if (is_int($value)) $raw = (string) $value;
-        elseif (is_float($value)) {
-            $raw = json_encode($value, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
-            if (stripos($raw, 'e') !== false) {
-                [$mantissa, $exponent] = preg_split('/e/i', $raw);
-                $negativeExponent = (int) $exponent;
-                $negativeSign = str_starts_with($mantissa, '-') ? '-' : '';
-                if ($negativeSign !== '') $mantissa = substr($mantissa, 1);
-                [$integerPart, $fractionPart] = array_pad(explode('.', $mantissa, 2), 2, '');
-                $digits = $integerPart . $fractionPart;
-                $decimalPosition = strlen($integerPart) + $negativeExponent;
-                if ($decimalPosition <= 0) $raw = $negativeSign . '0.' . str_repeat('0', -$decimalPosition) . $digits;
-                elseif ($decimalPosition >= strlen($digits)) $raw = $negativeSign . $digits . str_repeat('0', $decimalPosition - strlen($digits));
-                else $raw = $negativeSign . substr($digits, 0, $decimalPosition) . '.' . substr($digits, $decimalPosition);
-            }
-        } else $raw = $value;
+        elseif (is_float($value)) $raw = json_encode($value, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+        else $raw = $value;
+        $raw = self::expandScientificNotation($raw);
         $sign = '';
         if (str_starts_with($raw, '-')) { $sign = '-'; $raw = substr($raw, 1); }
         $parts = explode('.', $raw, 2);
@@ -400,6 +396,26 @@ final class DecimalExact
         if ($whole === '') $whole = '0';
         if ($whole === '0' && $fraction === '') return '0';
         return $sign . $whole . ($fraction === '' ? '' : '.' . $fraction);
+    }
+
+    private static function expandScientificNotation(string $raw): string
+    {
+        if (stripos($raw, 'e') === false) return $raw;
+        if (preg_match('/^(-?)([0-9]+)(?:\\.([0-9]+))?[eE]([+-]?[0-9]+)$/D', $raw, $match) !== 1) {
+            throw new DomainException('DECIMAL scientific notation is invalid.');
+        }
+        $sign = $match[1];
+        $integer = $match[2];
+        $fraction = $match[3] ?? '';
+        $digits = $integer . $fraction;
+        $decimalPosition = strlen($integer) + (int) $match[4];
+        if ($decimalPosition <= 0) {
+            return $sign . '0.' . str_repeat('0', -$decimalPosition) . $digits;
+        }
+        if ($decimalPosition >= strlen($digits)) {
+            return $sign . $digits . str_repeat('0', $decimalPosition - strlen($digits));
+        }
+        return $sign . substr($digits, 0, $decimalPosition) . '.' . substr($digits, $decimalPosition);
     }
 
     /** @return array{int,string,string} */
