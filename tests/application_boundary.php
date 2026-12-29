@@ -153,6 +153,25 @@ foreach (['2025-02-29T00:00:00Z', '2025-13-01T00:00:00Z', 'now'] as $invalidInst
 appAssert((int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn() === $matchingRowsBeforeDateChecks,
     'Invalid matching instants must not create persisted MatchingRuns.');
 
+$matchingBatchRowsBeforeDateChecks = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn();
+foreach (['2025-02-29T00:00:00Z', '2025-13-01T00:00:00Z', 'now'] as $invalidInstant) {
+    appThrows(fn() => $app->createMatchingBatch(
+        $projectIdentity['issuer'], $projectIdentity['subject'],
+        [
+            'roleAssignmentIds' => [$role->roleAssignmentId],
+            'requirementProfileId' => $requirements->profileId,
+            'requirementProfileVersion' => 1,
+            'evaluationInstant' => $invalidInstant,
+        ],
+        'matching-batch-invalid-date-' . hash('sha256', $invalidInstant),
+    ), 'INVALID_REQUEST');
+}
+appAssert((int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn() === $matchingBatchRowsBeforeDateChecks,
+    'Invalid batch matching instants must not create persisted MatchingBatches.');
+appAssert((int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn() === $matchingRowsBeforeDateChecks,
+    'Invalid batch matching instants must not create child MatchingRuns.');
+
+
 $matchingReplay = $app->createMatchingRun(
     $projectIdentity['issuer'], $projectIdentity['subject'],
     [
