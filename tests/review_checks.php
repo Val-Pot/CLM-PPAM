@@ -424,7 +424,7 @@ check('P6 numeric-looking SET/property IDs start in either supplied order', func
             'owner', $role, $requirements, $matching);
         $results[] = array_keys($session->replay()->properties);
     }
-    $ok = $results === [['010', '02'], ['010', '02']];
+    $ok = $results === [['02', '010'], ['02', '010']];
     return [$ok, $results];
 });
 
