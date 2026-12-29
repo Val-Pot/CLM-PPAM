@@ -322,6 +322,9 @@ appThrows(fn() => $app->negotiationCommand($candidateIdentity['issuer'], $candid
     'legacy-offer'), 'IDEMPOTENCY_CONFLICT');
 
 
+/* Release the direct-test connection before the separate HTTP process writes the same SQLite file. */
+unset($legacyStored, $legacyBatchUpdate, $app, $store, $disclosures, $identities, $pdo);
+
 /* Full signed HTTP E2E over the same persisted profile and identity fixtures. */
 $httpToken = bin2hex(random_bytes(32));
 $httpSecret = bin2hex(random_bytes(32));
