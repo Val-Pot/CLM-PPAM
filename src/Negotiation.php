@@ -352,14 +352,19 @@ final class NegotiationEngine
             throw new DomainException('MatchingRun does not pin the supplied candidate, role assignment, or requirement profile.');
         }
         $sorted = $requirements->properties;
-        usort($sorted, static fn(RequirementProperty $a, RequirementProperty $b): int => $a->definition->propertyId <=> $b->definition->propertyId);
-        $expectedHash = CanonicalJson::hash([
+        usort($sorted, static fn(RequirementProperty $a, RequirementProperty $b): int => strcmp($a->definition->propertyId, $b->definition->propertyId));
+        $profileHashPayload = [
             'profileId' => $requirements->profileId, 'version' => $requirements->version,
             'projectId' => $requirements->projectId, 'roleTemplateId' => $requirements->roleTemplateId,
             'roleTemplateVersion' => $requirements->roleTemplateVersion, 'properties' => $sorted,
-        ]);
+        ];
+        $expectedHash = CanonicalJson::hash($profileHashPayload);
+        $legacyExpectedHash = CanonicalJson::hashLegacy($profileHashPayload);
         $pinnedHash = $refs['requirementProfileHash'] ?? null;
-        if (!is_string($pinnedHash) || !hash_equals($expectedHash, $pinnedHash)) throw new DomainException('MatchingRun requirement profile content does not match the supplied immutable requirement snapshot.');
+        if (!is_string($pinnedHash)
+            || (!hash_equals($expectedHash, $pinnedHash) && !hash_equals($legacyExpectedHash, $pinnedHash))) {
+            throw new DomainException('MatchingRun requirement profile content does not match the supplied immutable requirement snapshot.');
+        }
         $resultsByProperty = [];
         foreach ($matchingResult->properties as $propertyResult) {
             if (!$propertyResult instanceof PropertyMatchResult || isset($resultsByProperty[$propertyResult->propertyId])) throw new DomainException('MatchingRun property results are invalid or duplicated.');
