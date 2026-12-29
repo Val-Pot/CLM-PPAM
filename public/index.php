@@ -3,6 +3,15 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../bootstrap.php';
 
+if (getenv('PPAM_TEST_DEBUG') === '1') {
+    register_shutdown_function(static function (): void {
+        $last = error_get_last();
+        if ($last !== null) {
+            error_log('[ppam-test] shutdown error ' . json_encode($last, JSON_PARTIAL_OUTPUT_ON_ERROR));
+        }
+    });
+}
+
 use PPAM\DomainException;
 use PPAM\PPAMApplicationService;
 use PPAM\SqliteDisclosureGrantRepository;
