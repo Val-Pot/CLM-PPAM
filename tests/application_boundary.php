@@ -419,7 +419,9 @@ try {
         'requirementProfileId' => $requirements->profileId,
         'requirementProfileVersion' => 1,
         'evaluationInstant' => $evaluationInstant,
-    ], 'http-matching-batch-001', $projectIdentity);
+    ], 'legacy-batch-response-001', $projectIdentity);
+    appAssert($httpBatch['batchId'] === $legacyBatch['batchId'],
+        'HTTP batch retry must replay the persisted batch identity.');
     $httpMatching = $httpBatch['matchingRuns'][0];
     $httpMatching2 = $httpBatch['matchingRuns'][1];
     appAssert(count($httpBatch['matchingRuns']) === 2,
