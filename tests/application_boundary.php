@@ -117,6 +117,9 @@ $identities->grantMembership($role->projectId, $role->participantId, $role->part
 
 $projectIdentity = ['issuer' => 'https://id.example/', 'subject' => 'project-subject'];
 $candidateIdentity = ['issuer' => 'https://id.example/', 'subject' => 'candidate-subject'];
+$candidate2Identity = ['issuer' => 'https://id.example/', 'subject' => 'candidate2-subject'];
+$identities->bind($candidate2Identity['issuer'], $candidate2Identity['subject'], $role2->participantId, $recordedAt);
+$identities->grantMembership($role2->projectId, $role2->participantId, $role2->participantId, 'PARTICIPANT', $recordedAt);
 
 $matching = $app->createMatchingRun(
     $projectIdentity['issuer'], $projectIdentity['subject'],
@@ -213,6 +216,43 @@ appThrows(fn() => $app->composeDraft($projectIdentity['issuer'], $projectIdentit
     ['sessionId' => $sessionId, 'draftId' => 'application-draft-1', 'draftVersion' => 2], 'draft-compose-1'), 'IDEMPOTENCY_CONFLICT');
 $draftReloaded = $app->getDraft($candidateIdentity['issuer'], $candidateIdentity['subject'], 'application-draft-1', 1);
 appAssert($draftReloaded['contentHash'] === $draft['contentHash'], 'Draft read must return the same immutable persisted artifact.');
+
+/* A pre-upgrade raw event key remains replayable after later state transitions. */
+$legacyMatching = $app->createMatchingRun(
+    $projectIdentity['issuer'], $projectIdentity['subject'],
+    [
+        'roleAssignmentId' => $role->roleAssignmentId,
+        'requirementProfileId' => $requirements->profileId,
+        'requirementProfileVersion' => 1,
+        'evaluationInstant' => $evaluationInstant,
+    ],
+    'legacy-matching-command',
+);
+$legacyStarted = $app->startNegotiation($projectIdentity['issuer'], $projectIdentity['subject'],
+    ['matchingRunId' => $legacyMatching['runId']], 'legacy-start-command');
+$legacySessionId = $legacyStarted['sessionId'];
+$legacyOfferPayload = ['sessionId' => $legacySessionId, 'propertyId' => 'p-rate', 'value' => 30, 'expectedPropertyRevision' => 0];
+$legacyOffer = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'],
+    'propose', $legacyOfferPayload, 'legacy-offer');
+appAssert($legacyOffer['revision'] === 1, 'Legacy offer fixture must create event 1.');
+$pdo->exec('DROP TRIGGER IF EXISTS ppam_negotiation_events_no_update');
+$legacyKeyUpdate = $pdo->prepare("UPDATE ppam_negotiation_events
+    SET idempotency_key='legacy-offer',
+        payload_json=json_set(payload_json,'$.idempotencyKey','legacy-offer')
+    WHERE session_id=? AND sequence=1");
+$legacyKeyUpdate->execute([$legacySessionId]);
+$deleteCurrentResponse = $pdo->prepare("DELETE FROM ppam_application_idempotency WHERE issuer=? AND subject=? AND operation='negotiations.propose' AND idempotency_key='legacy-offer'");
+$deleteCurrentResponse->execute([$candidateIdentity['issuer'], $candidateIdentity['subject']]);
+$app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'], 'withdraw',
+    ['sessionId' => $legacySessionId, 'propertyId' => 'p-rate', 'expectedPropertyRevision' => 1], 'legacy-withdraw');
+$legacyReplay = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'],
+    'propose', $legacyOfferPayload, 'legacy-offer');
+appAssert($legacyReplay === $legacyOffer && $legacyReplay['revision'] === 1
+    && $legacyReplay['properties']['p-rate']['status'] === 'PROPOSED',
+    'Legacy replay mismatch: expected=' . var_export($legacyOffer, true) . ' actual=' . var_export($legacyReplay, true));
+appThrows(fn() => $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'],
+    'propose', ['sessionId' => $legacySessionId, 'propertyId' => 'p-rate', 'value' => 31, 'expectedPropertyRevision' => 0],
+    'legacy-offer'), 'IDEMPOTENCY_CONFLICT');
 
 
 /* Full signed HTTP E2E over the same persisted profile and identity fixtures. */

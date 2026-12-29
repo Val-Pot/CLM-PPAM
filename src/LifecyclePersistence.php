@@ -382,11 +382,25 @@ SQL);
             throw new DomainException('Negotiation role assignment must be loaded from the PPAM-owned store.');
         }
 
-        $requirementQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_requirement_profiles WHERE profile_id=? AND version=?');
+        // Verify the immutable bytes first, then compare normalized domain values.
+        // Older PPAM versions preserved caller order in SET arrays; the current
+        // canonical codec sorts those arrays. Re-hashing the decoded object alone
+        // would incorrectly reject a valid pre-upgrade row.
+        $requirementQuery = $this->pdo->prepare('SELECT payload_json,content_hash FROM ppam_requirement_profiles WHERE profile_id=? AND version=?');
         $requirementQuery->execute([$requirements->profileId, $requirements->version]);
-        $requirementHash = $requirementQuery->fetchColumn();
-        if (!is_string($requirementHash) || !hash_equals($requirementHash, hash('sha256', LifecycleJsonCodec::encode($requirements)))) {
+        $requirementRow = $requirementQuery->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($requirementRow)
+            || !is_string($requirementRow['payload_json'] ?? null)
+            || !is_string($requirementRow['content_hash'] ?? null)
+            || !hash_equals((string) $requirementRow['content_hash'], hash('sha256', (string) $requirementRow['payload_json']))) {
             throw new DomainException('Negotiation requirements must be loaded from the PPAM-owned store.');
+        }
+        $storedRequirements = LifecycleJsonCodec::requirementProfile((string) $requirementRow['payload_json']);
+        if (!hash_equals(
+            hash('sha256', LifecycleJsonCodec::encode($storedRequirements)),
+            hash('sha256', LifecycleJsonCodec::encode($requirements)),
+        )) {
+            throw new DomainException('Negotiation requirements must match the immutable PPAM-owned snapshot.');
         }
 
         $matchingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_matching_runs WHERE run_id=?');

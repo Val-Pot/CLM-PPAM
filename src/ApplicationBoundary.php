@@ -576,6 +576,88 @@ SQL);
         return $this->rememberIdempotentResponse($issuer, $subject, 'negotiations.start', $idempotencyKey, $payload, $this->sessionSummary($session));
     }
 
+    private function sessionAtEvent(NegotiationSession $session, int $eventCount): NegotiationSession
+    {
+        return new NegotiationSession(
+            $session->sessionId, $session->projectId, $session->roleAssignmentId,
+            $session->projectPrincipalId, $session->candidatePrincipalId, $session->matchingRunId,
+            $session->matchingCreatedAt, $session->evaluationInstant, $session->matchingInputSnapshotHash,
+            $session->requirementProfileId, $session->requirementProfileVersion, $session->requirementProfileHash,
+            $session->roleTemplateId, $session->roleTemplateVersion, $session->profileSnapshotRefs,
+            $session->disclosureSnapshotId, $session->disclosureGrantRevisions, $session->requirements,
+            $session->matchingResult, $session->roleAssignment, $session->authorityGrants,
+            $session->priorSessionId, array_slice($session->events, 0, $eventCount),
+        );
+    }
+
+    /**
+     * Pre-upgrade events stored the caller's raw idempotency key. The current
+     * boundary scopes keys by issuer, subject and operation. Recognize a legacy
+     * key only when the original command hash also matches, and replay the
+     * response as it existed immediately after that event.
+     */
+    private function legacyNegotiationReplay(
+        string $issuer,
+        string $subject,
+        string $operation,
+        string $route,
+        array $payload,
+        string $idempotencyKey,
+        string $actorId,
+        string $principalId,
+        NegotiationSession $session,
+    ): ?array {
+        $action = match ($route) {
+            'propose' => NegotiationAction::PROPOSE,
+            'counterpropose' => NegotiationAction::COUNTERPROPOSE,
+            'accept' => NegotiationAction::ACCEPT,
+            'reject' => NegotiationAction::REJECT,
+            'withdraw' => NegotiationAction::WITHDRAW,
+            'complete' => NegotiationAction::COMPLETE,
+            default => null,
+        };
+        if ($action === null) return null;
+
+        if ($route === 'complete') {
+            $expectedRevision = self::intValue($payload['expectedSessionRevision'] ?? null);
+            $reason = null;
+            $commandHash = CanonicalJson::hash(compact('action', 'actorId', 'principalId', 'expectedRevision', 'reason'));
+        } else {
+            $propertyId = self::stringValue($payload['propertyId'] ?? null);
+            $value = in_array($route, ['propose', 'counterpropose'], true) ? ($payload['value'] ?? null) : null;
+            if ($value !== null && is_array($value) && array_is_list($value)) {
+                foreach ($session->requirements->properties as $requirement) {
+                    if ($requirement->definition->propertyId === $propertyId
+                        && $requirement->definition->valueType === 'SET') {
+                        sort($value, SORT_STRING);
+                        break;
+                    }
+                }
+            }
+            $expectedRevision = self::intValue($payload['expectedPropertyRevision'] ?? null);
+            $proposalRevision = $route === 'accept' ? self::requiredInt($payload, 'proposalRevision') : null;
+            $reason = $route === 'reject' ? self::requiredString($payload, 'reason') : null;
+            $priorSessionId = null;
+            $priorEventSequence = null;
+            $commandHash = CanonicalJson::hash(compact(
+                'action', 'propertyId', 'value', 'actorId', 'principalId',
+                'expectedRevision', 'proposalRevision', 'reason', 'priorSessionId', 'priorEventSequence',
+            ));
+        }
+
+        foreach ($session->events as $event) {
+            if ($event->idempotencyKey !== $idempotencyKey) continue;
+            if ($event->type !== $action || !hash_equals($event->commandHash, $commandHash)) {
+                throw new DomainException('IDEMPOTENCY_CONFLICT');
+            }
+            $historical = $this->sessionAtEvent($session, $event->sequence);
+            return $this->rememberIdempotentResponse(
+                $issuer, $subject, $operation, $idempotencyKey, $payload, $this->sessionSummary($historical),
+            );
+        }
+        return null;
+    }
+
     public function negotiationCommand(
         string $issuer,
         string $subject,
@@ -594,6 +676,10 @@ SQL);
         if ($replay = $this->idempotentReplay($issuer, $subject, $operation, $idempotencyKey, $payload)) return $replay;
         $actorId = $membership->actorId;
         $principalId = $membership->principalId;
+        if ($legacyReplay = $this->legacyNegotiationReplay(
+            $issuer, $subject, $operation, $route, $payload, $idempotencyKey,
+            $actorId, $principalId, $session,
+        )) return $legacyReplay;
         $before = $session->replay()->sessionRevision;
         $expectedSession = $payload['expectedSessionRevision'] ?? null;
         $expectedProperty = $payload['expectedPropertyRevision'] ?? null;

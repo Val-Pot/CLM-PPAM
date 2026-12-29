@@ -14,6 +14,7 @@ on:
       - feat/p6-production-application-boundary
       - feat/ppam-durable-lifecycle
       - fix/review-domain-bridge-2026-12-28
+      - fix/third-review-upgrade-compat-2026-12-29
   pull_request:
     branches:
       - main
