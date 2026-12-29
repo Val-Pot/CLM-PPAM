@@ -38,11 +38,15 @@ foreach (['EN,RU','RU,EN'] as $order) {
             $exact = $e->getMessage();
         }
         $start = $app->startNegotiation(REVIEW4_ISSUER, REVIEW4_BUYER, ['matchingRunId'=>$row['matching_run_id']], 'start')['revision'];
-        $state = $app->getNegotiation(REVIEW4_ISSUER, REVIEW4_BUYER, $sid);
+        $newStart = $app->startNegotiation(REVIEW4_ISSUER, REVIEW4_BUYER,
+            ['matchingRunId'=>$row['matching_run_id']], 'start-after-upgrade');
+        $state = $app->getNegotiation(REVIEW4_ISSUER, REVIEW4_SELLER, $sid);
         $live = $state['revision'];
         $status = $state['properties']['languages']['status'];
-        $ok = $exact === 1 && $live === 2 && $status === 'WITHDRAWN';
-        echo $ok ? 'PASS ' : 'FAIL ', 'legacy SET proposal replay ', json_encode(compact('order','exact','start','live','status')), PHP_EOL;
+        $newStartOk = $newStart['status'] === 'OPEN' && $newStart['revision'] === 0;
+        $ok = $exact === 1 && $start === 0 && $newStartOk && $live === 2 && $status === 'WITHDRAWN';
+        echo $ok ? 'PASS ' : 'FAIL ', 'legacy SET profile and proposal replay ',
+            json_encode(compact('order','exact','start','newStartOk','live','status')), PHP_EOL;
         if (!$ok) ++$failed;
         if ($order === 'EN,RU') {
             $ok = $start === 0 && $live === 2;
