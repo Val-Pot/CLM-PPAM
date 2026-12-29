@@ -333,6 +333,7 @@ if ($socket === false) throw new RuntimeException('Cannot allocate application H
 $address = stream_socket_get_name($socket, false);
 fclose($socket);
 $port = (int) substr(strrchr((string) $address, ':'), 1);
+$httpLogPath = $httpDbRoot . '/http-server.log';
 $server = proc_open([
     '/usr/bin/env',
     'PPAM_DB_PATH=' . $httpDbPath,
@@ -343,7 +344,7 @@ $server = proc_open([
 ], [
     0 => ['pipe', 'r'],
     1 => ['file', '/dev/null', 'a'],
-    2 => ['file', '/dev/null', 'a'],
+    2 => ['file', $httpLogPath, 'a'],
 ], $pipes, __DIR__ . '/..');
 if (!is_resource($server)) throw new RuntimeException('Cannot start private PPAM application HTTP process.');
 fclose($pipes[0]);
@@ -361,7 +362,7 @@ try {
     }
     appAssert($ready, 'Signed PPAM application HTTP process did not become ready.');
 
-    $httpCall = static function (string $route, array $payload, string $key, array $identity) use ($port, $httpToken, $httpSecret): array {
+    $httpCall = static function (string $route, array $payload, string $key, array $identity) use ($port, $httpToken, $httpSecret, $httpLogPath): array {
         $requestId = sprintf('%s-%s-%s-%s-%s',
             bin2hex(random_bytes(4)), bin2hex(random_bytes(2)),
             bin2hex(random_bytes(2)), bin2hex(random_bytes(2)), bin2hex(random_bytes(6)));
@@ -387,7 +388,11 @@ try {
             'timeout' => 15,
             'ignore_errors' => true,
         ]]);
-        $response = file_get_contents('http://127.0.0.1:' . $port . '/internal/v1/' . $route, false, $context);
+        $response = @file_get_contents('http://127.0.0.1:' . $port . '/internal/v1/' . $route, false, $context);
+        if (!is_string($response)) {
+            $serverLog = is_file($httpLogPath) ? (string) file_get_contents($httpLogPath) : '';
+            throw new RuntimeException('PPAM HTTP request failed; server log: ' . $serverLog);
+        }
         $status = 0;
         foreach ($http_response_header ?? [] as $header) {
             if (preg_match('/^HTTP\/\S+\s+(\d+)/', $header, $matches) === 1) $status = (int) $matches[1];
