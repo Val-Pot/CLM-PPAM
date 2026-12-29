@@ -170,6 +170,7 @@ function ci_idempotent(array $actor, string $operation, string $key, array $payl
     if ($key === '') throw new DomainException('IDEMPOTENCY_KEY_REQUIRED');
     ci_debug('idempotency begin operation=' . $operation);
     $scope = hash('sha256', $actor['principalId'] . "\0" . $operation . "\0" . $key);
+    ci_debug('idempotency payload=' . json_encode($payload, JSON_PARTIAL_OUTPUT_ON_ERROR));
     $commandHash = PPAM\CanonicalJson::hash($payload);
     ci_debug('idempotency hash_done operation=' . $operation);
     $existing = $_SESSION['idempotency'][$scope] ?? null;
