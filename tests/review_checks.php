@@ -178,6 +178,14 @@ check('P2 SET proposal order survives SQLite reload', function () {
     $profile = new ProfileSnapshot('profile-set', 1, ContextType::PARTICIPANT, 'candidate', 'candidate', [$assignment]);
     $store->saveRoleAssignment($role);
     $store->saveRequirementProfile($requirements);
+    // Simulate an immutable pre-upgrade payload whose SET list retained its
+    // original order. Its content hash must continue to verify after upgrade.
+    $legacyJson = LifecycleJsonCodec::encode($requirements);
+    if (!str_contains($legacyJson, '["EN","RU"]')) throw new RuntimeException('Expected canonical SET fixture not found.');
+    $legacyJson = str_replace('["EN","RU"]', '["RU","EN"]', $legacyJson);
+    $db->exec('DROP TRIGGER IF EXISTS ppam_requirement_profiles_no_update');
+    $legacyUpdate = $db->prepare('UPDATE ppam_requirement_profiles SET payload_json=?,content_hash=? WHERE profile_id=? AND version=?');
+    $legacyUpdate->execute([$legacyJson, hash('sha256', $legacyJson), $requirements->profileId, $requirements->version]);
     $store->saveProfileSnapshot($profile);
     $grants->appendRevision(new DisclosureGrant('grant-set', 1, 'candidate', 'project', null,
         ['languages'], [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION], START, null, 'candidate'), START);
