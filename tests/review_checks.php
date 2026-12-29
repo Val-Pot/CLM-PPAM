@@ -277,7 +277,7 @@ check('P3 DECIMAL scientific-notation bounds remain exact across SQLite reload',
         false,
         true,
     );
-    $db = new \\PDO('sqlite::memory:');
+    $db = new \PDO('sqlite::memory:');
     $store = new SqliteLifecycleRepository($db);
     $profile = new RequirementProfile('scientific-bound', 1, 'project', 'template', 1, [$requirement]);
     $store->saveRequirementProfile($profile);
@@ -301,14 +301,14 @@ check('P6 numeric-string property ID remains a string at disclosure authorizatio
         true,
     );
     [$role, $requirements, $matching] = assessment($requirement, 30, ['grant-42']);
-    $db = new \\PDO('sqlite::memory:');
+    $db = new \PDO('sqlite::memory:');
     $grants = new SqliteDisclosureGrantRepository($db);
     $grants->appendRevision(new DisclosureGrant(
         'grant-42', 1, 'candidate', 'project', null, ['42'],
         [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION], START, null, 'candidate',
     ), START);
     $engine = new NegotiationEngine(
-        new FixedNegotiationClock(new \\DateTimeImmutable(NOW)),
+        new FixedNegotiationClock(new \DateTimeImmutable(NOW)),
         new SqliteNegotiationDisclosureGuard($grants),
     );
     $session = $engine->startSession('numeric-property-id', 'owner', $role, $requirements, $matching);
@@ -316,7 +316,7 @@ check('P6 numeric-string property ID remains a string at disclosure authorizatio
 });
 
 check('P3 DECIMAL numeric and canonical string offers retain verified evidence', function () {
-    $db = new \\PDO('sqlite::memory:');
+    $db = new \PDO('sqlite::memory:');
     $store = new SqliteLifecycleRepository($db);
     $grants = new SqliteDisclosureGrantRepository($db);
     $requirement = new RequirementProperty(
@@ -345,7 +345,7 @@ check('P3 DECIMAL numeric and canonical string offers retain verified evidence',
     $matching = (new MatchingEngine())->match(new MatchingInput('decimal-evidence-match', NOW, NOW,
         $requirements, $role, $resolved['projection'], $resolved['disclosureSnapshot'], [$evidence]));
     $store->saveMatchingRun($matching);
-    $engine = new NegotiationEngine(new FixedNegotiationClock(new \\DateTimeImmutable(NOW)),
+    $engine = new NegotiationEngine(new FixedNegotiationClock(new \DateTimeImmutable(NOW)),
         new SqliteNegotiationDisclosureGuard($grants));
     $outcomes = [];
     foreach ([30.5, '30.50'] as $index => $offer) {
