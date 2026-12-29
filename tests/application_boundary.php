@@ -250,7 +250,7 @@ $legacyReplay = $app->negotiationCommand($candidateIdentity['issuer'], $candidat
 appAssert($legacyReplay === $legacyOffer && $legacyReplay['revision'] === 1
     && $legacyReplay['properties']['p-rate']['status'] === 'PROPOSED',
     'Legacy replay mismatch: expected=' . var_export($legacyOffer, true) . ' actual=' . var_export($legacyReplay, true));
-appThrows(fn() => $app->negotiationCommand($candidate2Identity['issuer'], $candidate2Identity['subject'],
+appThrows(fn() => $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'],
     'propose', ['sessionId' => $legacySessionId, 'propertyId' => 'p-rate', 'value' => 31, 'expectedPropertyRevision' => 0],
     'legacy-offer'), 'IDEMPOTENCY_CONFLICT');
 
