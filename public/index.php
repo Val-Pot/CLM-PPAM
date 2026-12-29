@@ -199,6 +199,9 @@ try {
     ppam_test_debug('route completed');
     ppam_response(200, ['schema_version' => '1', 'request_id' => $requestId, 'ok' => true, 'data' => $data]);
 } catch (Throwable $error) {
+    if (getenv('PPAM_TEST_DEBUG') === '1') {
+        error_log('[ppam-test] uncaught ' . get_class($error) . ': ' . $error->getMessage());
+    }
     ppam_public_error($error, $requestId);
 }
 
