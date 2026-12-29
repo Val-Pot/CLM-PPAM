@@ -123,11 +123,11 @@ final readonly class RequirementProperty
         if (in_array($comparator, [Comparator::MIN, Comparator::MAX, Comparator::RANGE], true) && !in_array($definition->valueType, ['DECIMAL', 'INTEGER'], true)) throw new DomainException('Numeric comparators require a numeric property definition.');
         if ($comparator === Comparator::MIN && !isset($constraint['min'])) throw new DomainException('MIN comparator requires min.');
         if ($comparator === Comparator::MAX && !isset($constraint['max'])) throw new DomainException('MAX comparator requires max.');
-        if ($comparator === Comparator::RANGE && (!isset($constraint['min'], $constraint['max']) || $constraint['min'] > $constraint['max'])) throw new DomainException('RANGE comparator requires a valid min/max pair.');
+        if ($comparator === Comparator::RANGE && (!isset($constraint['min'], $constraint['max']) || !DecimalExact::isSupported($constraint['min']) || !DecimalExact::isSupported($constraint['max']) || DecimalExact::compare($constraint['min'], $constraint['max']) > 0)) throw new DomainException('RANGE comparator requires exact supported decimal bounds.');
         if ($comparator === Comparator::EXACT && !array_key_exists('value', $constraint)) throw new DomainException('EXACT comparator requires value.');
         if ($comparator === Comparator::EXACT && $definition->valueType === 'INTEGER' && !is_int($constraint['value'])) throw new DomainException('INTEGER EXACT constraints must be integers before evaluation and persistence.');
         if ($comparator === Comparator::EXACT && $definition->valueType === 'SET' && (!is_array($constraint['value']) || !array_is_list($constraint['value']) || count($constraint['value']) !== count(array_unique($constraint['value'])) || array_reduce($constraint['value'], static fn(bool $ok, mixed $item): bool => $ok && is_string($item), true) === false)) throw new DomainException('SET EXACT constraints must be unique lists of strings.');
-        foreach (['min', 'max'] as $bound) if (isset($constraint[$bound]) && !is_numeric($constraint[$bound])) throw new DomainException('Numeric comparator bounds must be numeric.');
+        foreach (['min', 'max'] as $bound) if (isset($constraint[$bound]) && !DecimalExact::isSupported($constraint[$bound])) throw new DomainException('Numeric comparator bounds must use exact supported decimal notation.');
         if (($comparator === Comparator::ANY_OF || $comparator === Comparator::ALL_OF) && array_diff($constraint['values'], $definition->allowedValues) !== [] && $definition->allowedValues !== []) throw new DomainException('Set requirement contains values outside the property definition.');
     }
 }
@@ -423,6 +423,43 @@ final class CanonicalJson
     public static function hash(mixed $value): string
     {
         return hash('sha256', self::encode($value));
+    }
+
+    /** Historical hash profile: canonical object keys, but preserve SET list order. */
+    public static function hashLegacy(mixed $value): string
+    {
+        return hash('sha256', json_encode(
+            self::normalizeLegacy($value),
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        ));
+    }
+
+    private static function normalizeLegacy(mixed $value): mixed
+    {
+        if ($value instanceof \BackedEnum) return $value->value;
+        if ($value instanceof \DateTimeInterface) return $value->format(DATE_ATOM);
+        if (is_float($value) && is_finite($value) && floor($value) === $value) {
+            if (abs($value) > 9007199254740991) throw new DomainException('Float integer exceeds the exact JSON integer range.');
+            return (int) $value;
+        }
+        if (is_object($value)) {
+            $result = [];
+            foreach ((new \ReflectionObject($value))->getProperties() as $property) {
+                if (!$property->isStatic() && $property->isInitialized($value)) {
+                    $result[$property->getName()] = self::normalizeLegacy($property->getValue($value));
+                }
+            }
+            ksort($result);
+            return $result;
+        }
+        if (is_array($value)) {
+            if (array_is_list($value)) return array_map(self::normalizeLegacy(...), $value);
+            $result = [];
+            foreach ($value as $key => $item) $result[$key] = self::normalizeLegacy($item);
+            ksort($result);
+            return $result;
+        }
+        return $value;
     }
 
     private static function normalize(mixed $value): mixed
