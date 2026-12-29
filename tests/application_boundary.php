@@ -384,7 +384,7 @@ try {
             'method' => 'POST',
             'header' => implode("\r\n", $headers),
             'content' => $raw,
-            'timeout' => 5,
+            'timeout' => 15,
             'ignore_errors' => true,
         ]]);
         $response = file_get_contents('http://127.0.0.1:' . $port . '/internal/v1/' . $route, false, $context);
