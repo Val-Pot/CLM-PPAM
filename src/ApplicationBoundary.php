@@ -625,6 +625,15 @@ SQL);
         } else {
             $propertyId = self::stringValue($payload['propertyId'] ?? null);
             $value = in_array($route, ['propose', 'counterpropose'], true) ? ($payload['value'] ?? null) : null;
+            if ($value !== null && is_array($value) && array_is_list($value)) {
+                foreach ($session->requirements->properties as $requirement) {
+                    if ($requirement->definition->propertyId === $propertyId
+                        && $requirement->definition->valueType === 'SET') {
+                        sort($value, SORT_STRING);
+                        break;
+                    }
+                }
+            }
             $expectedRevision = self::intValue($payload['expectedPropertyRevision'] ?? null);
             $proposalRevision = $route === 'accept' ? self::requiredInt($payload, 'proposalRevision') : null;
             $reason = $route === 'reject' ? self::requiredString($payload, 'reason') : null;
