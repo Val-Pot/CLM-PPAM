@@ -53,6 +53,7 @@ final class LifecycleJsonCodec
                 GateConsequence::from($p['missingEligibility']),
                 GateConsequence::from($p['unverifiedEligibility']),
                 GateConsequence::from($p['rejectedEligibility']),
+                true,
             );
         }, $d['properties']);
         return new RequirementProfile($d['profileId'], $d['version'], $d['projectId'],

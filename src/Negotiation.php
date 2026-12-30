@@ -360,9 +360,21 @@ final class NegotiationEngine
         ];
         $expectedHash = CanonicalJson::hash($profileHashPayload);
         $legacyExpectedHash = CanonicalJson::hashLegacy($profileHashPayload);
+        // Older PPAM versions sorted numeric-looking property IDs numerically.
+        // Rebuild that exact historical order without coercing IDs to integers.
+        $legacyNumericSorted = $requirements->properties;
+        usort($legacyNumericSorted, static fn(RequirementProperty $a, RequirementProperty $b): int =>
+            $a->definition->propertyId <=> $b->definition->propertyId
+        );
+        $legacyNumericPayload = [...$profileHashPayload, 'properties' => $legacyNumericSorted];
+        $legacyNumericHash = CanonicalJson::hash($legacyNumericPayload);
+        $legacyNumericHashLegacy = CanonicalJson::hashLegacy($legacyNumericPayload);
         $pinnedHash = $refs['requirementProfileHash'] ?? null;
         if (!is_string($pinnedHash)
-            || (!hash_equals($expectedHash, $pinnedHash) && !hash_equals($legacyExpectedHash, $pinnedHash))) {
+            || (!hash_equals($expectedHash, $pinnedHash)
+                && !hash_equals($legacyExpectedHash, $pinnedHash)
+                && !hash_equals($legacyNumericHash, $pinnedHash)
+                && !hash_equals($legacyNumericHashLegacy, $pinnedHash))) {
             throw new DomainException('MatchingRun requirement profile content does not match the supplied immutable requirement snapshot.');
         }
         $resultsByProperty = [];
