@@ -147,6 +147,73 @@ $matchingReplay = $app->createMatchingRun(
     'matching-command-1',
 );
 appAssert($matchingReplay['runId'] === $matching['runId'], 'Matching command retry must return the original immutable run.');
+$matchingRowsBeforeInvalidDates = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn();
+$batchRowsBeforeInvalidDates = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn();
+foreach (['2025-02-29T00:00:00Z', '2025-13-01T00:00:00Z', 'now'] as $index => $invalidInstant) {
+    appThrows(fn() => $app->createMatchingRun(
+        $projectIdentity['issuer'], $projectIdentity['subject'],
+        [
+            'roleAssignmentId' => $role->roleAssignmentId,
+            'requirementProfileId' => $requirements->profileId,
+            'requirementProfileVersion' => 1,
+            'evaluationInstant' => $invalidInstant,
+        ],
+        'invalid-single-date-' . $index,
+    ), 'INVALID_REQUEST');
+    appThrows(fn() => $app->createMatchingBatch(
+        $projectIdentity['issuer'], $projectIdentity['subject'],
+        [
+            'roleAssignmentIds' => [$role->roleAssignmentId],
+            'requirementProfileId' => $requirements->profileId,
+            'requirementProfileVersion' => 1,
+            'evaluationInstant' => $invalidInstant,
+        ],
+        'invalid-batch-date-' . $index,
+    ), 'INVALID_REQUEST');
+}
+appAssert((int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn() === $matchingRowsBeforeInvalidDates
+    && (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn() === $batchRowsBeforeInvalidDates,
+    'Invalid evaluation instants must be rejected before either run or batch persistence.');
+
+$batchPayload = [
+    'roleAssignmentIds' => [$role->roleAssignmentId, $role2->roleAssignmentId],
+    'requirementProfileId' => $requirements->profileId,
+    'requirementProfileVersion' => 1,
+    'evaluationInstant' => $evaluationInstant,
+];
+$legacyBatch = $app->createMatchingBatch(
+    $projectIdentity['issuer'], $projectIdentity['subject'], $batchPayload, 'legacy-batch-response-001',
+);
+$legacyStored = $pdo->prepare(
+    'SELECT result_json FROM ppam_matching_batches WHERE issuer=? AND subject=? AND idempotency_key=?'
+);
+$legacyStored->execute([$projectIdentity['issuer'], $projectIdentity['subject'], 'legacy-batch-response-001']);
+$legacyBatchRaw = $legacyStored->fetchColumn();
+$legacyStored->closeCursor();
+$legacyBatchJson = json_decode((string) $legacyBatchRaw, true, 64, JSON_THROW_ON_ERROR);
+foreach ($legacyBatchJson['matchingRuns'] as &$legacyRun) {
+    $legacyRun['properties'] = $store->loadMatchingRun($legacyRun['runId'])->properties;
+}
+unset($legacyRun);
+$legacyBatchUpdate = $pdo->prepare(
+    'UPDATE ppam_matching_batches SET result_json=? WHERE issuer=? AND subject=? AND idempotency_key=?'
+);
+$legacyBatchUpdate->execute([
+    json_encode($legacyBatchJson, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+    $projectIdentity['issuer'], $projectIdentity['subject'], 'legacy-batch-response-001',
+]);
+$legacyBatchUpdate->closeCursor();
+unset($legacyStored, $legacyBatchUpdate);
+$matchingRowsBeforeBatchReplay = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn();
+$legacyBatchReplay = $app->createMatchingBatch(
+    $projectIdentity['issuer'], $projectIdentity['subject'], $batchPayload, 'legacy-batch-response-001',
+);
+appAssert($legacyBatchReplay['batchId'] === $legacyBatch['batchId']
+    && count($legacyBatchReplay['matchingRuns']) === 2
+    && !array_key_exists('properties', $legacyBatchReplay['matchingRuns'][0])
+    && (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn() === $matchingRowsBeforeBatchReplay,
+    'Legacy stored batch responses must replay as compact summaries without creating duplicate runs.');
+
 appThrows(fn() => $app->createMatchingRun(
     $projectIdentity['issuer'], $projectIdentity['subject'],
     [
@@ -255,6 +322,13 @@ appThrows(fn() => $app->negotiationCommand($candidateIdentity['issuer'], $candid
     'legacy-offer'), 'IDEMPOTENCY_CONFLICT');
 
 
+/* Release and checkpoint the direct-test connection before the separate HTTP process writes the same SQLite file. */
+appAssert(!$pdo->inTransaction(), 'Direct application tests must not leave an open SQLite transaction.');
+$checkpoint = $pdo->query('PRAGMA wal_checkpoint(TRUNCATE)')->fetch(PDO::FETCH_NUM);
+appAssert(is_array($checkpoint) && (int) $checkpoint[0] === 0,
+    'Direct application tests must release the SQLite WAL before HTTP E2E.');
+unset($legacyStored, $legacyBatchUpdate, $app, $store, $disclosures, $identities, $pdo);
+
 /* Full signed HTTP E2E over the same persisted profile and identity fixtures. */
 $httpToken = bin2hex(random_bytes(32));
 $httpSecret = bin2hex(random_bytes(32));
@@ -263,6 +337,7 @@ if ($socket === false) throw new RuntimeException('Cannot allocate application H
 $address = stream_socket_get_name($socket, false);
 fclose($socket);
 $port = (int) substr(strrchr((string) $address, ':'), 1);
+$httpLogPath = $httpDbRoot . '/http-server.log';
 $server = proc_open([
     '/usr/bin/env',
     'PPAM_DB_PATH=' . $httpDbPath,
@@ -273,7 +348,7 @@ $server = proc_open([
 ], [
     0 => ['pipe', 'r'],
     1 => ['file', '/dev/null', 'a'],
-    2 => ['file', '/dev/null', 'a'],
+    2 => ['file', $httpLogPath, 'a'],
 ], $pipes, __DIR__ . '/..');
 if (!is_resource($server)) throw new RuntimeException('Cannot start private PPAM application HTTP process.');
 fclose($pipes[0]);
@@ -291,7 +366,7 @@ try {
     }
     appAssert($ready, 'Signed PPAM application HTTP process did not become ready.');
 
-    $httpCall = static function (string $route, array $payload, string $key, array $identity) use ($port, $httpToken, $httpSecret): array {
+    $httpCall = static function (string $route, array $payload, string $key, array $identity) use ($port, $httpToken, $httpSecret, $httpLogPath, $server): array {
         $requestId = sprintf('%s-%s-%s-%s-%s',
             bin2hex(random_bytes(4)), bin2hex(random_bytes(2)),
             bin2hex(random_bytes(2)), bin2hex(random_bytes(2)), bin2hex(random_bytes(6)));
@@ -314,10 +389,16 @@ try {
             'method' => 'POST',
             'header' => implode("\r\n", $headers),
             'content' => $raw,
-            'timeout' => 5,
+            'timeout' => 15,
             'ignore_errors' => true,
         ]]);
-        $response = file_get_contents('http://127.0.0.1:' . $port . '/internal/v1/' . $route, false, $context);
+        $response = @file_get_contents('http://127.0.0.1:' . $port . '/internal/v1/' . $route, false, $context);
+        if (!is_string($response)) {
+            $serverLog = is_file($httpLogPath) ? (string) file_get_contents($httpLogPath) : '';
+            $serverStatus = is_resource($server) ? proc_get_status($server) : null;
+            throw new RuntimeException('PPAM HTTP request failed; server status: '
+                . json_encode($serverStatus) . '; server log: ' . $serverLog);
+        }
         $status = 0;
         foreach ($http_response_header ?? [] as $header) {
             if (preg_match('/^HTTP\/\S+\s+(\d+)/', $header, $matches) === 1) $status = (int) $matches[1];
@@ -337,7 +418,9 @@ try {
         'requirementProfileId' => $requirements->profileId,
         'requirementProfileVersion' => 1,
         'evaluationInstant' => $evaluationInstant,
-    ], 'http-matching-batch-001', $projectIdentity);
+    ], 'legacy-batch-response-001', $projectIdentity);
+    appAssert($httpBatch['batchId'] === $legacyBatch['batchId'],
+        'HTTP batch retry must replay the persisted batch identity.');
     $httpMatching = $httpBatch['matchingRuns'][0];
     $httpMatching2 = $httpBatch['matchingRuns'][1];
     appAssert(count($httpBatch['matchingRuns']) === 2,

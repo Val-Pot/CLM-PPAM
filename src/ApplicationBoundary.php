@@ -206,6 +206,22 @@ SQL);
         return (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.u\Z');
     }
 
+    private static function assertEvaluationInstant(string $value): void
+    {
+        if (preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-](?:0\d|1\d|2[0-3]):[0-5]\d)$/D', $value) !== 1) {
+            throw new DomainException('INVALID_REQUEST');
+        }
+        try {
+            new DateTimeImmutable($value);
+            $dateErrors = DateTimeImmutable::getLastErrors();
+        } catch (\Throwable) {
+            throw new DomainException('INVALID_REQUEST');
+        }
+        if (is_array($dateErrors) && ($dateErrors['warning_count'] > 0 || $dateErrors['error_count'] > 0)) {
+            throw new DomainException('INVALID_REQUEST');
+        }
+    }
+
     private function profileSnapshotsFor(RoleAssignment $role): array
     {
         $q = $this->pdo->query('SELECT payload_json FROM ppam_profile_snapshots');
@@ -254,7 +270,7 @@ SQL);
         $requirementId = self::requiredString($payload, 'requirementProfileId');
         $requirementVersion = self::requiredInt($payload, 'requirementProfileVersion');
         $evaluationInstant = self::requiredString($payload, 'evaluationInstant');
-        new DateTimeImmutable($evaluationInstant);
+        self::assertEvaluationInstant($evaluationInstant);
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
 
         $role = $this->lifecycle->loadRoleAssignment($roleId);
@@ -311,18 +327,7 @@ SQL);
         $requirementId = self::requiredString($payload, 'requirementProfileId');
         $requirementVersion = self::requiredInt($payload, 'requirementProfileVersion');
         $evaluationInstant = self::requiredString($payload, 'evaluationInstant');
-        if (preg_match('/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-](?:0\\d|1\\d|2[0-3]):[0-5]\\d)$/D', $evaluationInstant) !== 1) {
-            throw new DomainException('INVALID_REQUEST');
-        }
-        try {
-            new DateTimeImmutable($evaluationInstant);
-            $dateErrors = DateTimeImmutable::getLastErrors();
-            if (is_array($dateErrors) && ($dateErrors['warning_count'] > 0 || $dateErrors['error_count'] > 0)) {
-                throw new DomainException('INVALID_REQUEST');
-            }
-        } catch (\Throwable) {
-            throw new DomainException('INVALID_REQUEST');
-        }
+        self::assertEvaluationInstant($evaluationInstant);
 
         $inputHash = CanonicalJson::hash($payload);
         $batchId = 'matching-batch-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 28);
@@ -337,7 +342,7 @@ SQL);
         if (is_array($existing) && $existing['status'] === 'COMPLETE') {
             $decoded = json_decode((string) $existing['result_json'], true, 64, JSON_THROW_ON_ERROR);
             if (!is_array($decoded)) throw new RuntimeException('Persisted matching batch is invalid.');
-            return $decoded;
+            return $this->normalizeMatchingBatchResponse($decoded);
         }
 
         $createdAt = is_array($existing)
@@ -359,7 +364,9 @@ SQL);
                     throw new DomainException('IDEMPOTENCY_CONFLICT');
                 }
                 if ($existing['status'] === 'COMPLETE') {
-                    return json_decode((string) $existing['result_json'], true, 64, JSON_THROW_ON_ERROR);
+                    $decoded = json_decode((string) $existing['result_json'], true, 64, JSON_THROW_ON_ERROR);
+                    if (!is_array($decoded)) throw new RuntimeException('Persisted matching batch is invalid.');
+                    return $this->normalizeMatchingBatchResponse($decoded);
                 }
                 $createdAt = (string) $existing['created_at'];
             }
@@ -402,6 +409,17 @@ SQL);
     {
         unset($summary['properties']);
         return $summary;
+    }
+
+    private function normalizeMatchingBatchResponse(array $result): array
+    {
+        if (isset($result['matchingRuns']) && is_array($result['matchingRuns'])) {
+            $result['matchingRuns'] = array_map(
+                fn(mixed $run): mixed => is_array($run) ? $this->matchingBatchSummary($run) : $run,
+                $result['matchingRuns'],
+            );
+        }
+        return $result;
     }
 
     private function matchingSummary(MatchingResult $matching): array
@@ -565,15 +583,21 @@ SQL);
                 || $existing->projectPrincipalId !== $membership->principalId) {
                 throw new DomainException('IDEMPOTENCY_CONFLICT');
             }
-            return $this->rememberIdempotentResponse($issuer, $subject, 'negotiations.start', $idempotencyKey, $payload, $this->sessionSummary($existing));
+            return $this->rememberIdempotentResponse(
+                $issuer, $subject, 'negotiations.start', $idempotencyKey, $payload,
+                $this->sessionSummary($this->sessionAtEvent($existing, 0)),
+            );
         } catch (DomainException $e) {
             if ($e->getMessage() !== 'Negotiation session not found.') throw $e;
         }
 
-        $session = $this->lifecycle->startAndPersistSession(
+        return $this->lifecycle->startAndPersistSessionAndThen(
             $this->negotiation, $sessionId, $membership->principalId, $role, $requirements, $matching,
+            fn(): ?array => $this->idempotentReplay($issuer, $subject, 'negotiations.start', $idempotencyKey, $payload),
+            fn(NegotiationSession $persisted): array => $this->rememberIdempotentResponse(
+                $issuer, $subject, 'negotiations.start', $idempotencyKey, $payload, $this->sessionSummary($persisted),
+            ),
         );
-        return $this->rememberIdempotentResponse($issuer, $subject, 'negotiations.start', $idempotencyKey, $payload, $this->sessionSummary($session));
     }
 
     private function sessionAtEvent(NegotiationSession $session, int $eventCount): NegotiationSession
@@ -625,6 +649,7 @@ SQL);
         } else {
             $propertyId = self::stringValue($payload['propertyId'] ?? null);
             $value = in_array($route, ['propose', 'counterpropose'], true) ? ($payload['value'] ?? null) : null;
+            $legacyValue = $value;
             if ($value !== null && is_array($value) && array_is_list($value)) {
                 foreach ($session->requirements->properties as $requirement) {
                     if ($requirement->definition->propertyId === $propertyId
@@ -639,7 +664,8 @@ SQL);
             $reason = $route === 'reject' ? self::requiredString($payload, 'reason') : null;
             $priorSessionId = null;
             $priorEventSequence = null;
-            $commandHash = CanonicalJson::hash(compact(
+            $value = $legacyValue;
+            $commandHash = CanonicalJson::hashLegacy(compact(
                 'action', 'propertyId', 'value', 'actorId', 'principalId',
                 'expectedRevision', 'proposalRevision', 'reason', 'priorSessionId', 'priorEventSequence',
             ));

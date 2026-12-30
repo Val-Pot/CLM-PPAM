@@ -344,9 +344,11 @@ final class AgreementDraftComposer
                     $unresolved[] = new AgreementDraftIssue($propertyId, $definition->code, 'CONTRACTUAL_EVIDENCE_NOT_VERIFIED', 'Required evidence is not VERIFIED in the pinned MatchingRun.');
                     continue;
                 }
+                $sameValue = $definition->valueType === 'DECIMAL'
+                    ? DecimalExact::equals($result->resolvedValue, $state->agreedValue)
+                    : hash_equals(CanonicalJson::hash($result->resolvedValue), CanonicalJson::hash($state->agreedValue));
                 $sameAsDisclosedValue = is_array($source) && isset($source['assignmentId'])
-                    && $result->resolvedValue !== null
-                    && hash_equals(CanonicalJson::hash($result->resolvedValue), CanonicalJson::hash($state->agreedValue));
+                    && $result->resolvedValue !== null && $sameValue;
                 if ($requirement->evidenceRequired
                     && !$sameAsDisclosedValue) {
                     $unresolved[] = new AgreementDraftIssue(

@@ -37,6 +37,9 @@ const CI_CANDIDATE_SUBJECT = 'candidate';
 
 function ci_json_response(int $status, array $body): never
 {
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_write_close();
+    }
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
@@ -162,7 +165,12 @@ function ci_idempotent(array $actor, string $operation, string $key, array $payl
 {
     if ($key === '') throw new DomainException('IDEMPOTENCY_KEY_REQUIRED');
     $scope = hash('sha256', $actor['principalId'] . "\0" . $operation . "\0" . $key);
-    $commandHash = PPAM\CanonicalJson::hash($payload);
+    // This CI-only transport stub checks exact JSON replay; production
+    // application idempotency is exercised through ApplicationBoundary tests.
+    $commandHash = hash('sha256', json_encode(
+        $payload,
+        JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
+    ));
     $existing = $_SESSION['idempotency'][$scope] ?? null;
     if (is_array($existing)) {
         if (!is_string($existing['hash'] ?? null) || !hash_equals($existing['hash'], $commandHash)) {

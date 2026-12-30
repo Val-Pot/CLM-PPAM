@@ -115,7 +115,11 @@ final readonly class RequirementProperty
         public GateConsequence $missingEligibility = GateConsequence::PENDING,
         public GateConsequence $unverifiedEligibility = GateConsequence::PENDING,
         public GateConsequence $rejectedEligibility = GateConsequence::PENDING,
+        bool $allowLegacyNumericBounds = false,
     ) {
+        $validNumericBound = static fn(mixed $bound): bool => $allowLegacyNumericBounds
+            ? DecimalExact::isSupportedLegacy($bound)
+            : DecimalExact::isSupported($bound);
         if ($level === RequirementLevel::MANDATORY && $negotiable) throw new DomainException('MANDATORY requirements cannot be negotiable in P1.');
         if ($comparator === Comparator::ANY_OF || $comparator === Comparator::ALL_OF) {
             if ($definition->valueType !== 'SET' || !isset($constraint['values']) || !is_array($constraint['values'])) throw new DomainException('Set comparators require a SET definition and constraint.values.');
@@ -123,11 +127,11 @@ final readonly class RequirementProperty
         if (in_array($comparator, [Comparator::MIN, Comparator::MAX, Comparator::RANGE], true) && !in_array($definition->valueType, ['DECIMAL', 'INTEGER'], true)) throw new DomainException('Numeric comparators require a numeric property definition.');
         if ($comparator === Comparator::MIN && !isset($constraint['min'])) throw new DomainException('MIN comparator requires min.');
         if ($comparator === Comparator::MAX && !isset($constraint['max'])) throw new DomainException('MAX comparator requires max.');
-        if ($comparator === Comparator::RANGE && (!isset($constraint['min'], $constraint['max']) || $constraint['min'] > $constraint['max'])) throw new DomainException('RANGE comparator requires a valid min/max pair.');
+        if ($comparator === Comparator::RANGE && (!isset($constraint['min'], $constraint['max']) || !$validNumericBound($constraint['min']) || !$validNumericBound($constraint['max']) || DecimalExact::compare($constraint['min'], $constraint['max']) > 0)) throw new DomainException('RANGE comparator requires exact supported decimal bounds.');
         if ($comparator === Comparator::EXACT && !array_key_exists('value', $constraint)) throw new DomainException('EXACT comparator requires value.');
         if ($comparator === Comparator::EXACT && $definition->valueType === 'INTEGER' && !is_int($constraint['value'])) throw new DomainException('INTEGER EXACT constraints must be integers before evaluation and persistence.');
         if ($comparator === Comparator::EXACT && $definition->valueType === 'SET' && (!is_array($constraint['value']) || !array_is_list($constraint['value']) || count($constraint['value']) !== count(array_unique($constraint['value'])) || array_reduce($constraint['value'], static fn(bool $ok, mixed $item): bool => $ok && is_string($item), true) === false)) throw new DomainException('SET EXACT constraints must be unique lists of strings.');
-        foreach (['min', 'max'] as $bound) if (isset($constraint[$bound]) && !is_numeric($constraint[$bound])) throw new DomainException('Numeric comparator bounds must be numeric.');
+        foreach (['min', 'max'] as $bound) if (isset($constraint[$bound]) && !$validNumericBound($constraint[$bound])) throw new DomainException('Numeric comparator bounds must use exact supported decimal notation.');
         if (($comparator === Comparator::ANY_OF || $comparator === Comparator::ALL_OF) && array_diff($constraint['values'], $definition->allowedValues) !== [] && $definition->allowedValues !== []) throw new DomainException('Set requirement contains values outside the property definition.');
     }
 }
@@ -347,22 +351,40 @@ final class DecimalExact
     {
         if (is_int($value)) return true;
         if (is_float($value)) return is_finite($value) && abs($value) <= 9007199254740991;
-        return is_string($value) && preg_match('/^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$/D', $value) === 1;
+        if (!is_string($value) || strlen($value) > 256
+            || preg_match('/^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]{1,3})?$/D', $value) !== 1) {
+            return false;
+        }
+        if (preg_match('/[eE]([+-]?[0-9]+)$/D', $value, $match) === 1
+            && abs((int) $match[1]) > 256) {
+            return false;
+        }
+        return true;
+    }
+
+    /** Historical persisted bounds accepted by earlier PPAM releases; never use for new writes. */
+    public static function isSupportedLegacy(mixed $value): bool
+    {
+        if (self::isSupported($value)) return true;
+        if (!is_string($value) || strlen($value) > 256
+            || preg_match('/^[+-]?(?:(?:[0-9]+(?:\\.[0-9]*)?)|(?:\\.[0-9]+))(?:[eE][+-]?[0-9]{1,3})?$/D', $value) !== 1) return false;
+        if (preg_match('/[eE]([+-]?[0-9]+)$/D', $value, $match) === 1 && abs((int) $match[1]) > 256) return false;
+        return true;
     }
 
     public static function equals(mixed $left, mixed $right): bool
     {
-        if (!self::isSupported($left) || !self::isSupported($right)) return false;
-        return self::canonical($left) === self::canonical($right);
+        if (!self::isSupportedLegacy($left) || !self::isSupportedLegacy($right)) return false;
+        return self::canonical(self::normalizeLegacy($left)) === self::canonical(self::normalizeLegacy($right));
     }
 
     public static function compare(mixed $left, mixed $right): int
     {
-        if (!self::isSupported($left) || !self::isSupported($right)) {
+        if (!self::isSupportedLegacy($left) || !self::isSupportedLegacy($right)) {
             throw new DomainException('DECIMAL value is outside the exact supported representation.');
         }
-        $a = self::parts(self::canonical($left));
-        $b = self::parts(self::canonical($right));
+        $a = self::parts(self::canonical(self::normalizeLegacy($left)));
+        $b = self::parts(self::canonical(self::normalizeLegacy($right)));
         if ($a[0] !== $b[0]) return $a[0] <=> $b[0];
         if ($a[0] === 0) return 0;
         $cmp = strlen($a[1]) <=> strlen($b[1]);
@@ -377,21 +399,9 @@ final class DecimalExact
     private static function canonical(int|float|string $value): string
     {
         if (is_int($value)) $raw = (string) $value;
-        elseif (is_float($value)) {
-            $raw = json_encode($value, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
-            if (stripos($raw, 'e') !== false) {
-                [$mantissa, $exponent] = preg_split('/e/i', $raw);
-                $negativeExponent = (int) $exponent;
-                $negativeSign = str_starts_with($mantissa, '-') ? '-' : '';
-                if ($negativeSign !== '') $mantissa = substr($mantissa, 1);
-                [$integerPart, $fractionPart] = array_pad(explode('.', $mantissa, 2), 2, '');
-                $digits = $integerPart . $fractionPart;
-                $decimalPosition = strlen($integerPart) + $negativeExponent;
-                if ($decimalPosition <= 0) $raw = $negativeSign . '0.' . str_repeat('0', -$decimalPosition) . $digits;
-                elseif ($decimalPosition >= strlen($digits)) $raw = $negativeSign . $digits . str_repeat('0', $decimalPosition - strlen($digits));
-                else $raw = $negativeSign . substr($digits, 0, $decimalPosition) . '.' . substr($digits, $decimalPosition);
-            }
-        } else $raw = $value;
+        elseif (is_float($value)) $raw = json_encode($value, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+        else $raw = $value;
+        $raw = self::expandScientificNotation($raw);
         $sign = '';
         if (str_starts_with($raw, '-')) { $sign = '-'; $raw = substr($raw, 1); }
         $parts = explode('.', $raw, 2);
@@ -400,6 +410,42 @@ final class DecimalExact
         if ($whole === '') $whole = '0';
         if ($whole === '0' && $fraction === '') return '0';
         return $sign . $whole . ($fraction === '' ? '' : '.' . $fraction);
+    }
+
+    private static function normalizeLegacy(int|float|string $value): int|float|string
+    {
+        if (!is_string($value)) return $value;
+        $raw = $value;
+        $sign = '';
+        if (str_starts_with($raw, '+')) $raw = substr($raw, 1);
+        if (preg_match('/^(-?)([0-9]*)(?:\\.([0-9]*))?([eE][+-]?[0-9]{1,3})?$/D', $raw, $match) !== 1) return $value;
+        $sign = $match[1];
+        $whole = ltrim($match[2], '0');
+        if ($whole === '') $whole = '0';
+        $hasDecimalPoint = str_contains($raw, '.');
+        $fraction = $match[3] ?? '';
+        if ($hasDecimalPoint && $fraction === '') $fraction = '0';
+        return $sign . $whole . ($hasDecimalPoint ? '.' . $fraction : '') . ($match[4] ?? '');
+    }
+
+    private static function expandScientificNotation(string $raw): string
+    {
+        if (stripos($raw, 'e') === false) return $raw;
+        if (preg_match('/^(-?)([0-9]+)(?:\\.([0-9]+))?[eE]([+-]?[0-9]+)$/D', $raw, $match) !== 1) {
+            throw new DomainException('DECIMAL scientific notation is invalid.');
+        }
+        $sign = $match[1];
+        $integer = $match[2];
+        $fraction = $match[3] ?? '';
+        $digits = $integer . $fraction;
+        $decimalPosition = strlen($integer) + (int) $match[4];
+        if ($decimalPosition <= 0) {
+            return $sign . '0.' . str_repeat('0', -$decimalPosition) . $digits;
+        }
+        if ($decimalPosition >= strlen($digits)) {
+            return $sign . $digits . str_repeat('0', $decimalPosition - strlen($digits));
+        }
+        return $sign . substr($digits, 0, $decimalPosition) . '.' . substr($digits, $decimalPosition);
     }
 
     /** @return array{int,string,string} */
@@ -423,6 +469,43 @@ final class CanonicalJson
     public static function hash(mixed $value): string
     {
         return hash('sha256', self::encode($value));
+    }
+
+    /** Historical hash profile: canonical object keys, but preserve SET list order. */
+    public static function hashLegacy(mixed $value): string
+    {
+        return hash('sha256', json_encode(
+            self::normalizeLegacy($value),
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        ));
+    }
+
+    private static function normalizeLegacy(mixed $value): mixed
+    {
+        if ($value instanceof \BackedEnum) return $value->value;
+        if ($value instanceof \DateTimeInterface) return $value->format(DATE_ATOM);
+        if (is_float($value) && is_finite($value) && floor($value) === $value) {
+            if (abs($value) > 9007199254740991) throw new DomainException('Float integer exceeds the exact JSON integer range.');
+            return (int) $value;
+        }
+        if (is_object($value)) {
+            $result = [];
+            foreach ((new \ReflectionObject($value))->getProperties() as $property) {
+                if (!$property->isStatic() && $property->isInitialized($value)) {
+                    $result[$property->getName()] = self::normalizeLegacy($property->getValue($value));
+                }
+            }
+            ksort($result);
+            return $result;
+        }
+        if (is_array($value)) {
+            if (array_is_list($value)) return array_map(self::normalizeLegacy(...), $value);
+            $result = [];
+            foreach ($value as $key => $item) $result[$key] = self::normalizeLegacy($item);
+            ksort($result);
+            return $result;
+        }
+        return $value;
     }
 
     private static function normalize(mixed $value): mixed

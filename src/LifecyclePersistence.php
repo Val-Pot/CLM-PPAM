@@ -53,6 +53,7 @@ final class LifecycleJsonCodec
                 GateConsequence::from($p['missingEligibility']),
                 GateConsequence::from($p['unverifiedEligibility']),
                 GateConsequence::from($p['rejectedEligibility']),
+                true,
             );
         }, $d['properties']);
         return new RequirementProfile($d['profileId'], $d['version'], $d['projectId'],
@@ -436,6 +437,31 @@ SQL);
             $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants);
             $this->insertSession($session);
             return $session;
+        });
+    }
+
+    /** Atomically persist a new session and its application-level idempotency response. */
+    public function startAndPersistSessionAndThen(
+        NegotiationEngine $engine,
+        string $sessionId,
+        string $projectPrincipalId,
+        RoleAssignment $role,
+        RequirementProfile $requirements,
+        MatchingResult $matching,
+        callable $beforePersist,
+        callable $afterPersist,
+        array $authorityGrants = [],
+    ): mixed {
+        return $this->transaction(function () use (
+            $engine, $sessionId, $projectPrincipalId, $role, $requirements, $matching,
+            $beforePersist, $afterPersist, $authorityGrants,
+        ): mixed {
+            $replay = $beforePersist();
+            if ($replay !== null) return $replay;
+            $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
+            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants);
+            $this->insertSession($session);
+            return $afterPersist($session);
         });
     }
 
