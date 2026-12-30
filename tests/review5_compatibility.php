@@ -10,7 +10,7 @@ use PPAM\DomainException;
 use PPAM\Eligibility;
 use PPAM\FixedNegotiationClock;
 use PPAM\GateConsequence;
-use PPAM\LifecyclePersistence;
+use PPAM\LifecycleJsonCodec;
 use PPAM\MatchingResult;
 use PPAM\NegotiationDisclosureGuard;
 use PPAM\NegotiationEngine;
@@ -54,7 +54,7 @@ function review5LegacyRequirement(string $bound): RequirementProfile
             'rejectedEligibility' => 'PENDING',
         ]],
     ];
-    return LifecyclePersistence::requirementProfile(json_encode($data, JSON_THROW_ON_ERROR));
+    return LifecycleJsonCodec::requirementProfile(json_encode($data, JSON_THROW_ON_ERROR));
 }
 
 foreach (['+10', '010', '.5', '10.'] as $legacyBound) {
