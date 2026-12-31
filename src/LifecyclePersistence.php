@@ -40,6 +40,9 @@ final class LifecycleJsonCodec
             'rejectedEligibility' => $property->rejectedEligibility->value,
         ], $requirements->properties);
         $matching = $session->matchingResult->toArray();
+        $matching['properties'] = array_map(static function (PropertyMatchResult $property): array {
+            return [...$property->toArray(), 'evidenceDecision' => $property->evidenceProvenance()];
+        }, $session->matchingResult->properties);
         $matching['auditTrace'] = $session->matchingResult->auditTrace;
         $role = [
             'roleAssignmentId' => $session->roleAssignment->roleAssignmentId,
