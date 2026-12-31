@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Val-Pot/CLM
-          ref: feat/durable-ppam-http-acceptance
+          ref: 3575bcdb0ad0d7d5b5fb1c38c721d00112d6fc8e
           path: clm
           fetch-depth: 0
 
