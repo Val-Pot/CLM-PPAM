@@ -192,6 +192,8 @@ SQL);
                 $row['revoked_at'] === null ? null : (string) $row['revoked_at'],
             );
         }
+        $query->closeCursor();
+        error_log('PPAM_GUARD_TRACE: disclosure rows loaded=' . count($grants));
         $snapshotId = 'disclosure-' . substr(hash('sha256', CanonicalJson::encode([
             'participantId' => $role->participantId,
             'projectId' => $role->projectId,
@@ -280,7 +282,9 @@ final class SqliteNegotiationDisclosureGuard implements NegotiationDisclosureGua
             throw new DomainException('Negotiation requires pinned disclosure grant revisions from the MatchingRun.');
         }
 
+        error_log('PPAM_GUARD_TRACE: snapshot start');
         $snapshot = $this->repository->snapshotFor($roleAssignment);
+        error_log('PPAM_GUARD_TRACE: snapshot done');
         $current = [];
         foreach ($snapshot->grants as $grant) $current[$grant->grantId . ':' . $grant->revision] = $grant;
 
