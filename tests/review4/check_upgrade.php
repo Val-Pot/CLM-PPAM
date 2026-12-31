@@ -64,7 +64,7 @@ foreach (['EN,RU','RU,EN'] as $order) {
         $grants = new SqliteDisclosureGrantRepository($db);
         $grants->appendRevision(new DisclosureGrant('grant', 2, REVIEW4_SELLER, 'project', 'role',
             ['languages', 'rank-preference'], [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION],
-            REVIEW4_SINCE, null, REVIEW4_SELLER), gmdate('Y-m-d\\TH:i:s\\Z'));
+            REVIEW4_SINCE, null, REVIEW4_SELLER), gmdate('c'));
         $rankMatching = $app->createMatchingRun(REVIEW4_ISSUER, REVIEW4_BUYER, [
             'roleAssignmentId' => 'role',
             'requirementProfileId' => 'profile-ranked',
