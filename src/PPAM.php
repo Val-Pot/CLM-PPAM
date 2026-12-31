@@ -949,7 +949,15 @@ final class RankingEngine
                 'matchingRuleSetVersion' => $result->matchingRuleSetVersion,
                 'eligibility' => $result->eligibility->value,
                 'agreementReadiness' => $result->agreementReadiness->value,
-                'properties' => array_map(static fn(PropertyMatchResult $property): array => $property->toArray(), $normalizedProperties),
+                'properties' => array_map(static fn(PropertyMatchResult $property): array => [
+                    'propertyId' => $property->propertyId,
+                    'requirementLevel' => $property->requirementLevel->value,
+                    'outcome' => $property->outcome->value,
+                    'evidenceState' => $property->evidenceState->value,
+                    'claimComparison' => $property->claimComparison?->value,
+                    'eligibilityImpact' => $property->eligibilityImpact,
+                    'readinessImpact' => $property->readinessImpact,
+                ], $normalizedProperties),
             ];
             if ($result->eligibility !== Eligibility::ELIGIBLE) {
                 $status = $result->eligibility === Eligibility::INELIGIBLE ? RankingStatus::NOT_ELIGIBLE : RankingStatus::PENDING;
@@ -1012,10 +1020,19 @@ final class RankingEngine
         $ordered = [...$ranked, ...$unrankable];
         ksort($hashCandidates);
         $hashPayload = [
-            'rankingProfile' => ['id' => $profile->profileId, 'version' => $profile->version, 'requirementProfileId' => $profile->requirementProfileId, 'requirementProfileVersion' => $profile->requirementProfileVersion, 'minimumCoverageBasisPoints' => $profile->minimumCoverageBasisPoints, 'rules' => $rules],
+            'rankingProfile' => ['id' => $profile->profileId, 'version' => $profile->version, 'requirementProfileId' => $profile->requirementProfileId, 'requirementProfileVersion' => $profile->requirementProfileVersion, 'minimumCoverageBasisPoints' => $profile->minimumCoverageBasisPoints, 'rules' => array_map(static fn(PropertyScoreRule $rule): array => [
+                'propertyId' => $rule->propertyId,
+                'weight' => $rule->weight,
+                'matchScoreBasisPoints' => $rule->matchScoreBasisPoints,
+                'mismatchScoreBasisPoints' => $rule->mismatchScoreBasisPoints,
+                'missingTreatment' => $rule->missingTreatment->value,
+                'missingScoreBasisPoints' => $rule->missingScoreBasisPoints,
+            ], $rules)],
             'candidateMatchingResults' => $hashCandidates,
         ];
-        return new RankingRunResult($runId, $createdAt, $matchingEvaluationInstant === null ? '' : (new \DateTimeImmutable($candidateResults[array_key_first($candidateResults)]->evaluationInstant))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.u\Z'), $profile->profileId, $profile->version, $profile->requirementProfileId, $profile->requirementProfileVersion, CanonicalJson::hash($hashPayload), $ordered);
+        $inputHash = CanonicalJson::hash($hashPayload);
+        $result = new RankingRunResult($runId, $createdAt, $matchingEvaluationInstant === null ? '' : (new \DateTimeImmutable($candidateResults[array_key_first($candidateResults)]->evaluationInstant))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.u\Z'), $profile->profileId, $profile->version, $profile->requirementProfileId, $profile->requirementProfileVersion, $inputHash, $ordered);
+        return $result;
     }
 }
 

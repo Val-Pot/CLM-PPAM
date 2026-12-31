@@ -18,6 +18,88 @@ final class LifecycleJsonCodec
         return CanonicalJson::encode($value);
     }
 
+    public static function encodeNegotiationContext(NegotiationSession $session): string
+    {
+        $requirements = $session->requirements;
+        $requirementProperties = array_map(static fn(RequirementProperty $property): array => [
+            'definition' => [
+                'propertyId' => $property->definition->propertyId,
+                'version' => $property->definition->version,
+                'code' => $property->definition->code,
+                'valueType' => $property->definition->valueType,
+                'cardinality' => $property->definition->cardinality,
+                'allowedValues' => $property->definition->allowedValues,
+            ],
+            'level' => $property->level->value,
+            'comparator' => $property->comparator->value,
+            'constraint' => $property->constraint,
+            'evidenceRequired' => $property->evidenceRequired,
+            'negotiable' => $property->negotiable,
+            'missingEligibility' => $property->missingEligibility->value,
+            'unverifiedEligibility' => $property->unverifiedEligibility->value,
+            'rejectedEligibility' => $property->rejectedEligibility->value,
+        ], $requirements->properties);
+        $matching = $session->matchingResult->toArray();
+        $matching['properties'] = array_map(static function (PropertyMatchResult $property): array {
+            return [...$property->toArray(), 'evidenceDecision' => $property->evidenceProvenance()];
+        }, $session->matchingResult->properties);
+        $matching['auditTrace'] = $session->matchingResult->auditTrace;
+        $role = [
+            'roleAssignmentId' => $session->roleAssignment->roleAssignmentId,
+            'projectId' => $session->roleAssignment->projectId,
+            'participantId' => $session->roleAssignment->participantId,
+            'roleTemplateId' => $session->roleAssignment->roleTemplateId,
+            'roleTemplateVersion' => $session->roleAssignment->roleTemplateVersion,
+        ];
+        $authorityGrants = array_map(static fn(NegotiationAuthorityGrant $grant): array => [
+            'actorId' => $grant->actorId,
+            'principalId' => $grant->principalId,
+            'authorityReference' => $grant->authorityReference,
+            'actions' => array_map(static fn(NegotiationAction $action): string => $action->value, $grant->actions),
+            'propertyIds' => $grant->propertyIds,
+            'validFrom' => $grant->validFrom,
+            'validUntil' => $grant->validUntil,
+        ], $session->authorityGrants);
+        return json_encode([
+            'sessionId' => $session->sessionId,
+            'projectId' => $session->projectId,
+            'roleAssignmentId' => $session->roleAssignmentId,
+            'projectPrincipalId' => $session->projectPrincipalId,
+            'candidatePrincipalId' => $session->candidatePrincipalId,
+            'matchingRunId' => $session->matchingRunId,
+            'matchingCreatedAt' => $session->matchingCreatedAt,
+            'evaluationInstant' => $session->evaluationInstant,
+            'matchingInputSnapshotHash' => $session->matchingInputSnapshotHash,
+            'requirementProfileId' => $session->requirementProfileId,
+            'requirementProfileVersion' => $session->requirementProfileVersion,
+            'requirementProfileHash' => $session->requirementProfileHash,
+            'roleTemplateId' => $session->roleTemplateId,
+            'roleTemplateVersion' => $session->roleTemplateVersion,
+            'profileSnapshotRefs' => $session->profileSnapshotRefs,
+            'disclosureSnapshotId' => $session->disclosureSnapshotId,
+            'disclosureGrantRevisions' => $session->disclosureGrantRevisions,
+            'requirements' => [
+                'profileId' => $requirements->profileId,
+                'version' => $requirements->version,
+                'projectId' => $requirements->projectId,
+                'roleTemplateId' => $requirements->roleTemplateId,
+                'roleTemplateVersion' => $requirements->roleTemplateVersion,
+                'properties' => $requirementProperties,
+            ],
+            'matchingResult' => $matching,
+            'roleAssignment' => $role,
+            'authorityGrants' => $authorityGrants,
+            'priorSessionId' => $session->priorSessionId,
+            'events' => [],
+            'rankingRunId' => $session->rankingRunId,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+    }
+
+    private static function encodeSessionValue(array $value): string
+    {
+        return json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+    }
+
     private static function decode(string $json): array
     {
         $value = json_decode($json, true, 128, JSON_THROW_ON_ERROR);
@@ -75,11 +157,68 @@ final class LifecycleJsonCodec
             PropertyOutcome::from($p['outcome']), $p['resolvedValue'], $p['valueState'], EvidenceState::from($p['evidenceState']),
             $p['claimComparison'] === null ? null : PropertyOutcome::from($p['claimComparison']),
             $p['eligibilityImpact'], $p['readinessImpact'], $p['reasonCodes'], $p['explanation'], $p['provenance'],
-            $p['evidenceDecision'],
+            $p['evidenceDecision'] ?? null,
         ), $d['properties']);
         return new MatchingResult($d['runId'], $d['createdAt'], $d['evaluationInstant'], $d['inputSnapshotHash'],
             $d['matchingRuleSetVersion'], Eligibility::from($d['eligibility']), AgreementReadiness::from($d['agreementReadiness']),
             $properties, $d['auditTrace'], $d['inputRefs']);
+    }
+
+    public static function rankingProfile(string $json): RankingProfile
+    {
+        $d = self::decode($json);
+        $rules = array_map(static fn(array $r): PropertyScoreRule => new PropertyScoreRule(
+            $r['propertyId'], $r['weight'], $r['matchScoreBasisPoints'], $r['mismatchScoreBasisPoints'],
+            MissingScoreTreatment::from($r['missingTreatment']), $r['missingScoreBasisPoints'],
+        ), $d['rules']);
+        return new RankingProfile($d['profileId'], $d['version'], $d['requirementProfileId'],
+            $d['requirementProfileVersion'], $rules, $d['minimumCoverageBasisPoints']);
+    }
+
+    public static function rankingRun(string $json): RankingRunResult
+    {
+        $d = self::decode($json);
+        $candidates = array_map(static function (array $c): RankedCandidate {
+            $contributions = array_map(static fn(array $v): PropertyScoreContribution => new PropertyScoreContribution(
+                $v['propertyId'], $v['propertyCode'], PropertyOutcome::from($v['outcome']), $v['weight'],
+                $v['scoreBasisPoints'], $v['included'], $v['treatment'],
+            ), $c['contributions']);
+            return new RankedCandidate(
+                $c['participantId'], $c['matchingRunId'], $c['matchingInputSnapshotHash'], $c['matchingRuleSetVersion'],
+                RankingStatus::from($c['status']), Eligibility::from($c['eligibility']), $c['rank'],
+                $c['scoreBasisPoints'], $c['coverageBasisPoints'], $c['appliedWeight'], $c['configuredWeight'], $contributions,
+            );
+        }, $d['candidates']);
+        return new RankingRunResult(
+            $d['runId'], $d['createdAt'], $d['evaluationInstant'], $d['rankingProfileId'], $d['rankingProfileVersion'],
+            $d['requirementProfileId'], $d['requirementProfileVersion'], $d['inputSnapshotHash'], $candidates,
+        );
+    }
+
+    public static function encodeNegotiationEvent(NegotiationEvent $event): string
+    {
+        return json_encode([
+            'sequence' => $event->sequence,
+            'eventId' => $event->eventId,
+            'type' => $event->type->value,
+            'propertyId' => $event->propertyId,
+            'proposalRevision' => $event->proposalRevision,
+            'value' => $event->value,
+            'valueHash' => $event->valueHash,
+            'actorId' => $event->actorId,
+            'principalId' => $event->principalId,
+            'authorityReference' => $event->authorityReference,
+            'occurredAt' => $event->occurredAt,
+            'reason' => $event->reason,
+            'targetSequence' => $event->targetSequence,
+            'priorSessionId' => $event->priorSessionId,
+            'priorEventSequence' => $event->priorEventSequence,
+            'expectedPropertyRevision' => $event->expectedPropertyRevision,
+            'idempotencyKey' => $event->idempotencyKey,
+            'commandHash' => $event->commandHash,
+            'stateBefore' => $event->stateBefore,
+            'stateAfter' => $event->stateAfter,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
     }
 
     public static function negotiationEvent(string $json): NegotiationEvent
@@ -97,9 +236,9 @@ final class LifecycleJsonCodec
     public static function negotiationContext(string $json, array $events): NegotiationSession
     {
         $d = self::decode($json);
-        $requirements = self::requirementProfile(self::encode($d['requirements']));
-        $matching = self::matchingResult(self::encode($d['matchingResult']));
-        $role = self::roleAssignment(self::encode($d['roleAssignment']));
+        $requirements = self::requirementProfile(self::encodeSessionValue($d['requirements']));
+        $matching = self::matchingResult(self::encodeSessionValue($d['matchingResult']));
+        $role = self::roleAssignment(self::encodeSessionValue($d['roleAssignment']));
         $grants = array_map(static function (array $g): NegotiationAuthorityGrant {
             return new NegotiationAuthorityGrant(
                 $g['actorId'], $g['principalId'], $g['authorityReference'],
@@ -113,7 +252,7 @@ final class LifecycleJsonCodec
             $d['matchingInputSnapshotHash'], $d['requirementProfileId'], $d['requirementProfileVersion'],
             $d['requirementProfileHash'], $d['roleTemplateId'], $d['roleTemplateVersion'],
             $d['profileSnapshotRefs'], $d['disclosureSnapshotId'], $d['disclosureGrantRevisions'],
-            $requirements, $matching, $role, $grants, $d['priorSessionId'], $events,
+            $requirements, $matching, $role, $grants, $d['priorSessionId'], $events, $d['rankingRunId'] ?? null,
         );
     }
 }
@@ -164,6 +303,21 @@ CREATE TABLE IF NOT EXISTS ppam_matching_runs (
     payload_json TEXT NOT NULL,
     content_hash TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ppam_ranking_profiles (
+    profile_id TEXT NOT NULL,
+    version INTEGER NOT NULL CHECK(version > 0),
+    payload_json TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    PRIMARY KEY(profile_id, version)
+);
+CREATE TABLE IF NOT EXISTS ppam_persisted_ranking_runs (
+    run_id TEXT PRIMARY KEY,
+    ranking_profile_id TEXT NOT NULL,
+    ranking_profile_version INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    FOREIGN KEY(ranking_profile_id, ranking_profile_version) REFERENCES ppam_ranking_profiles(profile_id, version)
+);
 CREATE TABLE IF NOT EXISTS ppam_negotiation_sessions (
     session_id TEXT PRIMARY KEY,
     matching_run_id TEXT NOT NULL,
@@ -212,7 +366,7 @@ BEGIN SELECT RAISE(ABORT, 'session head must advance to the exact append-only ev
 SQL);
         foreach ([
             'ppam_profile_snapshots', 'ppam_requirement_profiles', 'ppam_role_assignments',
-            'ppam_matching_runs', 'ppam_negotiation_sessions', 'ppam_negotiation_events',
+            'ppam_matching_runs', 'ppam_ranking_profiles', 'ppam_persisted_ranking_runs', 'ppam_negotiation_sessions', 'ppam_negotiation_events',
             'ppam_agreement_drafts',
         ] as $table) {
             $this->pdo->exec("CREATE TRIGGER IF NOT EXISTS {$table}_no_update BEFORE UPDATE ON {$table} BEGIN SELECT RAISE(ABORT, 'PPAM lifecycle history is immutable'); END");
@@ -338,6 +492,116 @@ SQL);
         return LifecycleJsonCodec::matchingResult($json);
     }
 
+    public function saveRankingProfile(RankingProfile $profile): void
+    {
+        $payload = [
+            'profileId' => $profile->profileId,
+            'version' => $profile->version,
+            'requirementProfileId' => $profile->requirementProfileId,
+            'requirementProfileVersion' => $profile->requirementProfileVersion,
+            'rules' => array_map(static fn(PropertyScoreRule $r): array => [
+                'propertyId' => $r->propertyId,
+                'weight' => $r->weight,
+                'matchScoreBasisPoints' => $r->matchScoreBasisPoints,
+                'mismatchScoreBasisPoints' => $r->mismatchScoreBasisPoints,
+                'missingTreatment' => $r->missingTreatment->value,
+                'missingScoreBasisPoints' => $r->missingScoreBasisPoints,
+            ], $profile->rules),
+            'minimumCoverageBasisPoints' => $profile->minimumCoverageBasisPoints,
+        ];
+        $json = CanonicalJson::encode($payload);
+        $hash = hash('sha256', $json);
+        $this->transaction(function () use ($profile, $json, $hash): void {
+            $q = $this->pdo->prepare('SELECT content_hash FROM ppam_ranking_profiles WHERE profile_id=? AND version=?');
+            $q->execute([$profile->profileId, $profile->version]);
+            $existing = $q->fetchColumn();
+            if (is_string($existing)) {
+                if (!hash_equals($existing, $hash)) throw new DomainException('RankingProfile revision is immutable.');
+                return;
+            }
+            $this->pdo->prepare('INSERT INTO ppam_ranking_profiles(profile_id,version,payload_json,content_hash) VALUES(?,?,?,?)')
+                ->execute([$profile->profileId, $profile->version, $json, $hash]);
+        });
+    }
+
+    public function loadRankingProfile(string $profileId, int $version): RankingProfile
+    {
+        $q = $this->pdo->prepare('SELECT payload_json,content_hash FROM ppam_ranking_profiles WHERE profile_id=? AND version=?');
+        $q->execute([$profileId, $version]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row) || !is_string($row['payload_json'] ?? null)
+            || !hash_equals((string) ($row['content_hash'] ?? ''), hash('sha256', (string) $row['payload_json']))) {
+            throw new DomainException('RankingProfile not found or its immutable content hash is invalid.');
+        }
+        return LifecycleJsonCodec::rankingProfile((string) $row['payload_json']);
+    }
+
+    /**
+     * Trusted pilot orchestration: candidateRunIds is a server-built map
+     * participant ID => persisted MatchingRun ID. No caller-supplied
+     * MatchingResult objects or candidate scores are accepted.
+     *
+     * @param array<string,string> $candidateRunIds
+     */
+    public function rankAndPersist(
+        RankingEngine $engine,
+        string $runId,
+        string $createdAt,
+        string $rankingProfileId,
+        int $rankingProfileVersion,
+        array $candidateRunIds,
+    ): RankingRunResult {
+        return $this->transaction(function () use (
+            $engine, $runId, $createdAt, $rankingProfileId, $rankingProfileVersion, $candidateRunIds,
+        ): RankingRunResult {
+            if ($runId === '' || $candidateRunIds === []) {
+                throw new DomainException('Ranking run identity and persisted candidate mapping are required.');
+            }
+            $profile = $this->loadRankingProfile($rankingProfileId, $rankingProfileVersion);
+            $candidateResults = [];
+            foreach ($candidateRunIds as $participantKey => $matchingRunId) {
+                $participantId = is_int($participantKey) ? (string) $participantKey : $participantKey;
+                if (!is_string($participantId) || trim($participantId) === '' || !is_string($matchingRunId) || $matchingRunId === '') {
+                    throw new DomainException('Ranking candidate mapping must contain non-empty participant and MatchingRun IDs.');
+                }
+                $matching = $this->loadMatchingRun($matchingRunId);
+                if (($matching->inputRefs['participantId'] ?? null) !== $participantId) {
+                    throw new DomainException('Persisted MatchingRun participant does not match the trusted ranking candidate mapping.');
+                }
+                $candidateResults[$participantId] = $matching;
+            }
+            try {
+                $result = $engine->rankPilot($runId, $createdAt, $profile, $candidateResults);
+            } catch (Throwable $error) {
+                throw $error;
+            }
+            $json = LifecycleJsonCodec::encode($result);
+            $hash = hash('sha256', $json);
+            $existingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_persisted_ranking_runs WHERE run_id=?');
+            $existingQuery->execute([$runId]);
+            $existing = $existingQuery->fetchColumn();
+            if (is_string($existing)) {
+                if (!hash_equals($existing, $hash)) throw new DomainException('RankingRun ID already exists with different immutable content.');
+                return LifecycleJsonCodec::rankingRun($json);
+            }
+            $this->pdo->prepare('INSERT INTO ppam_persisted_ranking_runs(run_id,ranking_profile_id,ranking_profile_version,payload_json,content_hash) VALUES(?,?,?,?,?)')
+                ->execute([$runId, $rankingProfileId, $rankingProfileVersion, $json, $hash]);
+            return $result;
+        });
+    }
+
+    public function loadRankingRun(string $runId): RankingRunResult
+    {
+        $q = $this->pdo->prepare('SELECT payload_json,content_hash FROM ppam_persisted_ranking_runs WHERE run_id=?');
+        $q->execute([$runId]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row) || !is_string($row['payload_json'] ?? null)
+            || !hash_equals((string) ($row['content_hash'] ?? ''), hash('sha256', (string) $row['payload_json']))) {
+            throw new DomainException('RankingRun not found or its immutable content hash is invalid.');
+        }
+        return LifecycleJsonCodec::rankingRun((string) $row['payload_json']);
+    }
+
     private function contextOnly(NegotiationSession $session): NegotiationSession
     {
         return new NegotiationSession(
@@ -347,14 +611,14 @@ SQL);
             $session->requirementProfileVersion, $session->requirementProfileHash, $session->roleTemplateId,
             $session->roleTemplateVersion, $session->profileSnapshotRefs, $session->disclosureSnapshotId,
             $session->disclosureGrantRevisions, $session->requirements, $session->matchingResult,
-            $session->roleAssignment, $session->authorityGrants, $session->priorSessionId, [],
+            $session->roleAssignment, $session->authorityGrants, $session->priorSessionId, [], $session->rankingRunId,
         );
     }
 
     private function insertSession(NegotiationSession $session): void
     {
         $context = $this->contextOnly($session);
-        $json = LifecycleJsonCodec::encode($context);
+        $json = LifecycleJsonCodec::encodeNegotiationContext($context);
         $hash = $context->contextSnapshotHash();
         $this->pdo->prepare('INSERT INTO ppam_negotiation_sessions(session_id,matching_run_id,context_json,context_hash) VALUES(?,?,?,?)')
             ->execute([$session->sessionId, $session->matchingRunId, $json, $hash]);
@@ -371,47 +635,42 @@ SQL);
     {
         $this->pdo->prepare('INSERT INTO ppam_negotiation_events(session_id,sequence,event_id,idempotency_key,command_hash,payload_json) VALUES(?,?,?,?,?,?)')
             ->execute([$sessionId, $event->sequence, $event->eventId, $event->idempotencyKey,
-                $event->commandHash, LifecycleJsonCodec::encode($event)]);
+                $event->commandHash, LifecycleJsonCodec::encodeNegotiationEvent($event)]);
     }
 
-    private function assertStoredIdentityAndInputs(RoleAssignment $role, RequirementProfile $requirements, MatchingResult $matching): void
+    private function assertStoredIdentityAndInputs(RoleAssignment $role, RequirementProfile $requirements, MatchingResult $matching): MatchingResult
     {
         $roleQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_role_assignments WHERE role_assignment_id=?');
         $roleQuery->execute([$role->roleAssignmentId]);
         $roleHash = $roleQuery->fetchColumn();
+        $roleQuery->closeCursor();
         if (!is_string($roleHash) || !hash_equals($roleHash, hash('sha256', LifecycleJsonCodec::encode($role)))) {
             throw new DomainException('Negotiation role assignment must be loaded from the PPAM-owned store.');
         }
 
-        // Verify the immutable bytes first, then compare normalized domain values.
-        // Older PPAM versions preserved caller order in SET arrays; the current
-        // canonical codec sorts those arrays. Re-hashing the decoded object alone
-        // would incorrectly reject a valid pre-upgrade row.
+        // Verify immutable requirement bytes without rehydrating the profile
+        // inside the write transaction. The MatchingRun pins its canonical
+        // profile hash and NegotiationEngine checks the supplied snapshot.
         $requirementQuery = $this->pdo->prepare('SELECT payload_json,content_hash FROM ppam_requirement_profiles WHERE profile_id=? AND version=?');
         $requirementQuery->execute([$requirements->profileId, $requirements->version]);
         $requirementRow = $requirementQuery->fetch(PDO::FETCH_ASSOC);
+        $requirementQuery->closeCursor();
         if (!is_array($requirementRow)
             || !is_string($requirementRow['payload_json'] ?? null)
             || !is_string($requirementRow['content_hash'] ?? null)
             || !hash_equals((string) $requirementRow['content_hash'], hash('sha256', (string) $requirementRow['payload_json']))) {
             throw new DomainException('Negotiation requirements must be loaded from the PPAM-owned store.');
         }
-        $storedRequirements = LifecycleJsonCodec::requirementProfile((string) $requirementRow['payload_json']);
-        if (!hash_equals(
-            hash('sha256', LifecycleJsonCodec::encode($storedRequirements)),
-            hash('sha256', LifecycleJsonCodec::encode($requirements)),
-        )) {
-            throw new DomainException('Negotiation requirements must match the immutable PPAM-owned snapshot.');
-        }
 
-        $matchingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_matching_runs WHERE run_id=?');
-        $matchingQuery->execute([$matching->runId]);
-        $matchingHash = $matchingQuery->fetchColumn();
-        if (!is_string($matchingHash) || !hash_equals($matchingHash, hash('sha256', LifecycleJsonCodec::encode($matching)))) {
+        // Rehydrate the authoritative MatchingRun from immutable storage and
+        // use that object for session creation. Avoid re-encoding a caller
+        // object in the HTTP worker.
+        $storedMatching = $this->loadMatchingRun($matching->runId);
+        if (!hash_equals($storedMatching->inputSnapshotHash, $matching->inputSnapshotHash)) {
             throw new DomainException('Negotiation MatchingRun must be loaded from the PPAM-owned store.');
         }
 
-        $profileRefs = $matching->inputRefs['profileSnapshots'] ?? null;
+        $profileRefs = $storedMatching->inputRefs['profileSnapshots'] ?? null;
         if (!is_array($profileRefs)) throw new DomainException('MatchingRun profile snapshot references are missing.');
         foreach ($profileRefs as $ref) {
             if (!is_array($ref) || !is_string($ref['id'] ?? null) || !is_int($ref['version'] ?? null)) {
@@ -419,8 +678,11 @@ SQL);
             }
             $profileQuery = $this->pdo->prepare('SELECT 1 FROM ppam_profile_snapshots WHERE profile_id=? AND version=?');
             $profileQuery->execute([$ref['id'], $ref['version']]);
-            if ($profileQuery->fetchColumn() === false) throw new DomainException('MatchingRun references a profile snapshot not stored in PPAM.');
+            $profileExists = $profileQuery->fetchColumn() !== false;
+            $profileQuery->closeCursor();
+            if (!$profileExists) throw new DomainException('MatchingRun references a profile snapshot not stored in PPAM.');
         }
+        return $storedMatching;
     }
 
     public function startAndPersistSession(
@@ -431,10 +693,11 @@ SQL);
         RequirementProfile $requirements,
         MatchingResult $matching,
         array $authorityGrants = [],
+        ?string $rankingRunId = null,
     ): NegotiationSession {
-        return $this->transaction(function () use ($engine, $sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants): NegotiationSession {
-            $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
-            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants);
+        return $this->transaction(function () use ($engine, $sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants, $rankingRunId): NegotiationSession {
+            $storedMatching = $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
+            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $storedMatching, $authorityGrants, null, $rankingRunId, $storedMatching->inputRefs['requirementProfileHash'] ?? null);
             $this->insertSession($session);
             return $session;
         });
@@ -451,17 +714,19 @@ SQL);
         callable $beforePersist,
         callable $afterPersist,
         array $authorityGrants = [],
+        ?string $rankingRunId = null,
     ): mixed {
         return $this->transaction(function () use (
             $engine, $sessionId, $projectPrincipalId, $role, $requirements, $matching,
-            $beforePersist, $afterPersist, $authorityGrants,
+            $beforePersist, $afterPersist, $authorityGrants, $rankingRunId,
         ): mixed {
             $replay = $beforePersist();
             if ($replay !== null) return $replay;
-            $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
-            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants);
+            $storedMatching = $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
+            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $storedMatching, $authorityGrants, null, $rankingRunId, $storedMatching->inputRefs['requirementProfileHash'] ?? null);
             $this->insertSession($session);
-            return $afterPersist($session);
+            $response = $afterPersist($session);
+            return $response;
         });
     }
 
@@ -499,10 +764,12 @@ SQL);
             $q = $this->pdo->prepare('SELECT h.revision,s.context_hash FROM ppam_negotiation_session_heads h JOIN ppam_negotiation_sessions s ON s.session_id=h.session_id WHERE h.session_id=?');
             $q->execute([$session->sessionId]);
             $row = $q->fetch(PDO::FETCH_ASSOC);
+            $q->closeCursor();
             if (!is_array($row)) throw new DomainException('Negotiation session not found.');
             $current = (int) $row['revision'];
             $context = $this->contextOnly($session);
-            if (!hash_equals((string) $row['context_hash'], $context->contextSnapshotHash())) {
+            $currentContextHash = $context->contextSnapshotHash();
+            if (!hash_equals((string) $row['context_hash'], $currentContextHash)) {
                 throw new DomainException('Negotiation session context is immutable.');
             }
             if ($current !== $expectedRevision) {

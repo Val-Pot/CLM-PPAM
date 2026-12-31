@@ -13,7 +13,7 @@ SqliteLifecycleRepository owns these PPAM tables:
 | ppam_profile_snapshots | Immutable participant profile versions and typed assignments | Insert-only |
 | ppam_requirement_profiles | Immutable requirement profile versions and exact property definition pins | Insert-only |
 | ppam_role_assignments | Pilot role assignment identity and scope | Insert-only |
-| ppam_matching_runs | Immutable MatchingResult snapshots and provenance | Insert-only |
+| ppam_matching_runs | Immutable MatchingResult snapshots and provenance | Insert-only |\n| ppam_ranking_profiles | Immutable versioned scoring policies and requirement-profile binding | Insert-only |\n| ppam_persisted_ranking_runs | Immutable comparative results, candidate provenance, scores, ranks and input hash | Insert-only |
 | ppam_negotiation_sessions | Immutable negotiation context snapshot | Insert-only |
 | ppam_negotiation_session_heads | Current event revision for optimistic concurrency | Compare-and-swap update |
 | ppam_negotiation_events | Append-only negotiation event history | Insert-only; unique event and idempotency keys per session |
@@ -31,7 +31,7 @@ LifecycleJsonCodec writes canonical JSON and reconstructs typed domain values th
 - The injected SqliteNegotiationDisclosureGuard and lifecycle repository must share the same PDO connection. This ensures current grant revalidation and initial session persistence occur in the same SQLite write transaction.
 - Negotiation event appends compare the expected session revision, verify the immutable event prefix, insert new events, and advance the session head in one write transaction.
 - A repeated append with an already-recorded idempotency key and matching command hash returns the persisted session; a stale or different command is rejected.
-- Drafts are immutable by (draft_id, draft_version) and content hash.
+- RankingProfiles are immutable by (profile_id, version); a repeated identical save is idempotent and different content at the same version is rejected.\n- `rankAndPersist()` loads the exact stored RankingProfile and MatchingRuns from the same SQLite repository, validates each participant-to-run binding, applies the pilot zero-for-missing policy, and persists the complete RankingRun in one `BEGIN IMMEDIATE` transaction. It accepts no caller-supplied MatchingResult or score payload.\n- RankingRuns are immutable by run ID and content hash; exact replay returns the same result, while reuse with changed inputs or metadata is rejected.\n- Negotiation start requires both a persisted RankingRun and one of its exact MatchingRun candidates. The candidate must be `RANKED` and `ELIGIBLE`; participant identity and matching snapshot hash are rechecked against the stored MatchingRun. The selected RankingRun ID is pinned into the immutable negotiation context and returned in session summaries. An unranked MatchingRun cannot be used to bypass candidate selection.\n- Drafts are immutable by (draft_id, draft_version) and content hash.
 
 The transaction guarantees described here are for the SQLite pilot and its single database connection. They do not replace production load testing, deployment backup/restore rehearsal, or review of multi-process operational policy.
 
@@ -50,7 +50,7 @@ CI runs this test on the single declared PHP 8.2 target. The same workflow also 
 
 - provider-backed PPAM identity mapping and authoritative project/participant/role records;
 - trusted production MatchingRun and RankingRun orchestration;
-- RankingRun persistence and candidate-batch lifecycle;
+- production identity and authorization for trusted RankingRun orchestration;\n- production private HTTP route and approval for RankingRun exposure;
 - production private HTTP routes and operation-specific DTOs invoking the repository/application services;
 - durable command idempotency beyond the negotiation-event scope;
 - deployment migration, backup/restore, retention and observability policy;

@@ -192,12 +192,27 @@ SQL);
                 $row['revoked_at'] === null ? null : (string) $row['revoked_at'],
             );
         }
-        $snapshotId = 'disclosure-' . substr(hash('sha256', CanonicalJson::encode([
+        $query->closeCursor();
+        $grantProjection = array_map(static fn(DisclosureGrant $grant): array => [
+            'grantId' => $grant->grantId,
+            'revision' => $grant->revision,
+            'participantId' => $grant->participantId,
+            'projectId' => $grant->projectId,
+            'roleAssignmentId' => $grant->roleAssignmentId,
+            'propertyIds' => $grant->propertyIds,
+            'purposes' => array_map(static fn(DisclosurePurpose $purpose): string => $purpose->value, $grant->purposes),
+            'validFrom' => $grant->validFrom,
+            'validUntil' => $grant->validUntil,
+            'grantor' => $grant->grantor,
+            'revokedAt' => $grant->revokedAt,
+        ], $grants);
+        $snapshotPayload = json_encode([
             'participantId' => $role->participantId,
             'projectId' => $role->projectId,
             'roleAssignmentId' => $role->roleAssignmentId,
-            'grants' => $grants,
-        ])), 0, 32);
+            'grants' => $grantProjection,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+        $snapshotId = 'disclosure-' . substr(hash('sha256', $snapshotPayload), 0, 32);
         return new DisclosureSnapshot($snapshotId, $grants);
     }
 

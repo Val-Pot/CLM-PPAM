@@ -434,22 +434,98 @@ final class AgreementDraftComposer
         $status = $unresolved === [] && $errors === [] ? AgreementDraftStatus::COMPLETE : AgreementDraftStatus::INCOMPLETE;
         $inclusionHash = $inclusionSnapshot->hash();
         $rulesHash = $rules->hash();
+        $eventProjection = array_map(static fn(NegotiationEvent $event): array => [
+            'sequence' => $event->sequence,
+            'eventId' => $event->eventId,
+            'type' => $event->type->value,
+            'propertyId' => $event->propertyId,
+            'proposalRevision' => $event->proposalRevision,
+            'valueHash' => $event->valueHash,
+            'actorId' => $event->actorId,
+            'principalId' => $event->principalId,
+            'authorityReference' => $event->authorityReference,
+            'occurredAt' => $event->occurredAt,
+            'reason' => $event->reason,
+            'targetSequence' => $event->targetSequence,
+            'priorSessionId' => $event->priorSessionId,
+            'priorEventSequence' => $event->priorEventSequence,
+            'expectedPropertyRevision' => $event->expectedPropertyRevision,
+            'idempotencyKey' => $event->idempotencyKey,
+            'commandHash' => $event->commandHash,
+            'stateBefore' => $event->stateBefore,
+            'stateAfter' => $event->stateAfter,
+        ], $session->events);
+        $termProjection = array_map(static fn(AgreementDraftTerm $term): array => [
+            'propertyId' => $term->propertyId,
+            'propertyCode' => $term->propertyCode,
+            'definitionVersion' => $term->definitionVersion,
+            'displayValue' => $term->displayValue,
+            'requirementLevel' => $term->requirementLevel->value,
+            'acceptedProposalRevision' => $term->acceptedProposalRevision,
+            'valueHash' => $term->valueHash,
+            'proposalEventSequence' => $term->proposalEventSequence,
+            'proposalEventId' => $term->proposalEventId,
+            'acceptanceEventSequence' => $term->acceptanceEventSequence,
+            'acceptanceEventId' => $term->acceptanceEventId,
+            'proposerPrincipalId' => $term->proposerPrincipalId,
+            'acceptingPrincipalId' => $term->acceptingPrincipalId,
+            'valueOrigin' => $term->valueOrigin,
+            'sourceAssignment' => $term->sourceAssignment,
+            'evidence' => $term->evidence,
+            'inclusionPolicy' => $term->inclusionPolicy,
+            'inclusionDecision' => $term->inclusionDecision,
+        ], $terms);
+        $supplementalProjection = array_map(static fn(AgreementDraftSupplemental $item): array => [
+            'propertyId' => $item->propertyId,
+            'propertyCode' => $item->propertyCode,
+            'definitionVersion' => $item->definitionVersion,
+            'requirementLevel' => $item->requirementLevel->value,
+            'displayValue' => $item->displayValue,
+            'outcome' => $item->outcome->value,
+            'evidenceState' => $item->evidenceState->value,
+            'sourceAssignment' => $item->sourceAssignment,
+            'evidence' => $item->evidence,
+            'inclusionDecision' => $item->inclusionDecision,
+        ], $supplemental);
+        $qualificationProjection = array_map(static fn(AgreementDraftQualification $item): array => [
+            'propertyId' => $item->propertyId,
+            'propertyCode' => $item->propertyCode,
+            'definitionVersion' => $item->definitionVersion,
+            'outcome' => $item->outcome->value,
+            'status' => $item->status,
+            'resolvedValue' => is_scalar($item->resolvedValue) || $item->resolvedValue === null ? $item->resolvedValue : null,
+            'evidenceState' => $item->evidenceState->value,
+            'sourceAssignment' => $item->sourceAssignment,
+            'evidence' => $item->evidence,
+            'reasonCodes' => $item->reasonCodes,
+            'explanation' => $item->explanation,
+        ], $qualifications);
+        $issueProjection = static fn(array $items): array => array_map(static fn(AgreementDraftIssue $issue): array => [
+            'propertyId' => $issue->propertyId,
+            'propertyCode' => $issue->propertyCode,
+            'code' => $issue->code,
+            'message' => $issue->message,
+            'severity' => $issue->severity,
+        ], $items);
         $contentPayload = [
             'sessionContextHash' => $session->contextSnapshotHash(),
-            'sessionEvents' => $session->events,
+            'sessionEvents' => $eventProjection,
             'requirementProfileHash' => $session->requirementProfileHash,
             'matchingInputSnapshotHash' => $session->matchingInputSnapshotHash,
             'inclusionSnapshotHash' => $inclusionHash,
             'compositionRuleSetHash' => $rulesHash,
-            'status' => $status,
-            'terms' => $terms,
-            'supplemental' => $supplemental,
-            'qualifications' => $qualifications,
-            'unresolved' => $unresolved,
-            'validationErrors' => $errors,
-            'warnings' => $warnings,
+            'status' => $status->value,
+            'terms' => $termProjection,
+            'supplemental' => $supplementalProjection,
+            'qualifications' => $qualificationProjection,
+            'unresolved' => $issueProjection($unresolved),
+            'validationErrors' => $issueProjection($errors),
+            'warnings' => $issueProjection($warnings),
         ];
-        $contentHash = CanonicalJson::hash($contentPayload);
+        $contentHash = hash('sha256', json_encode(
+            $contentPayload,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        ));
 
         return new AgreementDraftResult(
             $draftId, $draftVersion, $status, $session->sessionId, $session->matchingRunId,

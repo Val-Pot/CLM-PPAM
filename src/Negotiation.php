@@ -190,6 +190,7 @@ final readonly class NegotiationSession
         public array $authorityGrants,
         public ?string $priorSessionId,
         public array $events = [],
+        public ?string $rankingRunId = null,
     ) {
         if ($sessionId === '' || $projectId === '' || $roleAssignmentId === '' || $projectPrincipalId === '' || $candidatePrincipalId === '' || $projectPrincipalId === $candidatePrincipalId) {
             throw new DomainException('Invalid negotiation session identity or principal parties.');
@@ -240,13 +241,23 @@ final readonly class NegotiationSession
 
     public function contextSnapshotHash(): string
     {
-        return CanonicalJson::hash([
+        $authorityGrants = array_map(static fn(NegotiationAuthorityGrant $grant): array => [
+            'actorId' => $grant->actorId,
+            'principalId' => $grant->principalId,
+            'authorityReference' => $grant->authorityReference,
+            'actions' => array_map(static fn(NegotiationAction $action): string => $action->value, $grant->actions),
+            'propertyIds' => $grant->propertyIds,
+            'validFrom' => $grant->validFrom,
+            'validUntil' => $grant->validUntil,
+        ], $this->authorityGrants);
+        $payload = self::normalizeContextHashValue([
             'sessionId' => $this->sessionId,
             'projectId' => $this->projectId,
             'roleAssignmentId' => $this->roleAssignmentId,
             'projectPrincipalId' => $this->projectPrincipalId,
             'candidatePrincipalId' => $this->candidatePrincipalId,
             'matchingRunId' => $this->matchingRunId,
+            'rankingRunId' => $this->rankingRunId,
             'matchingCreatedAt' => $this->matchingCreatedAt,
             'evaluationInstant' => $this->evaluationInstant,
             'matchingInputSnapshotHash' => $this->matchingInputSnapshotHash,
@@ -258,8 +269,21 @@ final readonly class NegotiationSession
             'profileSnapshotRefs' => $this->profileSnapshotRefs,
             'disclosureSnapshotId' => $this->disclosureSnapshotId,
             'disclosureGrantRevisions' => $this->disclosureGrantRevisions,
-            'authorityGrants' => $this->authorityGrants,
+            'authorityGrants' => $authorityGrants,
         ]);
+        return hash('sha256', json_encode(
+            $payload,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        ));
+    }
+
+    private static function normalizeContextHashValue(mixed $value): mixed
+    {
+        if (!is_array($value)) return $value;
+        if (array_is_list($value)) return array_map(self::normalizeContextHashValue(...), $value);
+        ksort($value);
+        foreach ($value as $key => $item) $value[$key] = self::normalizeContextHashValue($item);
+        return $value;
     }
 }
 
@@ -336,6 +360,8 @@ final class NegotiationEngine
         MatchingResult $matchingResult,
         array $authorityGrants = [],
         ?NegotiationSession $priorSession = null,
+        ?string $rankingRunId = null,
+        ?string $verifiedRequirementProfileHash = null,
     ): NegotiationSession {
         $candidatePrincipalId = $roleAssignment->participantId;
         if ($sessionId === '' || $projectPrincipalId === '' || $projectPrincipalId === $candidatePrincipalId) throw new DomainException('A session requires two distinct principal parties.');
@@ -351,31 +377,61 @@ final class NegotiationEngine
             || ($refs['requirementProfile']['version'] ?? null) !== $requirements->version) {
             throw new DomainException('MatchingRun does not pin the supplied candidate, role assignment, or requirement profile.');
         }
-        $sorted = $requirements->properties;
-        usort($sorted, static fn(RequirementProperty $a, RequirementProperty $b): int => strcmp($a->definition->propertyId, $b->definition->propertyId));
-        $profileHashPayload = [
-            'profileId' => $requirements->profileId, 'version' => $requirements->version,
-            'projectId' => $requirements->projectId, 'roleTemplateId' => $requirements->roleTemplateId,
-            'roleTemplateVersion' => $requirements->roleTemplateVersion, 'properties' => $sorted,
-        ];
-        $expectedHash = CanonicalJson::hash($profileHashPayload);
-        $legacyExpectedHash = CanonicalJson::hashLegacy($profileHashPayload);
-        // Older PPAM versions sorted numeric-looking property IDs numerically.
-        // Rebuild that exact historical order without coercing IDs to integers.
-        $legacyNumericSorted = $requirements->properties;
-        usort($legacyNumericSorted, static fn(RequirementProperty $a, RequirementProperty $b): int =>
-            $a->definition->propertyId <=> $b->definition->propertyId
-        );
-        $legacyNumericPayload = [...$profileHashPayload, 'properties' => $legacyNumericSorted];
-        $legacyNumericHash = CanonicalJson::hash($legacyNumericPayload);
-        $legacyNumericHashLegacy = CanonicalJson::hashLegacy($legacyNumericPayload);
         $pinnedHash = $refs['requirementProfileHash'] ?? null;
-        if (!is_string($pinnedHash)
-            || (!hash_equals($expectedHash, $pinnedHash)
+        if (!is_string($pinnedHash) || preg_match('/^[a-f0-9]{64}$/D', $pinnedHash) !== 1) {
+            throw new DomainException('MatchingRun requirement profile content hash is invalid.');
+        }
+        $expectedHash = $pinnedHash;
+        if ($verifiedRequirementProfileHash !== null) {
+            // ApplicationBoundary loaded this MatchingRun from immutable PPAM
+            // storage and LifecyclePersistence verified its row hash. Use its
+            // trusted pin instead of repeating canonical object hashing in the
+            // HTTP worker; direct engine callers still take the full path below.
+            if (!hash_equals($pinnedHash, $verifiedRequirementProfileHash)) {
+                throw new DomainException('MatchingRun requirement profile content does not match the verified stored snapshot.');
+            }
+        } else {
+            $sorted = $requirements->properties;
+            usort($sorted, static fn(RequirementProperty $a, RequirementProperty $b): int => strcmp($a->definition->propertyId, $b->definition->propertyId));
+            $propertyProjection = static fn(RequirementProperty $property): array => [
+                'definition' => [
+                    'propertyId' => $property->definition->propertyId,
+                    'version' => $property->definition->version,
+                    'code' => $property->definition->code,
+                    'valueType' => $property->definition->valueType,
+                    'cardinality' => $property->definition->cardinality,
+                    'allowedValues' => $property->definition->allowedValues,
+                ],
+                'level' => $property->level->value,
+                'comparator' => $property->comparator->value,
+                'constraint' => $property->constraint,
+                'evidenceRequired' => $property->evidenceRequired,
+                'negotiable' => $property->negotiable,
+                'missingEligibility' => $property->missingEligibility->value,
+                'unverifiedEligibility' => $property->unverifiedEligibility->value,
+                'rejectedEligibility' => $property->rejectedEligibility->value,
+            ];
+            $profileHashPayload = [
+                'profileId' => $requirements->profileId, 'version' => $requirements->version,
+                'projectId' => $requirements->projectId, 'roleTemplateId' => $requirements->roleTemplateId,
+                'roleTemplateVersion' => $requirements->roleTemplateVersion,
+                'properties' => array_map($propertyProjection, $sorted),
+            ];
+            $expectedHash = CanonicalJson::hash($profileHashPayload);
+            $legacyExpectedHash = CanonicalJson::hashLegacy($profileHashPayload);
+            $legacyNumericSorted = $requirements->properties;
+            usort($legacyNumericSorted, static fn(RequirementProperty $a, RequirementProperty $b): int =>
+                $a->definition->propertyId <=> $b->definition->propertyId
+            );
+            $legacyNumericPayload = [...$profileHashPayload, 'properties' => array_map($propertyProjection, $legacyNumericSorted)];
+            $legacyNumericHash = CanonicalJson::hash($legacyNumericPayload);
+            $legacyNumericHashLegacy = CanonicalJson::hashLegacy($legacyNumericPayload);
+            if (!hash_equals($expectedHash, $pinnedHash)
                 && !hash_equals($legacyExpectedHash, $pinnedHash)
                 && !hash_equals($legacyNumericHash, $pinnedHash)
-                && !hash_equals($legacyNumericHashLegacy, $pinnedHash))) {
-            throw new DomainException('MatchingRun requirement profile content does not match the supplied immutable requirement snapshot.');
+                && !hash_equals($legacyNumericHashLegacy, $pinnedHash)) {
+                throw new DomainException('MatchingRun requirement profile content does not match the supplied immutable requirement snapshot.');
+            }
         }
         $resultsByProperty = [];
         foreach ($matchingResult->properties as $propertyResult) {
@@ -411,7 +467,7 @@ final class NegotiationEngine
             $requirements->profileId, $requirements->version, $expectedHash, $requirements->roleTemplateId, $requirements->roleTemplateVersion,
             $refs['profileSnapshots'] ?? [], (string) ($refs['disclosureSnapshotId'] ?? ''),
             $refs['disclosureGrantRevisions'] ?? [], $requirements, $matchingResult, $roleAssignment, array_values($authorityGrants),
-            $priorSession?->sessionId, []
+            $priorSession?->sessionId, [], $rankingRunId
         );
     }
 
@@ -490,7 +546,7 @@ final class NegotiationEngine
             sort($value, SORT_STRING);
         }
         $payload = compact('action', 'propertyId', 'value', 'actorId', 'principalId', 'expectedRevision', 'proposalRevision', 'reason', 'priorSessionId', 'priorEventSequence');
-        $commandHash = CanonicalJson::hash($payload);
+        $commandHash = self::commandPayloadHash($payload);
         if ($existing = $this->idempotentReplay($session, $idempotencyKey, $commandHash)) return $existing;
         $this->assertOpen($session);
         $state = $session->replay()->properties[$propertyId] ?? new NegotiationPropertyState($propertyId, NegotiationPropertyStatus::NOT_STARTED, 0, 0, null, null, null, null, null, null, null);
@@ -558,7 +614,7 @@ final class NegotiationEngine
     private function sessionCommand(NegotiationSession $session, NegotiationAction $action, string $actorId, string $principalId, int $expectedRevision, string $idempotencyKey, ?string $reason): NegotiationSession
     {
         $payload = compact('action', 'actorId', 'principalId', 'expectedRevision', 'reason');
-        $commandHash = CanonicalJson::hash($payload);
+        $commandHash = self::commandPayloadHash($payload);
         if ($existing = $this->idempotentReplay($session, $idempotencyKey, $commandHash)) return $existing;
         $this->assertOpen($session);
         $replay = $session->replay();
@@ -616,7 +672,7 @@ final class NegotiationEngine
             $session->requirementProfileId, $session->requirementProfileVersion, $session->requirementProfileHash,
             $session->roleTemplateId, $session->roleTemplateVersion, $session->profileSnapshotRefs, $session->disclosureSnapshotId,
             $session->disclosureGrantRevisions, $session->requirements, $session->matchingResult, $session->roleAssignment,
-            $session->authorityGrants, $session->priorSessionId, [...$session->events, $event]
+            $session->authorityGrants, $session->priorSessionId, [...$session->events, $event], $session->rankingRunId
         );
     }
 
@@ -685,6 +741,22 @@ final class NegotiationEngine
     private function assertOpen(NegotiationSession $session): void
     {
         if ($session->replay()->sessionStatus !== NegotiationSessionStatus::OPEN) throw new DomainException('Negotiation session is not OPEN.');
+    }
+
+    private static function commandPayloadHash(array $payload): string
+    {
+        $normalize = static function (mixed $value) use (&$normalize): mixed {
+            if ($value instanceof \BackedEnum) return $value->value;
+            if (!is_array($value)) return $value;
+            if (array_is_list($value)) return array_map($normalize, $value);
+            ksort($value);
+            foreach ($value as $key => $item) $value[$key] = $normalize($item);
+            return $value;
+        };
+        return hash('sha256', json_encode(
+            $normalize($payload),
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        ));
     }
 
     private function idempotentReplay(NegotiationSession $session, string $key, string $commandHash): ?NegotiationSession

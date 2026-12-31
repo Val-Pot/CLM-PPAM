@@ -15,7 +15,7 @@ function review4_application(\PDO $pdo): PPAMApplicationService {
         new SqliteDisclosureGrantRepository($pdo), new SqliteIdentityRepository($pdo));
 }
 
-function review4_seed(\PDO $pdo, ?RequirementProperty $term = null, mixed $value = 30): array {
+function review4_seed(\PDO $pdo, ?RequirementProperty $term = null, mixed $value = 30, bool $openSession = true): array {
     $repository = new SqliteLifecycleRepository($pdo);
     $grants = new SqliteDisclosureGrantRepository($pdo);
     $people = new SqliteIdentityRepository($pdo);
@@ -37,6 +37,7 @@ function review4_seed(\PDO $pdo, ?RequirementProperty $term = null, mixed $value
     $match = $app->createMatchingRun(REVIEW4_ISSUER, REVIEW4_BUYER, ['roleAssignmentId' => 'role',
         'requirementProfileId' => 'profile', 'requirementProfileVersion' => 1,
         'evaluationInstant' => gmdate('Y-m-d\TH:i:s\Z', time() - 60)], 'match');
+    if (!$openSession) return [$app, null, $match];
     $opened = $app->startNegotiation(REVIEW4_ISSUER, REVIEW4_BUYER, ['matchingRunId' => $match['runId']], 'start');
     return [$app, $opened['sessionId'], $match];
 }

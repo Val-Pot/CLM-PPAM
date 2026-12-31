@@ -180,7 +180,7 @@ SQL);
         $q->execute([$issuer, $subject, $operation, $key]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         if (!is_array($row)) return null;
-        if (!hash_equals((string) $row['input_hash'], CanonicalJson::hash($payload))) throw new DomainException('IDEMPOTENCY_CONFLICT');
+        if (!hash_equals((string) $row['input_hash'], self::idempotencyPayloadHash($payload))) throw new DomainException('IDEMPOTENCY_CONFLICT');
         $response = json_decode((string) $row['response_json'], true, 128, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
         if (!is_array($response)) throw new RuntimeException('Persisted idempotency response is invalid.');
         return $response;
@@ -188,7 +188,7 @@ SQL);
 
     private function rememberIdempotentResponse(string $issuer, string $subject, string $operation, string $key, array $payload, array $response): array
     {
-        $inputHash = CanonicalJson::hash($payload);
+        $inputHash = self::idempotencyPayloadHash($payload);
         $json = json_encode($response, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
         $q = $this->pdo->prepare('INSERT OR IGNORE INTO ppam_application_idempotency(issuer,subject,operation,idempotency_key,input_hash,response_json,created_at) VALUES(?,?,?,?,?,?,?)');
         $q->execute([$issuer, $subject, $operation, $key, $inputHash, $json, $this->now()]);
@@ -199,6 +199,21 @@ SQL);
         $decoded = json_decode((string) $row['response_json'], true, 128, JSON_THROW_ON_ERROR);
         if (!is_array($decoded)) throw new RuntimeException('Persisted idempotency response is invalid.');
         return $decoded;
+    }
+
+    private static function idempotencyPayloadHash(array $payload): string
+    {
+        $normalize = static function (mixed $value) use (&$normalize): mixed {
+            if (!is_array($value)) return $value;
+            if (array_is_list($value)) return array_map($normalize, $value);
+            ksort($value);
+            foreach ($value as $key => $item) $value[$key] = $normalize($item);
+            return $value;
+        };
+        return hash('sha256', json_encode(
+            $normalize($payload),
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        ));
     }
 
     private function now(): string
@@ -329,7 +344,7 @@ SQL);
         $evaluationInstant = self::requiredString($payload, 'evaluationInstant');
         self::assertEvaluationInstant($evaluationInstant);
 
-        $inputHash = CanonicalJson::hash($payload);
+        $inputHash = self::idempotencyPayloadHash($payload);
         $batchId = 'matching-batch-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 28);
         $lookup = $this->pdo->prepare(
             'SELECT input_hash, status, created_at, result_json FROM ppam_matching_batches WHERE issuer = :issuer AND subject = :subject AND idempotency_key = :key'
@@ -449,6 +464,24 @@ SQL);
             || trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) {
             throw new DomainException('INVALID_REQUEST');
         }
+
+        // Resolve an existing idempotency key before loading candidate snapshots
+        // or invoking the ranking engine. A retry must be a read-only replay;
+        // a conflicting reuse must fail without repeating domain computation.
+        $inputHash = self::idempotencyPayloadHash($payload);
+        $lookup = $this->pdo->prepare(
+            'SELECT input_hash, result_json FROM ppam_ranking_runs WHERE issuer = :issuer AND subject = :subject AND idempotency_key = :key'
+        );
+        $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
+        $existing = $lookup->fetch(PDO::FETCH_ASSOC);
+        if (is_array($existing)) {
+            if (!hash_equals((string) $existing['input_hash'], $inputHash)) {
+                throw new DomainException('IDEMPOTENCY_CONFLICT');
+            }
+            $decoded = json_decode((string) $existing['result_json'], true, 64, JSON_THROW_ON_ERROR);
+            if (!is_array($decoded)) throw new RuntimeException('Persisted ranking result is invalid.');
+            return $decoded;
+        }
         self::assertKeys($profileData, [
             'profileId', 'version', 'requirementProfileId',
             'requirementProfileVersion', 'minimumCoverageBasisPoints', 'rules',
@@ -505,21 +538,15 @@ SQL);
         if (count($results) !== count($runIds)) throw new DomainException('INVALID_REQUEST');
 
         $runId = 'ranking-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
-        $inputHash = CanonicalJson::hash($payload);
-        $lookup = $this->pdo->prepare(
-            'SELECT input_hash, result_json FROM ppam_ranking_runs WHERE issuer = :issuer AND subject = :subject AND idempotency_key = :key'
-        );
-        $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
-        $existing = $lookup->fetch(PDO::FETCH_ASSOC);
-        if (is_array($existing)) {
-            if (!hash_equals((string) $existing['input_hash'], $inputHash)) throw new DomainException('IDEMPOTENCY_CONFLICT');
-            $decoded = json_decode((string) $existing['result_json'], true, 64, JSON_THROW_ON_ERROR);
-            if (!is_array($decoded)) throw new RuntimeException('Persisted ranking result is invalid.');
-            return $decoded;
-        }
-
         $createdAt = $results[array_key_first($results)]->createdAt;
-        $ranked = (new RankingEngine())->rankPilot($runId, $createdAt, $profile, $results);
+        $this->lifecycle->saveRankingProfile($profile);
+        $candidateRunIds = [];
+        foreach ($results as $participantId => $matching) {
+            $candidateRunIds[$participantId] = $matching->runId;
+        }
+        $ranked = $this->lifecycle->rankAndPersist(
+            new RankingEngine(), $runId, $createdAt, $profile->profileId, $profile->version, $candidateRunIds,
+        );
         $result = $ranked->jsonSerialize();
         $insert = $this->pdo->prepare(
             'INSERT INTO ppam_ranking_runs (run_id, issuer, subject, idempotency_key, input_hash, result_json, created_at) VALUES (:run_id, :issuer, :subject, :key, :input_hash, :result_json, :created_at)'
@@ -563,10 +590,53 @@ SQL);
 
     public function startNegotiation(string $issuer, string $subject, array $payload, string $idempotencyKey): array
     {
-        self::assertKeys($payload, ['matchingRunId']);
+        self::assertKeys($payload, ['rankingRunId', 'matchingRunId']);
         $matchingRunId = self::requiredString($payload, 'matchingRunId');
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
+
+        // Pre-P6 sessions were created from a MatchingRun without a RankingRun.
+        // Permit only an exact replay of that already-persisted start command;
+        // never create a new unranked session through the compatibility path.
+        if (!array_key_exists('rankingRunId', $payload)) {
+            if ($replay = $this->idempotentReplay($issuer, $subject, 'negotiations.start', $idempotencyKey, $payload)) return $replay;
+            $matching = $this->lifecycle->loadMatchingRun($matchingRunId);
+            $role = $this->lifecycle->loadRoleAssignment((string) ($matching->inputRefs['roleAssignmentId'] ?? ''));
+            $membership = $this->assertProjectPrincipal($issuer, $subject, $role);
+            $legacySessionId = 'negotiation-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
+            try {
+                $legacy = $this->lifecycle->loadNegotiationSession($legacySessionId);
+            } catch (DomainException $e) {
+                if ($e->getMessage() !== 'Negotiation session not found.') throw $e;
+                throw new DomainException('RANKING_RUN_REQUIRED');
+            }
+            if ($legacy->matchingRunId !== $matchingRunId || $legacy->rankingRunId !== null
+                || $legacy->projectPrincipalId !== $membership->principalId) {
+                throw new DomainException('IDEMPOTENCY_CONFLICT');
+            }
+            return $this->rememberIdempotentResponse(
+                $issuer, $subject, 'negotiations.start', $idempotencyKey, $payload,
+                $this->sessionSummary($this->sessionAtEvent($legacy, 0)),
+            );
+        }
+
+        $rankingRunId = self::requiredString($payload, 'rankingRunId');
+        $rankingRun = $this->lifecycle->loadRankingRun($rankingRunId);
+        $rankedCandidate = null;
+        foreach ($rankingRun->candidates as $candidate) {
+            if ($candidate->matchingRunId === $matchingRunId) {
+                if ($rankedCandidate !== null) throw new DomainException('RANKING_CANDIDATE_AMBIGUOUS');
+                $rankedCandidate = $candidate;
+            }
+        }
+        if ($rankedCandidate === null || $rankedCandidate->status !== RankingStatus::RANKED
+            || $rankedCandidate->eligibility !== Eligibility::ELIGIBLE) {
+            throw new DomainException('RANKING_CANDIDATE_NOT_SELECTABLE');
+        }
         $matching = $this->lifecycle->loadMatchingRun($matchingRunId);
+        if ($rankedCandidate->participantId !== ($matching->inputRefs['participantId'] ?? null)
+            || !hash_equals($rankedCandidate->matchingInputSnapshotHash, $matching->inputSnapshotHash)) {
+            throw new DomainException('RANKING_CANDIDATE_PROVENANCE_MISMATCH');
+        }
         $role = $this->lifecycle->loadRoleAssignment((string) ($matching->inputRefs['roleAssignmentId'] ?? ''));
         $requirementsRef = $matching->inputRefs['requirementProfile'] ?? [];
         $requirements = $this->lifecycle->loadRequirementProfile(
@@ -579,7 +649,7 @@ SQL);
 
         try {
             $existing = $this->lifecycle->loadNegotiationSession($sessionId);
-            if ($existing->matchingRunId !== $matchingRunId
+            if ($existing->matchingRunId !== $matchingRunId || $existing->rankingRunId !== $rankingRunId
                 || $existing->projectPrincipalId !== $membership->principalId) {
                 throw new DomainException('IDEMPOTENCY_CONFLICT');
             }
@@ -597,6 +667,7 @@ SQL);
             fn(NegotiationSession $persisted): array => $this->rememberIdempotentResponse(
                 $issuer, $subject, 'negotiations.start', $idempotencyKey, $payload, $this->sessionSummary($persisted),
             ),
+            [], $rankingRunId,
         );
     }
 
@@ -610,7 +681,7 @@ SQL);
             $session->roleTemplateId, $session->roleTemplateVersion, $session->profileSnapshotRefs,
             $session->disclosureSnapshotId, $session->disclosureGrantRevisions, $session->requirements,
             $session->matchingResult, $session->roleAssignment, $session->authorityGrants,
-            $session->priorSessionId, array_slice($session->events, 0, $eventCount),
+            $session->priorSessionId, array_slice($session->events, 0, $eventCount), $session->rankingRunId,
         );
     }
 
@@ -787,6 +858,7 @@ SQL);
             'revision' => $replay->sessionRevision,
             'eventCount' => count($session->events),
             'matchingRunId' => $session->matchingRunId,
+            'rankingRunId' => $session->rankingRunId,
             'projectPrincipalId' => $session->projectPrincipalId,
             'candidatePrincipalId' => $session->candidatePrincipalId,
             'startupWarnings' => $session->startupWarnings(),
