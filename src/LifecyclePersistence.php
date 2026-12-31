@@ -192,6 +192,32 @@ final class LifecycleJsonCodec
         );
     }
 
+    public static function encodeNegotiationEvent(NegotiationEvent $event): string
+    {
+        return json_encode([
+            'sequence' => $event->sequence,
+            'eventId' => $event->eventId,
+            'type' => $event->type->value,
+            'propertyId' => $event->propertyId,
+            'proposalRevision' => $event->proposalRevision,
+            'value' => $event->value,
+            'valueHash' => $event->valueHash,
+            'actorId' => $event->actorId,
+            'principalId' => $event->principalId,
+            'authorityReference' => $event->authorityReference,
+            'occurredAt' => $event->occurredAt,
+            'reason' => $event->reason,
+            'targetSequence' => $event->targetSequence,
+            'priorSessionId' => $event->priorSessionId,
+            'priorEventSequence' => $event->priorEventSequence,
+            'expectedPropertyRevision' => $event->expectedPropertyRevision,
+            'idempotencyKey' => $event->idempotencyKey,
+            'commandHash' => $event->commandHash,
+            'stateBefore' => $event->stateBefore,
+            'stateAfter' => $event->stateAfter,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+    }
+
     public static function negotiationEvent(string $json): NegotiationEvent
     {
         $d = self::decode($json);
@@ -614,7 +640,7 @@ SQL);
     {
         $this->pdo->prepare('INSERT INTO ppam_negotiation_events(session_id,sequence,event_id,idempotency_key,command_hash,payload_json) VALUES(?,?,?,?,?,?)')
             ->execute([$sessionId, $event->sequence, $event->eventId, $event->idempotencyKey,
-                $event->commandHash, LifecycleJsonCodec::encode($event)]);
+                $event->commandHash, LifecycleJsonCodec::encodeNegotiationEvent($event)]);
     }
 
     private function assertStoredIdentityAndInputs(RoleAssignment $role, RequirementProfile $requirements, MatchingResult $matching): MatchingResult
