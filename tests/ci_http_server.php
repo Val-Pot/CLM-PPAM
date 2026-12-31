@@ -263,6 +263,17 @@ try {
                 return ci_summary($next);
             });
         })(),
+        '/internal/v1/negotiations/counterpropose' => (function () use ($body, $actor, $engine, $idempotencyKey): array {
+            $p = ci_payload($body, ['propertyId', 'value', 'expectedPropertyRevision']);
+            return ci_idempotent($actor, 'negotiations.counterpropose', (string) $idempotencyKey, $p, function () use ($p, $actor, $engine, $idempotencyKey): array {
+                $session = ci_session();
+                $next = $engine->counterPropose($session, (string) ($p['propertyId'] ?? ''), $p['value'] ?? null,
+                    $actor['actorId'], $actor['principalId'], (int) ($p['expectedPropertyRevision'] ?? -1),
+                    ci_engine_key($actor, 'negotiations.counterpropose', (string) $idempotencyKey));
+                $_SESSION['negotiation'] = $next;
+                return ci_summary($next);
+            });
+        })(),
         '/internal/v1/negotiations/accept' => (function () use ($body, $actor, $engine, $idempotencyKey): array {
             $p = ci_payload($body, ['propertyId', 'proposalRevision', 'expectedPropertyRevision']);
             return ci_idempotent($actor, 'negotiations.accept', (string) $idempotencyKey, $p, function () use ($p, $actor, $engine, $idempotencyKey): array {
