@@ -776,13 +776,19 @@ SQL);
         NegotiationSession $session,
         int $expectedRevision,
     ): NegotiationSession {
+            error_log('PPAM_APPEND_TRACE: head lookup start');
             $q = $this->pdo->prepare('SELECT h.revision,s.context_hash FROM ppam_negotiation_session_heads h JOIN ppam_negotiation_sessions s ON s.session_id=h.session_id WHERE h.session_id=?');
             $q->execute([$session->sessionId]);
             $row = $q->fetch(PDO::FETCH_ASSOC);
+            $q->closeCursor();
+            error_log('PPAM_APPEND_TRACE: head lookup done');
             if (!is_array($row)) throw new DomainException('Negotiation session not found.');
             $current = (int) $row['revision'];
             $context = $this->contextOnly($session);
-            if (!hash_equals((string) $row['context_hash'], $context->contextSnapshotHash())) {
+            error_log('PPAM_APPEND_TRACE: context hash start');
+            $currentContextHash = $context->contextSnapshotHash();
+            error_log('PPAM_APPEND_TRACE: context hash done');
+            if (!hash_equals((string) $row['context_hash'], $currentContextHash)) {
                 throw new DomainException('Negotiation session context is immutable.');
             }
             if ($current !== $expectedRevision) {
@@ -811,7 +817,9 @@ SQL);
                 }
             }
             for ($i = $expectedRevision; $i < count($session->events); $i++) {
+                error_log('PPAM_APPEND_TRACE: insert event start');
                 $this->insertEvent($session->sessionId, $session->events[$i]);
+                error_log('PPAM_APPEND_TRACE: insert event done');
             }
             $update = $this->pdo->prepare('UPDATE ppam_negotiation_session_heads SET revision=? WHERE session_id=? AND revision=?');
             $update->execute([count($session->events), $session->sessionId, $expectedRevision]);
