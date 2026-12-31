@@ -449,6 +449,24 @@ SQL);
             || trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) {
             throw new DomainException('INVALID_REQUEST');
         }
+
+        // Resolve an existing idempotency key before loading candidate snapshots
+        // or invoking the ranking engine. A retry must be a read-only replay;
+        // a conflicting reuse must fail without repeating domain computation.
+        $inputHash = CanonicalJson::hash($payload);
+        $lookup = $this->pdo->prepare(
+            'SELECT input_hash, result_json FROM ppam_ranking_runs WHERE issuer = :issuer AND subject = :subject AND idempotency_key = :key'
+        );
+        $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
+        $existing = $lookup->fetch(PDO::FETCH_ASSOC);
+        if (is_array($existing)) {
+            if (!hash_equals((string) $existing['input_hash'], $inputHash)) {
+                throw new DomainException('IDEMPOTENCY_CONFLICT');
+            }
+            $decoded = json_decode((string) $existing['result_json'], true, 64, JSON_THROW_ON_ERROR);
+            if (!is_array($decoded)) throw new RuntimeException('Persisted ranking result is invalid.');
+            return $decoded;
+        }
         self::assertKeys($profileData, [
             'profileId', 'version', 'requirementProfileId',
             'requirementProfileVersion', 'minimumCoverageBasisPoints', 'rules',
@@ -505,32 +523,15 @@ SQL);
         if (count($results) !== count($runIds)) throw new DomainException('INVALID_REQUEST');
 
         $runId = 'ranking-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
-        $inputHash = CanonicalJson::hash($payload);
-        $lookup = $this->pdo->prepare(
-            'SELECT input_hash, result_json FROM ppam_ranking_runs WHERE issuer = :issuer AND subject = :subject AND idempotency_key = :key'
-        );
-        $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
-        $existing = $lookup->fetch(PDO::FETCH_ASSOC);
-        if (is_array($existing)) {
-            if (!hash_equals((string) $existing['input_hash'], $inputHash)) throw new DomainException('IDEMPOTENCY_CONFLICT');
-            $decoded = json_decode((string) $existing['result_json'], true, 64, JSON_THROW_ON_ERROR);
-            if (!is_array($decoded)) throw new RuntimeException('Persisted ranking result is invalid.');
-            return $decoded;
-        }
-
         $createdAt = $results[array_key_first($results)]->createdAt;
-        error_log('PPAM_HTTP_RANK: save profile');
         $this->lifecycle->saveRankingProfile($profile);
-        error_log('PPAM_HTTP_RANK: profile saved');
         $candidateRunIds = [];
         foreach ($results as $participantId => $matching) {
             $candidateRunIds[$participantId] = $matching->runId;
         }
-        error_log('PPAM_HTTP_RANK: durable rank');
         $ranked = $this->lifecycle->rankAndPersist(
             new RankingEngine(), $runId, $createdAt, $profile->profileId, $profile->version, $candidateRunIds,
         );
-        error_log('PPAM_HTTP_RANK: durable ranked');
         $result = $ranked->jsonSerialize();
         $insert = $this->pdo->prepare(
             'INSERT INTO ppam_ranking_runs (run_id, issuer, subject, idempotency_key, input_hash, result_json, created_at) VALUES (:run_id, :issuer, :subject, :key, :input_hash, :result_json, :created_at)'
