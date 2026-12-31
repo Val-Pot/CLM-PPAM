@@ -38,15 +38,43 @@ foreach (['EN,RU','RU,EN'] as $order) {
             $exact = $e->getMessage();
         }
         $start = $app->startNegotiation(REVIEW4_ISSUER, REVIEW4_BUYER, ['matchingRunId'=>$row['matching_run_id']], 'start')['revision'];
-        $newStart = $app->startNegotiation(REVIEW4_ISSUER, REVIEW4_BUYER,
-            ['matchingRunId'=>$row['matching_run_id']], 'start-after-upgrade');
+        try {
+            $app->startNegotiation(REVIEW4_ISSUER, REVIEW4_BUYER,
+                ['matchingRunId'=>$row['matching_run_id']], 'unranked-new-start');
+            $unrankedStart = 'accepted';
+        } catch (DomainException $e) {
+            $unrankedStart = $e->getMessage();
+        }
+        $ranking = $app->rankMatchingRuns(REVIEW4_ISSUER, REVIEW4_BUYER, [
+            'matchingRunIds' => [$row['matching_run_id']],
+            'rankingProfile' => [
+                'profileId' => 'review4-ranking-profile',
+                'version' => 1,
+                'requirementProfileId' => 'profile',
+                'requirementProfileVersion' => 1,
+                'minimumCoverageBasisPoints' => 10000,
+                'rules' => [[
+                    'propertyId' => 'languages',
+                    'weight' => 1,
+                    'matchScoreBasisPoints' => 10000,
+                    'mismatchScoreBasisPoints' => 0,
+                    'missingTreatment' => 'SCORE',
+                    'missingScoreBasisPoints' => 0,
+                ]],
+            ],
+        ], 'rank-after-upgrade');
+        $newStart = $app->startNegotiation(REVIEW4_ISSUER, REVIEW4_BUYER, [
+            'rankingRunId' => $ranking['runId'],
+            'matchingRunId' => $row['matching_run_id'],
+        ], 'start-after-upgrade');
         $state = $app->getNegotiation(REVIEW4_ISSUER, REVIEW4_SELLER, $sid);
         $live = $state['revision'];
         $status = $state['properties']['languages']['status'];
         $newStartOk = $newStart['status'] === 'OPEN' && $newStart['revision'] === 0;
-        $ok = $exact === 1 && $start === 0 && $newStartOk && $live === 2 && $status === 'WITHDRAWN';
-        echo $ok ? 'PASS ' : 'FAIL ', 'legacy SET profile and proposal replay ',
-            json_encode(compact('order','exact','start','newStartOk','live','status')), PHP_EOL;
+        $ok = $exact === 1 && $start === 0 && $unrankedStart === 'RANKING_RUN_REQUIRED'
+            && $newStartOk && $live === 2 && $status === 'WITHDRAWN';
+        echo $ok ? 'PASS ' : 'FAIL ', 'legacy SET profile replay and ranked new-session boundary ',
+            json_encode(compact('order','exact','start','unrankedStart','newStartOk','live','status')), PHP_EOL;
         if (!$ok) ++$failed;
         if ($order === 'EN,RU') {
             $ok = $start === 0 && $live === 2;
