@@ -236,14 +236,30 @@ appThrows(fn() => $app->createMatchingRun(
     'matching-command-unauthorized',
 ), 'PPAM_IDENTITY_NOT_MAPPED');
 
+$directRankingProfile = [
+    'profileId' => 'direct-ranking-profile-1',
+    'version' => 1,
+    'requirementProfileId' => $requirements->profileId,
+    'requirementProfileVersion' => 1,
+    'minimumCoverageBasisPoints' => 10000,
+    'rules' => [[
+        'propertyId' => 'p-language', 'weight' => 100,
+        'matchScoreBasisPoints' => 10000, 'mismatchScoreBasisPoints' => 0,
+        'missingTreatment' => 'SCORE', 'missingScoreBasisPoints' => 0,
+    ]],
+];
+$directRanking = $app->rankMatchingRuns($projectIdentity['issuer'], $projectIdentity['subject'], [
+    'matchingRunIds' => [$matching['runId']], 'rankingProfile' => $directRankingProfile,
+], 'direct-ranking-001');
+
 $started = $app->startNegotiation(
     $projectIdentity['issuer'], $projectIdentity['subject'],
-    ['matchingRunId' => $matching['runId']], 'start-negotiation-1',
+    ['rankingRunId' => $directRanking['runId'], 'matchingRunId' => $matching['runId']], 'start-negotiation-1',
 );
 $sessionId = $started['sessionId'];
-appAssert($started['status'] === 'OPEN', 'Negotiation must start OPEN from the persisted MatchingRun.');
+appAssert($started['status'] === 'OPEN' && $started['rankingRunId'] === $directRanking['runId'], 'Negotiation must pin the selected persisted RankingRun and start OPEN.');
 $startedReplay = $app->startNegotiation($projectIdentity['issuer'], $projectIdentity['subject'],
-    ['matchingRunId' => $matching['runId']], 'start-negotiation-1');
+    ['rankingRunId' => $directRanking['runId'], 'matchingRunId' => $matching['runId']], 'start-negotiation-1');
 appAssert($startedReplay['status'] === 'OPEN' && $startedReplay['revision'] === 0,
     'Repeated start must replay the original OPEN/0 response after the session has advanced.');
 
@@ -295,8 +311,11 @@ $legacyMatching = $app->createMatchingRun(
     ],
     'legacy-matching-command',
 );
+$legacyRanking = $app->rankMatchingRuns($projectIdentity['issuer'], $projectIdentity['subject'], [
+    'matchingRunIds' => [$legacyMatching['runId']], 'rankingProfile' => $directRankingProfile,
+], 'legacy-ranking-command');
 $legacyStarted = $app->startNegotiation($projectIdentity['issuer'], $projectIdentity['subject'],
-    ['matchingRunId' => $legacyMatching['runId']], 'legacy-start-command');
+    ['rankingRunId' => $legacyRanking['runId'], 'matchingRunId' => $legacyMatching['runId']], 'legacy-start-command');
 $legacySessionId = $legacyStarted['sessionId'];
 $legacyOfferPayload = ['sessionId' => $legacySessionId, 'propertyId' => 'p-rate', 'value' => 30, 'expectedPropertyRevision' => 0];
 $legacyOffer = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'],
@@ -474,13 +493,14 @@ try {
     }
 
     $httpStarted = $httpCall('negotiations/start', [
+        'rankingRunId' => $httpRanking['runId'],
         'matchingRunId' => $httpMatching['runId'],
     ], 'http-start-001', $projectIdentity);
     $httpSessionId = $httpStarted['sessionId'];
-    $httpStartedReplay = $httpCall('negotiations/start', ['matchingRunId' => $httpMatching['runId']], 'http-start-001', $projectIdentity);
+    $httpStartedReplay = $httpCall('negotiations/start', ['rankingRunId' => $httpRanking['runId'], 'matchingRunId' => $httpMatching['runId']], 'http-start-001', $projectIdentity);
     appAssert($httpStartedReplay['status'] === 'OPEN' && $httpStartedReplay['revision'] === 0,
         'HTTP retry of start must replay the original OPEN/0 response after session progress.');
-    appAssert($httpStarted['status'] === 'OPEN', 'HTTP negotiation must start OPEN from MatchingRun.');
+    appAssert($httpStarted['status'] === 'OPEN' && $httpStarted['rankingRunId'] === $httpRanking['runId'], 'HTTP negotiation must pin the selected RankingRun.');
 
     $httpProposalPayload = ['sessionId' => $httpSessionId, 'propertyId' => 'p-rate', 'value' => 30, 'expectedPropertyRevision' => 0];
     $httpProposalResponse = $httpCall('negotiations/propose', $httpProposalPayload, 'http-propose-rate-001', $candidateIdentity);
