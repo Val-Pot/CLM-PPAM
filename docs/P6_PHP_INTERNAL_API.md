@@ -91,7 +91,6 @@ All operations use POST so that filters and command DTOs have one bounded, valid
 | `POST /matching/get` | Query | Read a bounded MatchingResult |
 | `POST /ranking/get` | Query | Read a persisted RankingRun; project-principal only |
 | `POST /ranking/run` | Command | Rank a validated candidate batch |
-| `POST /ranking/get` | Query | Read a bounded RankingRun |
 | `POST /negotiations/start` | Command | Start a session using server-resolved, pinned snapshots |
 | `POST /negotiations/propose` | Command | Propose a contractual term |
 | `POST /negotiations/counterpropose` | Command | Counter-propose a contractual term |
@@ -161,7 +160,7 @@ The P6 SQLite lifecycle pilot now persists immutable profile snapshots, requirem
 
 `SqliteLifecycleRepository::startAndPersistSession()` wraps the mandatory disclosure guard and session insertion in `BEGIN IMMEDIATE`. For that guarantee, the `SqliteDisclosureGrantRepository` injected into `SqliteNegotiationDisclosureGuard` and the lifecycle repository must share the same PDO connection. Negotiation commands are persisted with expected-revision compare-and-swap; event idempotency keys are unique per session. The acceptance test drives profile → matching → negotiation → draft in four independent PHP CLI processes against the same SQLite file.
 
-This is a working SQLite pilot persistence path, not yet the production HTTP application boundary. Before production use, PPAM still requires:
+This is a working SQLite pilot persistence path exposed through the signed private HTTP application boundary and covered by an end-to-end acceptance test. It is not production-ready until PPAM also has:
 
 - provider-backed identity mapping and PPAM authorization records;
 - a production /disclosure/resolve route that derives actor, role assignment, and timestamps from trusted PPAM state and invokes the disclosure resolver;
