@@ -207,12 +207,13 @@ SQL);
             'grantor' => $grant->grantor,
             'revokedAt' => $grant->revokedAt,
         ], $grants);
-        $snapshotId = 'disclosure-' . substr(hash('sha256', CanonicalJson::encode([
+        $snapshotPayload = json_encode([
             'participantId' => $role->participantId,
             'projectId' => $role->projectId,
             'roleAssignmentId' => $role->roleAssignmentId,
             'grants' => $grantProjection,
-        ])), 0, 32);
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+        $snapshotId = 'disclosure-' . substr(hash('sha256', $snapshotPayload), 0, 32);
         return new DisclosureSnapshot($snapshotId, $grants);
     }
 
