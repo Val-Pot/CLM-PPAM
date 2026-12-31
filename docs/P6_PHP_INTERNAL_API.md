@@ -198,7 +198,7 @@ The first CI proof should expose only the minimum operations needed to demonstra
 
 The test fixture may supply a synthetic MatchingResult and immutable profile snapshots internally. MCP clients must not be able to submit those trusted snapshots.
 
-The CI proof must run the PHP service as a separate process/container and call it through the same private HTTP contract used by the Python adapter. The MCP request must travel through the existing CLM SDK server and an actual MCP client. Direct Python function calls alone do not satisfy acceptance.
+The CI proof runs the real `public/index.php` PHP service as a separate process and calls it through the same signed private HTTP contract used by the CLM Python application client. The MCP request travels through the existing CLM SDK server and an actual MCP client; the CI-only MCP registry delegates through that production client implementation. Direct Python function calls or a session-backed PHP stub do not satisfy acceptance.
 
 CI-only tools use a separate test registry. No PPAM tool is added to the production catalog or production allow-list by this work.
 
