@@ -957,7 +957,15 @@ final class RankingEngine
                 'matchingRuleSetVersion' => $result->matchingRuleSetVersion,
                 'eligibility' => $result->eligibility->value,
                 'agreementReadiness' => $result->agreementReadiness->value,
-                'properties' => array_map(static fn(PropertyMatchResult $property): array => $property->toArray(), $normalizedProperties),
+                'properties' => array_map(static fn(PropertyMatchResult $property): array => [
+                    'propertyId' => $property->propertyId,
+                    'requirementLevel' => $property->requirementLevel->value,
+                    'outcome' => $property->outcome->value,
+                    'evidenceState' => $property->evidenceState->value,
+                    'claimComparison' => $property->claimComparison?->value,
+                    'eligibilityImpact' => $property->eligibilityImpact,
+                    'readinessImpact' => $property->readinessImpact,
+                ], $normalizedProperties),
             ];
             if ($result->eligibility !== Eligibility::ELIGIBLE) {
                 $status = $result->eligibility === Eligibility::INELIGIBLE ? RankingStatus::NOT_ELIGIBLE : RankingStatus::PENDING;
