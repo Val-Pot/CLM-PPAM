@@ -363,16 +363,13 @@ final class NegotiationEngine
         ?string $rankingRunId = null,
         ?string $verifiedRequirementProfileHash = null,
     ): NegotiationSession {
-        error_log('PPAM_ENGINE_TRACE: start entered');
         $candidatePrincipalId = $roleAssignment->participantId;
-        error_log('PPAM_ENGINE_TRACE: candidate principal loaded');
         if ($sessionId === '' || $projectPrincipalId === '' || $projectPrincipalId === $candidatePrincipalId) throw new DomainException('A session requires two distinct principal parties.');
         if ($requirements->projectId !== $roleAssignment->projectId
             || $requirements->roleTemplateId !== $roleAssignment->roleTemplateId
             || $requirements->roleTemplateVersion !== $roleAssignment->roleTemplateVersion) {
             throw new DomainException('Negotiation requirement snapshot does not match the role assignment.');
         }
-        error_log('PPAM_ENGINE_TRACE: role and requirements compatible');
         $refs = $matchingResult->inputRefs;
         if (($refs['participantId'] ?? null) !== $candidatePrincipalId
             || ($refs['roleAssignmentId'] ?? null) !== $roleAssignment->roleAssignmentId
@@ -380,7 +377,6 @@ final class NegotiationEngine
             || ($refs['requirementProfile']['version'] ?? null) !== $requirements->version) {
             throw new DomainException('MatchingRun does not pin the supplied candidate, role assignment, or requirement profile.');
         }
-        error_log('PPAM_ENGINE_TRACE: matching refs verified');
         $pinnedHash = $refs['requirementProfileHash'] ?? null;
         if (!is_string($pinnedHash) || preg_match('/^[a-f0-9]{64}$/D', $pinnedHash) !== 1) {
             throw new DomainException('MatchingRun requirement profile content hash is invalid.');
@@ -448,16 +444,13 @@ final class NegotiationEngine
                 throw new DomainException('MatchingRun does not contain the exact property definition and policy snapshot.');
             }
         }
-        error_log('PPAM_ENGINE_TRACE: matching properties verified');
         foreach ($authorityGrants as $grant) if (!$grant instanceof NegotiationAuthorityGrant) throw new DomainException('Invalid authority grant.');
-        error_log('PPAM_ENGINE_TRACE: disclosure guard start');
         $this->disclosureGuard->assertCanStart(
             $matchingResult,
             $roleAssignment,
             $requirements,
             $this->clock->now()->setTimezone(new \DateTimeZone('UTC')),
         );
-        error_log('PPAM_ENGINE_TRACE: disclosure guard done');
         if ($priorSession !== null && (
             $priorSession->projectId !== $roleAssignment->projectId
             || $priorSession->candidatePrincipalId !== $candidatePrincipalId
@@ -468,7 +461,6 @@ final class NegotiationEngine
         )) {
             throw new DomainException('Prior session must belong to the same project, two principal parties, and role assignment context.');
         }
-        error_log('PPAM_ENGINE_TRACE: constructing session');
         return new NegotiationSession(
             $sessionId, $roleAssignment->projectId, $roleAssignment->roleAssignmentId, $projectPrincipalId, $candidatePrincipalId,
             $matchingResult->runId, $matchingResult->createdAt, $matchingResult->evaluationInstant, $matchingResult->inputSnapshotHash,
