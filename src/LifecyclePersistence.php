@@ -379,9 +379,7 @@ SQL);
         $this->pdo->exec('BEGIN IMMEDIATE');
         try {
             $result = $operation();
-            error_log('PPAM_TX_TRACE: commit start');
             $this->pdo->exec('COMMIT');
-            error_log('PPAM_TX_TRACE: commit done');
             return $result;
         } catch (Throwable $error) {
             try { $this->pdo->exec('ROLLBACK'); } catch (Throwable) {}
@@ -619,19 +617,13 @@ SQL);
 
     private function insertSession(NegotiationSession $session): void
     {
-        error_log('PPAM_INSERT_TRACE: context start');
         $context = $this->contextOnly($session);
-        error_log('PPAM_INSERT_TRACE: context done');
         $json = LifecycleJsonCodec::encodeNegotiationContext($context);
-        error_log('PPAM_INSERT_TRACE: json encoded');
         $hash = $context->contextSnapshotHash();
-        error_log('PPAM_INSERT_TRACE: context hash computed');
         $this->pdo->prepare('INSERT INTO ppam_negotiation_sessions(session_id,matching_run_id,context_json,context_hash) VALUES(?,?,?,?)')
             ->execute([$session->sessionId, $session->matchingRunId, $json, $hash]);
-        error_log('PPAM_INSERT_TRACE: session row inserted');
         $this->pdo->prepare('INSERT INTO ppam_negotiation_session_heads(session_id,revision) VALUES(?,0)')
             ->execute([$session->sessionId]);
-        error_log('PPAM_INSERT_TRACE: head row inserted');
         if ($session->events !== []) {
             foreach ($session->events as $event) $this->insertEvent($session->sessionId, $event);
             $this->pdo->prepare('UPDATE ppam_negotiation_session_heads SET revision=? WHERE session_id=?')
@@ -673,9 +665,7 @@ SQL);
         // Rehydrate the authoritative MatchingRun from immutable storage and
         // use that object for session creation. Avoid re-encoding a caller
         // object in the HTTP worker.
-        error_log('PPAM_VERIFY: load stored matching start');
         $storedMatching = $this->loadMatchingRun($matching->runId);
-        error_log('PPAM_VERIFY: load stored matching done');
         if (!hash_equals($storedMatching->inputSnapshotHash, $matching->inputSnapshotHash)) {
             throw new DomainException('Negotiation MatchingRun must be loaded from the PPAM-owned store.');
         }
@@ -732,15 +722,10 @@ SQL);
         ): mixed {
             $replay = $beforePersist();
             if ($replay !== null) return $replay;
-            error_log('PPAM_SESSION_TRACE: verify start');
             $storedMatching = $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
-            error_log('PPAM_SESSION_TRACE: verify done');
             $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $storedMatching, $authorityGrants, null, $rankingRunId, $storedMatching->inputRefs['requirementProfileHash'] ?? null);
-            error_log('PPAM_SESSION_TRACE: engine done');
             $this->insertSession($session);
-            error_log('PPAM_SESSION_TRACE: insert done');
             $response = $afterPersist($session);
-            error_log('PPAM_SESSION_TRACE: after-persist done');
             return $response;
         });
     }
@@ -776,18 +761,14 @@ SQL);
         NegotiationSession $session,
         int $expectedRevision,
     ): NegotiationSession {
-            error_log('PPAM_APPEND_TRACE: head lookup start');
             $q = $this->pdo->prepare('SELECT h.revision,s.context_hash FROM ppam_negotiation_session_heads h JOIN ppam_negotiation_sessions s ON s.session_id=h.session_id WHERE h.session_id=?');
             $q->execute([$session->sessionId]);
             $row = $q->fetch(PDO::FETCH_ASSOC);
             $q->closeCursor();
-            error_log('PPAM_APPEND_TRACE: head lookup done');
             if (!is_array($row)) throw new DomainException('Negotiation session not found.');
             $current = (int) $row['revision'];
             $context = $this->contextOnly($session);
-            error_log('PPAM_APPEND_TRACE: context hash start');
             $currentContextHash = $context->contextSnapshotHash();
-            error_log('PPAM_APPEND_TRACE: context hash done');
             if (!hash_equals((string) $row['context_hash'], $currentContextHash)) {
                 throw new DomainException('Negotiation session context is immutable.');
             }
@@ -817,9 +798,7 @@ SQL);
                 }
             }
             for ($i = $expectedRevision; $i < count($session->events); $i++) {
-                error_log('PPAM_APPEND_TRACE: insert event start');
                 $this->insertEvent($session->sessionId, $session->events[$i]);
-                error_log('PPAM_APPEND_TRACE: insert event done');
             }
             $update = $this->pdo->prepare('UPDATE ppam_negotiation_session_heads SET revision=? WHERE session_id=? AND revision=?');
             $update->execute([count($session->events), $session->sessionId, $expectedRevision]);
