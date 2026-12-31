@@ -190,6 +190,7 @@ final readonly class NegotiationSession
         public array $authorityGrants,
         public ?string $priorSessionId,
         public array $events = [],
+        public ?string $rankingRunId = null,
     ) {
         if ($sessionId === '' || $projectId === '' || $roleAssignmentId === '' || $projectPrincipalId === '' || $candidatePrincipalId === '' || $projectPrincipalId === $candidatePrincipalId) {
             throw new DomainException('Invalid negotiation session identity or principal parties.');
@@ -247,6 +248,7 @@ final readonly class NegotiationSession
             'projectPrincipalId' => $this->projectPrincipalId,
             'candidatePrincipalId' => $this->candidatePrincipalId,
             'matchingRunId' => $this->matchingRunId,
+            'rankingRunId' => $this->rankingRunId,
             'matchingCreatedAt' => $this->matchingCreatedAt,
             'evaluationInstant' => $this->evaluationInstant,
             'matchingInputSnapshotHash' => $this->matchingInputSnapshotHash,
@@ -336,6 +338,7 @@ final class NegotiationEngine
         MatchingResult $matchingResult,
         array $authorityGrants = [],
         ?NegotiationSession $priorSession = null,
+        ?string $rankingRunId = null,
     ): NegotiationSession {
         $candidatePrincipalId = $roleAssignment->participantId;
         if ($sessionId === '' || $projectPrincipalId === '' || $projectPrincipalId === $candidatePrincipalId) throw new DomainException('A session requires two distinct principal parties.');
@@ -411,7 +414,7 @@ final class NegotiationEngine
             $requirements->profileId, $requirements->version, $expectedHash, $requirements->roleTemplateId, $requirements->roleTemplateVersion,
             $refs['profileSnapshots'] ?? [], (string) ($refs['disclosureSnapshotId'] ?? ''),
             $refs['disclosureGrantRevisions'] ?? [], $requirements, $matchingResult, $roleAssignment, array_values($authorityGrants),
-            $priorSession?->sessionId, []
+            $priorSession?->sessionId, [], $rankingRunId
         );
     }
 
@@ -616,7 +619,7 @@ final class NegotiationEngine
             $session->requirementProfileId, $session->requirementProfileVersion, $session->requirementProfileHash,
             $session->roleTemplateId, $session->roleTemplateVersion, $session->profileSnapshotRefs, $session->disclosureSnapshotId,
             $session->disclosureGrantRevisions, $session->requirements, $session->matchingResult, $session->roleAssignment,
-            $session->authorityGrants, $session->priorSessionId, [...$session->events, $event]
+            $session->authorityGrants, $session->priorSessionId, [...$session->events, $event], $session->rankingRunId
         );
     }
 
