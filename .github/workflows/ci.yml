@@ -12,6 +12,7 @@ on:
       - feat/p5-agent-scenario-contract
       - feat/p6-disclosure-persistence
       - feat/p6-production-application-boundary
+      - feat/p6-ranking-run-persistence
       - feat/ppam-durable-lifecycle
       - fix/review-domain-bridge-2026-12-28
       - fix/third-review-upgrade-compat-2026-12-29
@@ -36,11 +37,13 @@ jobs:
           php-version: '8.2'
           coverage: none
       - name: Syntax check
-        run: php -l src/PPAM.php && php -l src/Negotiation.php && php -l src/AgreementDraft.php && php -l src/LifecyclePersistence.php && php -l src/ApplicationBoundary.php && php -l public/index.php && php -l bootstrap.php && php -l tests/run.php && php -l tests/negotiation.php && php -l tests/composer.php && php -l tests/agent_scenarios.php && php -l tests/lifecycle_worker.php && php -l tests/application_boundary.php && php -l tests/http_boundary.php && php -l tests/ci_http_server.php && php -l tests/review_checks.php && php -l tests/review4/bridge_fixture.php && php -l tests/review4/check_upgrade.php && php -l tests/review4/check_atomic.php && php -l tests/review5_compatibility.php
+        run: php -l src/PPAM.php && php -l src/Negotiation.php && php -l src/AgreementDraft.php && php -l src/LifecyclePersistence.php && php -l src/ApplicationBoundary.php && php -l public/index.php && php -l bootstrap.php && php -l tests/run.php && php -l tests/negotiation.php && php -l tests/composer.php && php -l tests/agent_scenarios.php && php -l tests/lifecycle_worker.php && php -l tests/application_boundary.php && php -l tests/http_boundary.php && php -l tests/ci_http_server.php && php -l tests/review_checks.php && php -l tests/review4/bridge_fixture.php && php -l tests/review4/check_upgrade.php && php -l tests/review4/check_atomic.php && php -l tests/review5_compatibility.php && php -l tests/ranking_persistence.php
       - name: Validate durable disclosure grant persistence and projection
         run: php -l src/DisclosurePersistence.php && php -l tests/disclosure_persistence.php && php tests/disclosure_persistence.php
       - name: Validate durable profile-to-draft lifecycle across restarts
         run: php -l tests/lifecycle_persistence.php && php tests/lifecycle_persistence.php
+      - name: Validate durable RankingProfile and RankingRun lifecycle
+        run: php tests/ranking_persistence.php
       - name: Run acceptance tests
         env:
           PPAM_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
