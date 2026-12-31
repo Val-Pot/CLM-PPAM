@@ -581,23 +581,28 @@ SQL);
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
         error_log('PPAM_NEGOTIATION_START: ranking load');
         $rankingRun = $this->lifecycle->loadRankingRun($rankingRunId);
-        error_log('PPAM_NEGOTIATION_START: ranking loaded');
+        error_log('PPAM_NEGOTIATION_START: ranking loaded; candidates=' . count($rankingRun->candidates));
         $rankedCandidate = null;
         foreach ($rankingRun->candidates as $candidate) {
+            error_log('PPAM_NEGOTIATION_START: inspect candidate');
             if ($candidate->matchingRunId === $matchingRunId) {
                 if ($rankedCandidate !== null) throw new DomainException('RANKING_CANDIDATE_AMBIGUOUS');
                 $rankedCandidate = $candidate;
             }
         }
+        error_log('PPAM_NEGOTIATION_START: candidate lookup complete; found=' . ($rankedCandidate === null ? 'no' : 'yes'));
         if ($rankedCandidate === null || $rankedCandidate->status !== RankingStatus::RANKED
             || $rankedCandidate->eligibility !== Eligibility::ELIGIBLE) {
             throw new DomainException('RANKING_CANDIDATE_NOT_SELECTABLE');
         }
+        error_log('PPAM_NEGOTIATION_START: candidate selectable');
         $matching = $this->lifecycle->loadMatchingRun($matchingRunId);
+        error_log('PPAM_NEGOTIATION_START: matching loaded');
         if ($rankedCandidate->participantId !== ($matching->inputRefs['participantId'] ?? null)
             || !hash_equals($rankedCandidate->matchingInputSnapshotHash, $matching->inputSnapshotHash)) {
             throw new DomainException('RANKING_CANDIDATE_PROVENANCE_MISMATCH');
         }
+        error_log('PPAM_NEGOTIATION_START: provenance verified');
         $role = $this->lifecycle->loadRoleAssignment((string) ($matching->inputRefs['roleAssignmentId'] ?? ''));
         $requirementsRef = $matching->inputRefs['requirementProfile'] ?? [];
         $requirements = $this->lifecycle->loadRequirementProfile(
