@@ -570,11 +570,17 @@ SQL);
         // a duplicate domain snapshot while holding the SQLite write lock.
 
 
+        error_log('PPAM_VERIFY: matching prepare start');
         $matchingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_matching_runs WHERE run_id=?');
+        error_log('PPAM_VERIFY: matching prepare done');
         $matchingQuery->execute([$matching->runId]);
+        error_log('PPAM_VERIFY: matching execute done');
         $matchingHash = $matchingQuery->fetchColumn();
         $matchingQuery->closeCursor();
-        if (!is_string($matchingHash) || !hash_equals($matchingHash, hash('sha256', LifecycleJsonCodec::encode($matching)))) {
+        error_log('PPAM_VERIFY: matching fetch done');
+        $matchingContentHash = hash('sha256', LifecycleJsonCodec::encode($matching));
+        error_log('PPAM_VERIFY: matching encode done');
+        if (!is_string($matchingHash) || !hash_equals($matchingHash, $matchingContentHash)) {
             throw new DomainException('Negotiation MatchingRun must be loaded from the PPAM-owned store.');
         }
 
