@@ -252,6 +252,17 @@ $directRanking = $app->rankMatchingRuns($projectIdentity['issuer'], $projectIden
     'matchingRunIds' => [$matching['runId']], 'rankingProfile' => $directRankingProfile,
 ], 'direct-ranking-001');
 
+$unrankedMatching = $app->createMatchingRun($projectIdentity['issuer'], $projectIdentity['subject'], [
+    'roleAssignmentId' => $role2->roleAssignmentId,
+    'requirementProfileId' => $requirements->profileId,
+    'requirementProfileVersion' => 1,
+    'evaluationInstant' => $evaluationInstant,
+], 'unranked-candidate-matching');
+appThrows(fn() => $app->startNegotiation($projectIdentity['issuer'], $projectIdentity['subject'], [
+    'rankingRunId' => $directRanking['runId'],
+    'matchingRunId' => $unrankedMatching['runId'],
+], 'unranked-candidate-start'), 'RANKING_CANDIDATE_NOT_SELECTABLE');
+
 $started = $app->startNegotiation(
     $projectIdentity['issuer'], $projectIdentity['subject'],
     ['rankingRunId' => $directRanking['runId'], 'matchingRunId' => $matching['runId']], 'start-negotiation-1',
