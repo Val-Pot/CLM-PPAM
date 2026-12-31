@@ -89,6 +89,7 @@ All operations use POST so that filters and command DTOs have one bounded, valid
 | `POST /disclosure/resolve` | Query | Resolve current PPAM-owned grant revisions and return only the authorized property projection |
 | `POST /matching/run` | Command | Create a trusted MatchingRun from server-resolved inputs |
 | `POST /matching/get` | Query | Read a bounded MatchingResult |
+| `POST /ranking/get` | Query | Read a persisted RankingRun; project-principal only |
 | `POST /ranking/run` | Command | Rank a validated candidate batch |
 | `POST /ranking/get` | Query | Read a bounded RankingRun |
 | `POST /negotiations/start` | Command | Start a session using server-resolved, pinned snapshots |
@@ -156,13 +157,12 @@ The Python adapter maps these bounded responses to safe MCP tool errors. Interna
 
 The PPAM service owns PPAM persistence. It does not read or write CLM tables.
 
-The P6 SQLite lifecycle pilot now persists immutable profile snapshots, requirement versions, role assignments, MatchingRuns, negotiation session contexts, append-only negotiation events, and immutable draft JSON artifacts in addition to disclosure grant revisions/revocations. The explicit JSON codec reconstructs typed domain objects; it does not use PHP object serialization.
+The P6 SQLite lifecycle pilot now persists immutable profile snapshots, requirement versions, role assignments, MatchingRuns, RankingProfiles, RankingRuns, negotiation session contexts, append-only negotiation events, and immutable draft JSON artifacts in addition to disclosure grant revisions/revocations. The explicit JSON codec reconstructs typed domain objects; it does not use PHP object serialization. `POST /ranking/get` reads a persisted RankingRun and is restricted to an active PPAM project-principal membership; participant identities cannot read the full cross-candidate ranking.
 
 `SqliteLifecycleRepository::startAndPersistSession()` wraps the mandatory disclosure guard and session insertion in `BEGIN IMMEDIATE`. For that guarantee, the `SqliteDisclosureGrantRepository` injected into `SqliteNegotiationDisclosureGuard` and the lifecycle repository must share the same PDO connection. Negotiation commands are persisted with expected-revision compare-and-swap; event idempotency keys are unique per session. The acceptance test drives profile → matching → negotiation → draft in four independent PHP CLI processes against the same SQLite file.
 
 This is a working SQLite pilot persistence path, not yet the production HTTP application boundary. Before production use, PPAM still requires:
 
-- durable ranking snapshots and ranking-run orchestration; the current lifecycle pilot persists MatchingRuns but does not yet persist RankingRuns;
 - provider-backed identity mapping and PPAM authorization records;
 - a production /disclosure/resolve route that derives actor, role assignment, and timestamps from trusted PPAM state and invokes the disclosure resolver;
 - production application-service routing and operation-specific DTOs;
