@@ -519,14 +519,18 @@ SQL);
         }
 
         $createdAt = $results[array_key_first($results)]->createdAt;
+        error_log('PPAM_HTTP_RANK: save profile');
         $this->lifecycle->saveRankingProfile($profile);
+        error_log('PPAM_HTTP_RANK: profile saved');
         $candidateRunIds = [];
         foreach ($results as $participantId => $matching) {
             $candidateRunIds[$participantId] = $matching->runId;
         }
+        error_log('PPAM_HTTP_RANK: durable rank');
         $ranked = $this->lifecycle->rankAndPersist(
             new RankingEngine(), $runId, $createdAt, $profile->profileId, $profile->version, $candidateRunIds,
         );
+        error_log('PPAM_HTTP_RANK: durable ranked');
         $result = $ranked->jsonSerialize();
         $insert = $this->pdo->prepare(
             'INSERT INTO ppam_ranking_runs (run_id, issuer, subject, idempotency_key, input_hash, result_json, created_at) VALUES (:run_id, :issuer, :subject, :key, :input_hash, :result_json, :created_at)'
@@ -574,7 +578,9 @@ SQL);
         $rankingRunId = self::requiredString($payload, 'rankingRunId');
         $matchingRunId = self::requiredString($payload, 'matchingRunId');
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
+        error_log('PPAM_NEGOTIATION_START: ranking load');
         $rankingRun = $this->lifecycle->loadRankingRun($rankingRunId);
+        error_log('PPAM_NEGOTIATION_START: ranking loaded');
         $rankedCandidate = null;
         foreach ($rankingRun->candidates as $candidate) {
             if ($candidate->matchingRunId === $matchingRunId) {
