@@ -1022,7 +1022,14 @@ final class RankingEngine
         ksort($hashCandidates);
         error_log('PPAM_RANK_ENGINE: sorting done');
         $hashPayload = [
-            'rankingProfile' => ['id' => $profile->profileId, 'version' => $profile->version, 'requirementProfileId' => $profile->requirementProfileId, 'requirementProfileVersion' => $profile->requirementProfileVersion, 'minimumCoverageBasisPoints' => $profile->minimumCoverageBasisPoints, 'rules' => $rules],
+            'rankingProfile' => ['id' => $profile->profileId, 'version' => $profile->version, 'requirementProfileId' => $profile->requirementProfileId, 'requirementProfileVersion' => $profile->requirementProfileVersion, 'minimumCoverageBasisPoints' => $profile->minimumCoverageBasisPoints, 'rules' => array_map(static fn(PropertyScoreRule $rule): array => [
+                'propertyId' => $rule->propertyId,
+                'weight' => $rule->weight,
+                'matchScoreBasisPoints' => $rule->matchScoreBasisPoints,
+                'mismatchScoreBasisPoints' => $rule->mismatchScoreBasisPoints,
+                'missingTreatment' => $rule->missingTreatment->value,
+                'missingScoreBasisPoints' => $rule->missingScoreBasisPoints,
+            ], $rules)],
             'candidateMatchingResults' => $hashCandidates,
         ];
         error_log('PPAM_RANK_ENGINE: hash start');
