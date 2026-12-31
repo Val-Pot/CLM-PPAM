@@ -126,6 +126,7 @@ function ci_summary(NegotiationSession $session): array
             'activeProposerPrincipalId' => $state->activeProposerPrincipalId,
             'activeProposalSequence' => $state->activeProposalSequence,
             'agreedProposalRevision' => $state->agreedProposalRevision,
+            'agreedValue' => $state->agreedValue,
         ];
     }
     ksort($properties);
@@ -269,6 +270,24 @@ try {
                     ci_engine_key($actor, 'negotiations.propose', (string) $idempotencyKey));
                 $_SESSION['negotiation'] = $next;
                 return ci_summary($next);
+            });
+        })(),
+        '/internal/v1/negotiations/counterpropose' => (function () use ($body, $actor, $engine, $idempotencyKey): array {
+            error_log('PPAM_CI_COUNTERPROPOSE: route entered');
+            $p = ci_payload($body, ['propertyId', 'value', 'expectedPropertyRevision']);
+            error_log('PPAM_CI_COUNTERPROPOSE: payload validated');
+            return ci_idempotent($actor, 'negotiations.counterpropose', (string) $idempotencyKey, $p, function () use ($p, $actor, $engine, $idempotencyKey): array {
+                error_log('PPAM_CI_COUNTERPROPOSE: idempotent callback entered');
+                $session = ci_session();
+                error_log('PPAM_CI_COUNTERPROPOSE: session loaded');
+                $next = $engine->counterPropose($session, (string) ($p['propertyId'] ?? ''), $p['value'] ?? null,
+                    $actor['actorId'], $actor['principalId'], (int) ($p['expectedPropertyRevision'] ?? -1),
+                    ci_engine_key($actor, 'negotiations.counterpropose', (string) $idempotencyKey));
+                error_log('PPAM_CI_COUNTERPROPOSE: domain command completed');
+                $_SESSION['negotiation'] = $next;
+                $summary = ci_summary($next);
+                error_log('PPAM_CI_COUNTERPROPOSE: summary completed');
+                return $summary;
             });
         })(),
         '/internal/v1/negotiations/accept' => (function () use ($body, $actor, $engine, $idempotencyKey): array {

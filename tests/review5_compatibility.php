@@ -57,6 +57,14 @@ function review5LegacyRequirement(string $bound): RequirementProfile
     return LifecycleJsonCodec::requirementProfile(json_encode($data, JSON_THROW_ON_ERROR));
 }
 
+foreach ([' 10', '10 ', '1e0001'] as $legacyBound) {
+    $profile = review5LegacyRequirement($legacyBound);
+    review5Assert(
+        PPAM\DecimalExact::compare(30, $profile->properties[0]->constraint['min']) > 0,
+        'Historical whitespace/exponent decimal bound was not readable: ' . $legacyBound,
+    );
+}
+
 foreach (['+10', '010', '.5', '10.'] as $legacyBound) {
     $profile = review5LegacyRequirement($legacyBound);
     review5Assert(
