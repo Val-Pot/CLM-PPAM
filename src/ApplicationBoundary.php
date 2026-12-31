@@ -519,14 +519,18 @@ SQL);
         }
 
         $createdAt = $results[array_key_first($results)]->createdAt;
+        error_log('PPAM_RANKING: profile persistence starting');
         $this->lifecycle->saveRankingProfile($profile);
+        error_log('PPAM_RANKING: profile persistence complete');
         $candidateRunIds = [];
         foreach ($results as $participantId => $matching) {
             $candidateRunIds[$participantId] = $matching->runId;
         }
+        error_log('PPAM_RANKING: durable rank starting');
         $ranked = $this->lifecycle->rankAndPersist(
             new RankingEngine(), $runId, $createdAt, $profile->profileId, $profile->version, $candidateRunIds,
         );
+        error_log('PPAM_RANKING: durable rank complete');
         $result = $ranked->jsonSerialize();
         $insert = $this->pdo->prepare(
             'INSERT INTO ppam_ranking_runs (run_id, issuer, subject, idempotency_key, input_hash, result_json, created_at) VALUES (:run_id, :issuer, :subject, :key, :input_hash, :result_json, :created_at)'
