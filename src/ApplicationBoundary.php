@@ -604,14 +604,19 @@ SQL);
         }
         error_log('PPAM_NEGOTIATION_START: provenance verified');
         $role = $this->lifecycle->loadRoleAssignment((string) ($matching->inputRefs['roleAssignmentId'] ?? ''));
+        error_log('PPAM_NEGOTIATION_START: role loaded');
         $requirementsRef = $matching->inputRefs['requirementProfile'] ?? [];
         $requirements = $this->lifecycle->loadRequirementProfile(
             (string) ($requirementsRef['id'] ?? ''),
             (int) ($requirementsRef['version'] ?? 0),
         );
+        error_log('PPAM_NEGOTIATION_START: requirements loaded');
         $membership = $this->assertProjectPrincipal($issuer, $subject, $role);
+        error_log('PPAM_NEGOTIATION_START: principal verified');
         if ($replay = $this->idempotentReplay($issuer, $subject, 'negotiations.start', $idempotencyKey, $payload)) return $replay;
+        error_log('PPAM_NEGOTIATION_START: replay checked');
         $sessionId = 'negotiation-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
+        error_log('PPAM_NEGOTIATION_START: session id derived');
 
         try {
             $existing = $this->lifecycle->loadNegotiationSession($sessionId);
@@ -619,6 +624,7 @@ SQL);
                 || $existing->projectPrincipalId !== $membership->principalId) {
                 throw new DomainException('IDEMPOTENCY_CONFLICT');
             }
+            error_log('PPAM_NEGOTIATION_START: existing session found');
             return $this->rememberIdempotentResponse(
                 $issuer, $subject, 'negotiations.start', $idempotencyKey, $payload,
                 $this->sessionSummary($this->sessionAtEvent($existing, 0)),
@@ -627,6 +633,7 @@ SQL);
             if ($e->getMessage() !== 'Negotiation session not found.') throw $e;
         }
 
+        error_log('PPAM_NEGOTIATION_START: creating new session');
         return $this->lifecycle->startAndPersistSessionAndThen(
             $this->negotiation, $sessionId, $membership->principalId, $role, $requirements, $matching,
             fn(): ?array => $this->idempotentReplay($issuer, $subject, 'negotiations.start', $idempotencyKey, $payload),
