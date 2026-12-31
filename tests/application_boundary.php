@@ -406,7 +406,7 @@ try {
     }
     appAssert($ready, 'Signed PPAM application HTTP process did not become ready.');
 
-    $httpCall = static function (string $route, array $payload, string $key, array $identity) use ($port, $httpToken, $httpSecret, $httpLogPath, $server): array {
+    $httpCall = static function (string $route, array $payload, string $key, array $identity) use ($port, $httpToken, $httpSecret, $httpLogPath, &$server): array {
         $requestId = sprintf('%s-%s-%s-%s-%s',
             bin2hex(random_bytes(4)), bin2hex(random_bytes(2)),
             bin2hex(random_bytes(2)), bin2hex(random_bytes(2)), bin2hex(random_bytes(6)));
@@ -529,6 +529,35 @@ try {
 
     $httpProposalPayload = ['sessionId' => $httpSessionId, 'propertyId' => 'p-rate', 'value' => 30, 'expectedPropertyRevision' => 0];
     $httpProposalResponse = $httpCall('negotiations/propose', $httpProposalPayload, 'http-propose-rate-001', $candidateIdentity);
+    // Restart the actual public HTTP process after a committed command. The
+    // following read and all later transitions must be reconstructed from SQLite.
+    proc_terminate($server);
+    proc_close($server);
+    $server = proc_open([
+        '/usr/bin/env',
+        'PPAM_DB_PATH=' . $httpDbPath,
+        'PPAM_SERVICE_TOKEN=' . $httpToken,
+        'PPAM_IDENTITY_HMAC_SECRET=' . $httpSecret,
+        PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t',
+        __DIR__ . '/../public', __DIR__ . '/../public/index.php',
+    ], [
+        0 => ['pipe', 'r'],
+        1 => ['file', '/dev/null', 'a'],
+        2 => ['file', $httpLogPath, 'a'],
+    ], $restartPipes, __DIR__ . '/..');
+    if (!is_resource($server)) throw new RuntimeException('Could not restart private PPAM HTTP process.');
+    fclose($restartPipes[0]);
+    $restarted = false;
+    for ($attempt = 0; $attempt < 60; $attempt++) {
+        $probe = @fsockopen('127.0.0.1', $port, $probeErrno, $probeError, 0.1);
+        if (is_resource($probe)) {
+            fclose($probe);
+            $restarted = true;
+            break;
+        }
+        usleep(50000);
+    }
+    appAssert($restarted, 'PPAM HTTP process did not restart against the existing SQLite database.');
     $httpProposalRead = $httpCall('negotiations/get', ['sessionId' => $httpSessionId], '', $projectIdentity);
     appAssert(($httpProposalRead['properties']['p-rate']['activeValue'] ?? null) === 30
         && ($httpProposalRead['properties']['p-rate']['activeProposerPrincipalId'] ?? null) === $role->participantId
