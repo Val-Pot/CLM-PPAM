@@ -559,7 +559,9 @@ SQL);
         // Rehydrate the authoritative MatchingRun from immutable storage and
         // use that object for session creation. Avoid re-encoding a caller
         // object in the HTTP worker.
+        error_log('PPAM_VERIFY: load stored matching start');
         $storedMatching = $this->loadMatchingRun($matching->runId);
+        error_log('PPAM_VERIFY: load stored matching done');
         if (!hash_equals($storedMatching->inputSnapshotHash, $matching->inputSnapshotHash)) {
             throw new DomainException('Negotiation MatchingRun must be loaded from the PPAM-owned store.');
         }
@@ -616,10 +618,16 @@ SQL);
         ): mixed {
             $replay = $beforePersist();
             if ($replay !== null) return $replay;
+            error_log('PPAM_SESSION_TRACE: verify start');
             $storedMatching = $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
+            error_log('PPAM_SESSION_TRACE: verify done');
             $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $storedMatching, $authorityGrants, null, $rankingRunId);
+            error_log('PPAM_SESSION_TRACE: engine done');
             $this->insertSession($session);
-            return $afterPersist($session);
+            error_log('PPAM_SESSION_TRACE: insert done');
+            $response = $afterPersist($session);
+            error_log('PPAM_SESSION_TRACE: after-persist done');
+            return $response;
         });
     }
 
