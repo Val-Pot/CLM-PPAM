@@ -456,11 +456,8 @@ final class AgreementDraftComposer
         $sortIssues($unresolved); $sortIssues($errors); $sortIssues($warnings);
 
         $status = $unresolved === [] && $errors === [] ? AgreementDraftStatus::COMPLETE : AgreementDraftStatus::INCOMPLETE;
-        error_log('PPAM_DRAFT_TRACE: status computed');
         $inclusionHash = $inclusionSnapshot->hash();
-        error_log('PPAM_DRAFT_TRACE: inclusion hash computed');
         $rulesHash = $rules->hash();
-        error_log('PPAM_DRAFT_TRACE: rules hash computed');
         $eventProjection = array_map(static fn(NegotiationEvent $event): array => [
             'sequence' => $event->sequence,
             'eventId' => $event->eventId,
@@ -549,12 +546,10 @@ final class AgreementDraftComposer
             'validationErrors' => $issueProjection($errors),
             'warnings' => $issueProjection($warnings),
         ];
-        error_log('PPAM_DRAFT_TRACE: content hash start');
         $contentHash = hash('sha256', json_encode(
             $contentPayload,
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
         ));
-        error_log('PPAM_DRAFT_TRACE: content hash done');
 
         return new AgreementDraftResult(
             $draftId, $draftVersion, $status, $session->sessionId, $session->matchingRunId,
