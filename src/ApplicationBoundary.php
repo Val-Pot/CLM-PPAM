@@ -188,7 +188,7 @@ SQL);
 
     private function rememberIdempotentResponse(string $issuer, string $subject, string $operation, string $key, array $payload, array $response): array
     {
-        $inputHash = CanonicalJson::hash($payload);
+        $inputHash = self::idempotencyPayloadHash($payload);
         $json = json_encode($response, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
         $q = $this->pdo->prepare('INSERT OR IGNORE INTO ppam_application_idempotency(issuer,subject,operation,idempotency_key,input_hash,response_json,created_at) VALUES(?,?,?,?,?,?,?)');
         $q->execute([$issuer, $subject, $operation, $key, $inputHash, $json, $this->now()]);
@@ -344,7 +344,7 @@ SQL);
         $evaluationInstant = self::requiredString($payload, 'evaluationInstant');
         self::assertEvaluationInstant($evaluationInstant);
 
-        $inputHash = CanonicalJson::hash($payload);
+        $inputHash = self::idempotencyPayloadHash($payload);
         $batchId = 'matching-batch-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 28);
         $lookup = $this->pdo->prepare(
             'SELECT input_hash, status, created_at, result_json FROM ppam_matching_batches WHERE issuer = :issuer AND subject = :subject AND idempotency_key = :key'
@@ -468,7 +468,7 @@ SQL);
         // Resolve an existing idempotency key before loading candidate snapshots
         // or invoking the ranking engine. A retry must be a read-only replay;
         // a conflicting reuse must fail without repeating domain computation.
-        $inputHash = CanonicalJson::hash($payload);
+        $inputHash = self::idempotencyPayloadHash($payload);
         $lookup = $this->pdo->prepare(
             'SELECT input_hash, result_json FROM ppam_ranking_runs WHERE issuer = :issuer AND subject = :subject AND idempotency_key = :key'
         );
