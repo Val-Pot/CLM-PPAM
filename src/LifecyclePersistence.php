@@ -468,7 +468,12 @@ SQL);
             }
             error_log('PPAM_RANK_STORE: engine start');
             try {
+                try {
                 $result = $engine->rankPilot($runId, $createdAt, $profile, $candidateResults);
+            } catch (Throwable $error) {
+                error_log('PPAM_RANK_STORE: engine failed: ' . get_class($error) . ': ' . $error->getMessage());
+                throw $error;
+            }
             } catch (Throwable $error) {
                 error_log('PPAM_RANK_STORE: engine failed: ' . get_class($error) . ': ' . $error->getMessage());
                 throw $error;
