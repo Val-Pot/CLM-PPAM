@@ -363,6 +363,7 @@ final class NegotiationEngine
         if (!is_string($pinnedHash) || preg_match('/^[a-f0-9]{64}$/D', $pinnedHash) !== 1) {
             throw new DomainException('MatchingRun requirement profile content hash is invalid.');
         }
+        $expectedHash = $pinnedHash;
         if ($verifiedRequirementProfileHash !== null) {
             // ApplicationBoundary loaded this MatchingRun from immutable PPAM
             // storage and LifecyclePersistence verified its row hash. Use its
