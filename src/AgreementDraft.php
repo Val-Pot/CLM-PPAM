@@ -15,6 +15,30 @@ enum AgreementDraftStatus: string
     case INCOMPLETE = 'INCOMPLETE';
 }
 
+final class DraftCanonicalHash
+{
+    public static function hash(mixed $value): string
+    {
+        return hash('sha256', json_encode(
+            self::normalize($value),
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        ));
+    }
+
+    private static function normalize(mixed $value): mixed
+    {
+        if ($value instanceof \\BackedEnum) return $value->value;
+        if (is_object($value)) {
+            $value = $value instanceof \\JsonSerializable ? $value->jsonSerialize() : get_object_vars($value);
+        }
+        if (!is_array($value)) return $value;
+        if (array_is_list($value)) return array_map(self::normalize(...), $value);
+        ksort($value);
+        foreach ($value as $key => $item) $value[$key] = self::normalize($item);
+        return $value;
+    }
+}
+
 final readonly class DraftInclusionDecision
 {
     public function __construct(
@@ -71,7 +95,7 @@ final readonly class DraftInclusionSnapshot
     {
         $decisions = $this->decisions;
         usort($decisions, static fn(DraftInclusionDecision $a, DraftInclusionDecision $b): int => $a->propertyId <=> $b->propertyId);
-        return CanonicalJson::hash(['snapshotId' => $this->snapshotId, 'sessionId' => $this->sessionId, 'revision' => $this->revision, 'decisions' => $decisions]);
+        return DraftCanonicalHash::hash(['snapshotId' => $this->snapshotId, 'sessionId' => $this->sessionId, 'revision' => $this->revision, 'decisions' => $decisions]);
     }
 
     public function decisionFor(string $propertyId): ?DraftInclusionDecision
@@ -90,7 +114,7 @@ final readonly class CompositionRuleSet
 
     public function hash(): string
     {
-        return CanonicalJson::hash(['ruleSetId' => $this->ruleSetId, 'version' => $this->version, 'contractual' => 'REQUIRED_INCLUDE', 'mandatory' => 'QUALIFICATION_ONLY', 'other' => 'EXPLICIT_INCLUDE_ONLY']);
+        return DraftCanonicalHash::hash(['ruleSetId' => $this->ruleSetId, 'version' => $this->version, 'contractual' => 'REQUIRED_INCLUDE', 'mandatory' => 'QUALIFICATION_ONLY', 'other' => 'EXPLICIT_INCLUDE_ONLY']);
     }
 }
 
@@ -346,7 +370,7 @@ final class AgreementDraftComposer
                 }
                 $sameValue = $definition->valueType === 'DECIMAL'
                     ? DecimalExact::equals($result->resolvedValue, $state->agreedValue)
-                    : hash_equals(CanonicalJson::hash($result->resolvedValue), CanonicalJson::hash($state->agreedValue));
+                    : hash_equals(DraftCanonicalHash::hash($result->resolvedValue), DraftCanonicalHash::hash($state->agreedValue));
                 $sameAsDisclosedValue = is_array($source) && isset($source['assignmentId'])
                     && $result->resolvedValue !== null && $sameValue;
                 if ($requirement->evidenceRequired
@@ -360,7 +384,7 @@ final class AgreementDraftComposer
                 $terms[] = new AgreementDraftTerm(
                     $propertyId, $definition->code, $definition->version, $state->agreedValue,
                     CanonicalJson::encode($state->agreedValue), RequirementLevel::CONTRACTUAL,
-                    $state->agreedProposalRevision, CanonicalJson::hash($state->agreedValue),
+                    $state->agreedProposalRevision, DraftCanonicalHash::hash($state->agreedValue),
                     $agreement['proposal']->sequence, $agreement['proposal']->eventId,
                     $agreement['acceptance']->sequence, $agreement['acceptance']->eventId,
                     $agreement['proposal']->principalId, $agreement['acceptance']->principalId,
@@ -449,7 +473,7 @@ final class AgreementDraftComposer
             'validationErrors' => $errors,
             'warnings' => $warnings,
         ];
-        $contentHash = CanonicalJson::hash($contentPayload);
+        $contentHash = DraftCanonicalHash::hash($contentPayload);
 
         return new AgreementDraftResult(
             $draftId, $draftVersion, $status, $session->sessionId, $session->matchingRunId,
@@ -491,8 +515,8 @@ final class AgreementDraftComposer
             }
         }
         if ($proposal === null || $acceptance === null || $proposal->principalId === $acceptance->principalId
-            || !hash_equals((string) $proposal->valueHash, CanonicalJson::hash($value))
-            || !hash_equals((string) $acceptance->valueHash, CanonicalJson::hash($value))) return null;
+            || !hash_equals((string) $proposal->valueHash, DraftCanonicalHash::hash($value))
+            || !hash_equals((string) $acceptance->valueHash, DraftCanonicalHash::hash($value))) return null;
         return ['proposal' => $proposal, 'acceptance' => $acceptance];
     }
 
