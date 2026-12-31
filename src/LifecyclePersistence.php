@@ -443,13 +443,16 @@ SQL);
         int $rankingProfileVersion,
         array $candidateRunIds,
     ): RankingRunResult {
+        error_log('PPAM_RANKING_STORE: transaction entering');
         return $this->transaction(function () use (
             $engine, $runId, $createdAt, $rankingProfileId, $rankingProfileVersion, $candidateRunIds,
         ): RankingRunResult {
+            error_log('PPAM_RANKING_STORE: transaction acquired');
             if ($runId === '' || $candidateRunIds === []) {
                 throw new DomainException('Ranking run identity and persisted candidate mapping are required.');
             }
             $profile = $this->loadRankingProfile($rankingProfileId, $rankingProfileVersion);
+            error_log('PPAM_RANKING_STORE: profile loaded');
             $candidateResults = [];
             foreach ($candidateRunIds as $participantKey => $matchingRunId) {
                 $participantId = is_int($participantKey) ? (string) $participantKey : $participantKey;
@@ -457,12 +460,15 @@ SQL);
                     throw new DomainException('Ranking candidate mapping must contain non-empty participant and MatchingRun IDs.');
                 }
                 $matching = $this->loadMatchingRun($matchingRunId);
+                error_log('PPAM_RANKING_STORE: matching loaded ' . $matchingRunId);
                 if (($matching->inputRefs['participantId'] ?? null) !== $participantId) {
                     throw new DomainException('Persisted MatchingRun participant does not match the trusted ranking candidate mapping.');
                 }
                 $candidateResults[$participantId] = $matching;
             }
+            error_log('PPAM_RANKING_STORE: engine starting');
             $result = $engine->rankPilot($runId, $createdAt, $profile, $candidateResults);
+            error_log('PPAM_RANKING_STORE: engine complete');
             $json = LifecycleJsonCodec::encode($result);
             $hash = hash('sha256', $json);
             $existingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_persisted_ranking_runs WHERE run_id=?');
@@ -472,8 +478,10 @@ SQL);
                 if (!hash_equals($existing, $hash)) throw new DomainException('RankingRun ID already exists with different immutable content.');
                 return LifecycleJsonCodec::rankingRun($json);
             }
+            error_log('PPAM_RANKING_STORE: insert starting');
             $this->pdo->prepare('INSERT INTO ppam_persisted_ranking_runs(run_id,ranking_profile_id,ranking_profile_version,payload_json,content_hash) VALUES(?,?,?,?,?)')
                 ->execute([$runId, $rankingProfileId, $rankingProfileVersion, $json, $hash]);
+            error_log('PPAM_RANKING_STORE: insert complete');
             return $result;
         });
     }
