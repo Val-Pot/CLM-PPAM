@@ -202,7 +202,7 @@ CREATE TABLE IF NOT EXISTS ppam_ranking_profiles (
     content_hash TEXT NOT NULL,
     PRIMARY KEY(profile_id, version)
 );
-CREATE TABLE IF NOT EXISTS ppam_ranking_runs (
+CREATE TABLE IF NOT EXISTS ppam_persisted_ranking_runs (
     run_id TEXT PRIMARY KEY,
     ranking_profile_id TEXT NOT NULL,
     ranking_profile_version INTEGER NOT NULL,
@@ -258,7 +258,7 @@ BEGIN SELECT RAISE(ABORT, 'session head must advance to the exact append-only ev
 SQL);
         foreach ([
             'ppam_profile_snapshots', 'ppam_requirement_profiles', 'ppam_role_assignments',
-            'ppam_matching_runs', 'ppam_ranking_profiles', 'ppam_ranking_runs', 'ppam_negotiation_sessions', 'ppam_negotiation_events',
+            'ppam_matching_runs', 'ppam_ranking_profiles', 'ppam_persisted_ranking_runs', 'ppam_negotiation_sessions', 'ppam_negotiation_events',
             'ppam_agreement_drafts',
         ] as $table) {
             $this->pdo->exec("CREATE TRIGGER IF NOT EXISTS {$table}_no_update BEFORE UPDATE ON {$table} BEGIN SELECT RAISE(ABORT, 'PPAM lifecycle history is immutable'); END");
@@ -465,14 +465,14 @@ SQL);
             $result = $engine->rankPilot($runId, $createdAt, $profile, $candidateResults);
             $json = LifecycleJsonCodec::encode($result);
             $hash = hash('sha256', $json);
-            $existingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_ranking_runs WHERE run_id=?');
+            $existingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_persisted_ranking_runs WHERE run_id=?');
             $existingQuery->execute([$runId]);
             $existing = $existingQuery->fetchColumn();
             if (is_string($existing)) {
                 if (!hash_equals($existing, $hash)) throw new DomainException('RankingRun ID already exists with different immutable content.');
                 return LifecycleJsonCodec::rankingRun($json);
             }
-            $this->pdo->prepare('INSERT INTO ppam_ranking_runs(run_id,ranking_profile_id,ranking_profile_version,payload_json,content_hash) VALUES(?,?,?,?,?)')
+            $this->pdo->prepare('INSERT INTO ppam_persisted_ranking_runs(run_id,ranking_profile_id,ranking_profile_version,payload_json,content_hash) VALUES(?,?,?,?,?)')
                 ->execute([$runId, $rankingProfileId, $rankingProfileVersion, $json, $hash]);
             return $result;
         });
@@ -480,7 +480,7 @@ SQL);
 
     public function loadRankingRun(string $runId): RankingRunResult
     {
-        $q = $this->pdo->prepare('SELECT payload_json,content_hash FROM ppam_ranking_runs WHERE run_id=?');
+        $q = $this->pdo->prepare('SELECT payload_json,content_hash FROM ppam_persisted_ranking_runs WHERE run_id=?');
         $q->execute([$runId]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         if (!is_array($row) || !is_string($row['payload_json'] ?? null)
