@@ -532,27 +532,19 @@ SQL);
                 $event->commandHash, LifecycleJsonCodec::encode($event)]);
     }
 
-    private function assertStoredIdentityAndInputs(RoleAssignment $role, RequirementProfile $requirements, MatchingResult $matching): void
+    private function assertStoredIdentityAndInputs(RoleAssignment $role, RequirementProfile $requirements, MatchingResult $matching): MatchingResult
     {
-        error_log('PPAM_VERIFY: role prepare start');
         $roleQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_role_assignments WHERE role_assignment_id=?');
-        error_log('PPAM_VERIFY: role prepare done');
         $roleQuery->execute([$role->roleAssignmentId]);
-        error_log('PPAM_VERIFY: role execute done');
         $roleHash = $roleQuery->fetchColumn();
         $roleQuery->closeCursor();
-        error_log('PPAM_VERIFY: role fetch done');
-        $roleContentHash = hash('sha256', LifecycleJsonCodec::encode($role));
-        error_log('PPAM_VERIFY: role encode done');
-        if (!is_string($roleHash) || !hash_equals($roleHash, $roleContentHash)) {
+        if (!is_string($roleHash) || !hash_equals($roleHash, hash('sha256', LifecycleJsonCodec::encode($role)))) {
             throw new DomainException('Negotiation role assignment must be loaded from the PPAM-owned store.');
         }
 
-        error_log('PPAM_VERIFY: role done');
-        // Verify the immutable bytes first, then compare normalized domain values.
-        // Older PPAM versions preserved caller order in SET arrays; the current
-        // canonical codec sorts those arrays. Re-hashing the decoded object alone
-        // would incorrectly reject a valid pre-upgrade row.
+        // Verify immutable requirement bytes without rehydrating the profile
+        // inside the write transaction. The MatchingRun pins its canonical
+        // profile hash and NegotiationEngine checks the supplied snapshot.
         $requirementQuery = $this->pdo->prepare('SELECT payload_json,content_hash FROM ppam_requirement_profiles WHERE profile_id=? AND version=?');
         $requirementQuery->execute([$requirements->profileId, $requirements->version]);
         $requirementRow = $requirementQuery->fetch(PDO::FETCH_ASSOC);
@@ -563,31 +555,17 @@ SQL);
             || !hash_equals((string) $requirementRow['content_hash'], hash('sha256', (string) $requirementRow['payload_json']))) {
             throw new DomainException('Negotiation requirements must be loaded from the PPAM-owned store.');
         }
-        error_log('PPAM_VERIFY: requirement row done');
-        // The boundary has already loaded this immutable row. The persisted
-        // MatchingRun pins its requirement-profile hash, and startSession()
-        // verifies the supplied snapshot against that pin. Avoid constructing
-        // a duplicate domain snapshot while holding the SQLite write lock.
 
-
-        error_log('PPAM_VERIFY: matching prepare start');
-        $matchingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_matching_runs WHERE run_id=?');
-        error_log('PPAM_VERIFY: matching prepare done');
-        $matchingQuery->execute([$matching->runId]);
-        error_log('PPAM_VERIFY: matching execute done');
-        $matchingHash = $matchingQuery->fetchColumn();
-        $matchingQuery->closeCursor();
-        error_log('PPAM_VERIFY: matching fetch done');
-        $matchingContentHash = hash('sha256', LifecycleJsonCodec::encode($matching));
-        error_log('PPAM_VERIFY: matching encode done');
-        if (!is_string($matchingHash) || !hash_equals($matchingHash, $matchingContentHash)) {
+        // Rehydrate the authoritative MatchingRun from immutable storage and
+        // use that object for session creation. Avoid re-encoding a caller
+        // object in the HTTP worker.
+        $storedMatching = $this->loadMatchingRun($matching->runId);
+        if (!hash_equals($storedMatching->inputSnapshotHash, $matching->inputSnapshotHash)) {
             throw new DomainException('Negotiation MatchingRun must be loaded from the PPAM-owned store.');
         }
 
-        error_log('PPAM_VERIFY: matching done');
-        $profileRefs = $matching->inputRefs['profileSnapshots'] ?? null;
+        $profileRefs = $storedMatching->inputRefs['profileSnapshots'] ?? null;
         if (!is_array($profileRefs)) throw new DomainException('MatchingRun profile snapshot references are missing.');
-        error_log('PPAM_VERIFY: refs count=' . count($profileRefs));
         foreach ($profileRefs as $ref) {
             if (!is_array($ref) || !is_string($ref['id'] ?? null) || !is_int($ref['version'] ?? null)) {
                 throw new DomainException('MatchingRun profile snapshot reference is malformed.');
@@ -597,8 +575,8 @@ SQL);
             $profileExists = $profileQuery->fetchColumn() !== false;
             $profileQuery->closeCursor();
             if (!$profileExists) throw new DomainException('MatchingRun references a profile snapshot not stored in PPAM.');
-            error_log('PPAM_VERIFY: ref done');
         }
+        return $storedMatching;
     }
 
     public function startAndPersistSession(
@@ -612,8 +590,8 @@ SQL);
         ?string $rankingRunId = null,
     ): NegotiationSession {
         return $this->transaction(function () use ($engine, $sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants, $rankingRunId): NegotiationSession {
-            $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
-            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants, null, $rankingRunId);
+            $storedMatching = $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
+            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $storedMatching, $authorityGrants, null, $rankingRunId);
             $this->insertSession($session);
             return $session;
         });
@@ -638,16 +616,10 @@ SQL);
         ): mixed {
             $replay = $beforePersist();
             if ($replay !== null) return $replay;
-            error_log('PPAM_SESSION_TRACE: stored-input verification start');
-            $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
-            error_log('PPAM_SESSION_TRACE: stored-input verification done');
-            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants, null, $rankingRunId);
-            error_log('PPAM_SESSION_TRACE: domain session created');
+            $storedMatching = $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
+            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $storedMatching, $authorityGrants, null, $rankingRunId);
             $this->insertSession($session);
-            error_log('PPAM_SESSION_TRACE: session inserted');
-            $response = $afterPersist($session);
-            error_log('PPAM_SESSION_TRACE: idempotency response stored');
-            return $response;
+            return $afterPersist($session);
         });
     }
 
