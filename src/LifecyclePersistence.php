@@ -467,7 +467,12 @@ SQL);
                 $candidateResults[$participantId] = $matching;
             }
             error_log('PPAM_RANK_STORE: engine start');
-            $result = $engine->rankPilot($runId, $createdAt, $profile, $candidateResults);
+            try {
+                $result = $engine->rankPilot($runId, $createdAt, $profile, $candidateResults);
+            } catch (Throwable $error) {
+                error_log('PPAM_RANK_STORE: engine failed: ' . get_class($error) . ': ' . $error->getMessage());
+                throw $error;
+            }
             error_log('PPAM_RANK_STORE: engine done');
             $json = LifecycleJsonCodec::encode($result);
             $hash = hash('sha256', $json);
