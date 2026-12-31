@@ -871,6 +871,7 @@ SQL);
                 'activeProposalSequence' => $state->activeProposalSequence,
                 'activeProposerPrincipalId' => $state->activeProposerPrincipalId,
                 'activeValue' => $state->activeValue,
+                'agreedValue' => $state->agreedValue,
                 'agreedProposalRevision' => $state->agreedProposalRevision,
             ];
         }
