@@ -357,12 +357,30 @@ final class NegotiationEngine
         }
         $sorted = $requirements->properties;
         usort($sorted, static fn(RequirementProperty $a, RequirementProperty $b): int => strcmp($a->definition->propertyId, $b->definition->propertyId));
+        $propertyProjection = static fn(RequirementProperty $property): array => [
+            'definition' => [
+                'propertyId' => $property->definition->propertyId,
+                'version' => $property->definition->version,
+                'code' => $property->definition->code,
+                'valueType' => $property->definition->valueType,
+                'cardinality' => $property->definition->cardinality,
+                'allowedValues' => $property->definition->allowedValues,
+            ],
+            'level' => $property->level->value,
+            'comparator' => $property->comparator->value,
+            'constraint' => $property->constraint,
+            'evidenceRequired' => $property->evidenceRequired,
+            'negotiable' => $property->negotiable,
+            'missingEligibility' => $property->missingEligibility->value,
+            'unverifiedEligibility' => $property->unverifiedEligibility->value,
+            'rejectedEligibility' => $property->rejectedEligibility->value,
+        ];
         $profileHashPayload = [
             'profileId' => $requirements->profileId, 'version' => $requirements->version,
             'projectId' => $requirements->projectId, 'roleTemplateId' => $requirements->roleTemplateId,
-            'roleTemplateVersion' => $requirements->roleTemplateVersion, 'properties' => $sorted,
+            'roleTemplateVersion' => $requirements->roleTemplateVersion,
+            'properties' => array_map($propertyProjection, $sorted),
         ];
-        error_log('PPAM_ENGINE_TRACE: profile payload built');
         $expectedHash = CanonicalJson::hash($profileHashPayload);
         $legacyExpectedHash = CanonicalJson::hashLegacy($profileHashPayload);
         // Older PPAM versions sorted numeric-looking property IDs numerically.
@@ -371,7 +389,7 @@ final class NegotiationEngine
         usort($legacyNumericSorted, static fn(RequirementProperty $a, RequirementProperty $b): int =>
             $a->definition->propertyId <=> $b->definition->propertyId
         );
-        $legacyNumericPayload = [...$profileHashPayload, 'properties' => $legacyNumericSorted];
+        $legacyNumericPayload = [...$profileHashPayload, 'properties' => array_map($propertyProjection, $legacyNumericSorted)];
         $legacyNumericHash = CanonicalJson::hash($legacyNumericPayload);
         $legacyNumericHashLegacy = CanonicalJson::hashLegacy($legacyNumericPayload);
         $pinnedHash = $refs['requirementProfileHash'] ?? null;
