@@ -593,7 +593,7 @@ SQL);
     ): NegotiationSession {
         return $this->transaction(function () use ($engine, $sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants, $rankingRunId): NegotiationSession {
             $storedMatching = $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
-            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $storedMatching, $authorityGrants, null, $rankingRunId);
+            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $storedMatching, $authorityGrants, null, $rankingRunId, $storedMatching->inputRefs['requirementProfileHash'] ?? null);
             $this->insertSession($session);
             return $session;
         });
@@ -621,7 +621,7 @@ SQL);
             error_log('PPAM_SESSION_TRACE: verify start');
             $storedMatching = $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
             error_log('PPAM_SESSION_TRACE: verify done');
-            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $storedMatching, $authorityGrants, null, $rankingRunId);
+            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $storedMatching, $authorityGrants, null, $rankingRunId, $storedMatching->inputRefs['requirementProfileHash'] ?? null);
             error_log('PPAM_SESSION_TRACE: engine done');
             $this->insertSession($session);
             error_log('PPAM_SESSION_TRACE: insert done');
