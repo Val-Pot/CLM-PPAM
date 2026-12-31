@@ -534,11 +534,16 @@ SQL);
 
     private function assertStoredIdentityAndInputs(RoleAssignment $role, RequirementProfile $requirements, MatchingResult $matching): void
     {
-        error_log('PPAM_VERIFY: role start');
+        error_log('PPAM_VERIFY: role prepare start');
         $roleQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_role_assignments WHERE role_assignment_id=?');
+        error_log('PPAM_VERIFY: role prepare done');
         $roleQuery->execute([$role->roleAssignmentId]);
+        error_log('PPAM_VERIFY: role execute done');
         $roleHash = $roleQuery->fetchColumn();
-        if (!is_string($roleHash) || !hash_equals($roleHash, hash('sha256', LifecycleJsonCodec::encode($role)))) {
+        error_log('PPAM_VERIFY: role fetch done');
+        $roleContentHash = hash('sha256', LifecycleJsonCodec::encode($role));
+        error_log('PPAM_VERIFY: role encode done');
+        if (!is_string($roleHash) || !hash_equals($roleHash, $roleContentHash)) {
             throw new DomainException('Negotiation role assignment must be loaded from the PPAM-owned store.');
         }
 
