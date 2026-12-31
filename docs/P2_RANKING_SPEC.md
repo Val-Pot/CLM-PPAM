@@ -1,6 +1,6 @@
 # P2 — Deterministic Ranking Specification
 
-**Status:** P2 implementation specification  
+**Status:** P2 deterministic engine implemented; P6 SQLite RankingProfile/RankingRun persistence and trusted pilot orchestration implemented  
 **Repository:** CLM-PPAM  
 **Depends on:** accepted P0 and P1  
 **Boundary:** standalone PPAM; no persistence, API, UI, or CLM integration
