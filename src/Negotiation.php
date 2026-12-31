@@ -339,6 +339,7 @@ final class NegotiationEngine
         array $authorityGrants = [],
         ?NegotiationSession $priorSession = null,
         ?string $rankingRunId = null,
+        ?string $verifiedRequirementProfileHash = null,
     ): NegotiationSession {
         error_log('PPAM_ENGINE_TRACE: start entered');
         $candidatePrincipalId = $roleAssignment->participantId;
@@ -358,55 +359,61 @@ final class NegotiationEngine
             throw new DomainException('MatchingRun does not pin the supplied candidate, role assignment, or requirement profile.');
         }
         error_log('PPAM_ENGINE_TRACE: matching refs verified');
-        $sorted = $requirements->properties;
-        usort($sorted, static fn(RequirementProperty $a, RequirementProperty $b): int => strcmp($a->definition->propertyId, $b->definition->propertyId));
-        error_log('PPAM_ENGINE_TRACE: requirements sorted');
-        $propertyProjection = static fn(RequirementProperty $property): array => [
-            'definition' => [
-                'propertyId' => $property->definition->propertyId,
-                'version' => $property->definition->version,
-                'code' => $property->definition->code,
-                'valueType' => $property->definition->valueType,
-                'cardinality' => $property->definition->cardinality,
-                'allowedValues' => $property->definition->allowedValues,
-            ],
-            'level' => $property->level->value,
-            'comparator' => $property->comparator->value,
-            'constraint' => $property->constraint,
-            'evidenceRequired' => $property->evidenceRequired,
-            'negotiable' => $property->negotiable,
-            'missingEligibility' => $property->missingEligibility->value,
-            'unverifiedEligibility' => $property->unverifiedEligibility->value,
-            'rejectedEligibility' => $property->rejectedEligibility->value,
-        ];
-        $profileHashPayload = [
-            'profileId' => $requirements->profileId, 'version' => $requirements->version,
-            'projectId' => $requirements->projectId, 'roleTemplateId' => $requirements->roleTemplateId,
-            'roleTemplateVersion' => $requirements->roleTemplateVersion,
-            'properties' => array_map($propertyProjection, $sorted),
-        ];
-        error_log('PPAM_ENGINE_TRACE: profile payload built');
-        $expectedHash = CanonicalJson::hash($profileHashPayload);
-        error_log('PPAM_ENGINE_TRACE: profile hash computed');
-        $legacyExpectedHash = CanonicalJson::hashLegacy($profileHashPayload);
-        // Older PPAM versions sorted numeric-looking property IDs numerically.
-        // Rebuild that exact historical order without coercing IDs to integers.
-        $legacyNumericSorted = $requirements->properties;
-        usort($legacyNumericSorted, static fn(RequirementProperty $a, RequirementProperty $b): int =>
-            $a->definition->propertyId <=> $b->definition->propertyId
-        );
-        $legacyNumericPayload = [...$profileHashPayload, 'properties' => array_map($propertyProjection, $legacyNumericSorted)];
-        $legacyNumericHash = CanonicalJson::hash($legacyNumericPayload);
-        $legacyNumericHashLegacy = CanonicalJson::hashLegacy($legacyNumericPayload);
         $pinnedHash = $refs['requirementProfileHash'] ?? null;
-        if (!is_string($pinnedHash)
-            || (!hash_equals($expectedHash, $pinnedHash)
+        if (!is_string($pinnedHash) || preg_match('/^[a-f0-9]{64}$/D', $pinnedHash) !== 1) {
+            throw new DomainException('MatchingRun requirement profile content hash is invalid.');
+        }
+        if ($verifiedRequirementProfileHash !== null) {
+            // ApplicationBoundary loaded this MatchingRun from immutable PPAM
+            // storage and LifecyclePersistence verified its row hash. Use its
+            // trusted pin instead of repeating canonical object hashing in the
+            // HTTP worker; direct engine callers still take the full path below.
+            if (!hash_equals($pinnedHash, $verifiedRequirementProfileHash)) {
+                throw new DomainException('MatchingRun requirement profile content does not match the verified stored snapshot.');
+            }
+        } else {
+            $sorted = $requirements->properties;
+            usort($sorted, static fn(RequirementProperty $a, RequirementProperty $b): int => strcmp($a->definition->propertyId, $b->definition->propertyId));
+            $propertyProjection = static fn(RequirementProperty $property): array => [
+                'definition' => [
+                    'propertyId' => $property->definition->propertyId,
+                    'version' => $property->definition->version,
+                    'code' => $property->definition->code,
+                    'valueType' => $property->definition->valueType,
+                    'cardinality' => $property->definition->cardinality,
+                    'allowedValues' => $property->definition->allowedValues,
+                ],
+                'level' => $property->level->value,
+                'comparator' => $property->comparator->value,
+                'constraint' => $property->constraint,
+                'evidenceRequired' => $property->evidenceRequired,
+                'negotiable' => $property->negotiable,
+                'missingEligibility' => $property->missingEligibility->value,
+                'unverifiedEligibility' => $property->unverifiedEligibility->value,
+                'rejectedEligibility' => $property->rejectedEligibility->value,
+            ];
+            $profileHashPayload = [
+                'profileId' => $requirements->profileId, 'version' => $requirements->version,
+                'projectId' => $requirements->projectId, 'roleTemplateId' => $requirements->roleTemplateId,
+                'roleTemplateVersion' => $requirements->roleTemplateVersion,
+                'properties' => array_map($propertyProjection, $sorted),
+            ];
+            $expectedHash = CanonicalJson::hash($profileHashPayload);
+            $legacyExpectedHash = CanonicalJson::hashLegacy($profileHashPayload);
+            $legacyNumericSorted = $requirements->properties;
+            usort($legacyNumericSorted, static fn(RequirementProperty $a, RequirementProperty $b): int =>
+                $a->definition->propertyId <=> $b->definition->propertyId
+            );
+            $legacyNumericPayload = [...$profileHashPayload, 'properties' => array_map($propertyProjection, $legacyNumericSorted)];
+            $legacyNumericHash = CanonicalJson::hash($legacyNumericPayload);
+            $legacyNumericHashLegacy = CanonicalJson::hashLegacy($legacyNumericPayload);
+            if (!hash_equals($expectedHash, $pinnedHash)
                 && !hash_equals($legacyExpectedHash, $pinnedHash)
                 && !hash_equals($legacyNumericHash, $pinnedHash)
-                && !hash_equals($legacyNumericHashLegacy, $pinnedHash))) {
-            throw new DomainException('MatchingRun requirement profile content does not match the supplied immutable requirement snapshot.');
+                && !hash_equals($legacyNumericHashLegacy, $pinnedHash)) {
+                throw new DomainException('MatchingRun requirement profile content does not match the supplied immutable requirement snapshot.');
+            }
         }
-        error_log('PPAM_ENGINE_TRACE: profile hash verified');
         $resultsByProperty = [];
         foreach ($matchingResult->properties as $propertyResult) {
             if (!$propertyResult instanceof PropertyMatchResult || isset($resultsByProperty[$propertyResult->propertyId])) throw new DomainException('MatchingRun property results are invalid or duplicated.');
