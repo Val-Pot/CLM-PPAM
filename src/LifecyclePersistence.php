@@ -540,6 +540,7 @@ SQL);
         $roleQuery->execute([$role->roleAssignmentId]);
         error_log('PPAM_VERIFY: role execute done');
         $roleHash = $roleQuery->fetchColumn();
+        $roleQuery->closeCursor();
         error_log('PPAM_VERIFY: role fetch done');
         $roleContentHash = hash('sha256', LifecycleJsonCodec::encode($role));
         error_log('PPAM_VERIFY: role encode done');
@@ -555,6 +556,7 @@ SQL);
         $requirementQuery = $this->pdo->prepare('SELECT payload_json,content_hash FROM ppam_requirement_profiles WHERE profile_id=? AND version=?');
         $requirementQuery->execute([$requirements->profileId, $requirements->version]);
         $requirementRow = $requirementQuery->fetch(PDO::FETCH_ASSOC);
+        $requirementQuery->closeCursor();
         if (!is_array($requirementRow)
             || !is_string($requirementRow['payload_json'] ?? null)
             || !is_string($requirementRow['content_hash'] ?? null)
@@ -571,6 +573,7 @@ SQL);
         $matchingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_matching_runs WHERE run_id=?');
         $matchingQuery->execute([$matching->runId]);
         $matchingHash = $matchingQuery->fetchColumn();
+        $matchingQuery->closeCursor();
         if (!is_string($matchingHash) || !hash_equals($matchingHash, hash('sha256', LifecycleJsonCodec::encode($matching)))) {
             throw new DomainException('Negotiation MatchingRun must be loaded from the PPAM-owned store.');
         }
@@ -585,7 +588,9 @@ SQL);
             }
             $profileQuery = $this->pdo->prepare('SELECT 1 FROM ppam_profile_snapshots WHERE profile_id=? AND version=?');
             $profileQuery->execute([$ref['id'], $ref['version']]);
-            if ($profileQuery->fetchColumn() === false) throw new DomainException('MatchingRun references a profile snapshot not stored in PPAM.');
+            $profileExists = $profileQuery->fetchColumn() !== false;
+            $profileQuery->closeCursor();
+            if (!$profileExists) throw new DomainException('MatchingRun references a profile snapshot not stored in PPAM.');
             error_log('PPAM_VERIFY: ref done');
         }
     }
