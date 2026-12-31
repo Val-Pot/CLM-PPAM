@@ -252,6 +252,16 @@ $directRanking = $app->rankMatchingRuns($projectIdentity['issuer'], $projectIden
     'matchingRunIds' => [$matching['runId']], 'rankingProfile' => $directRankingProfile,
 ], 'direct-ranking-001');
 
+$directRankingRead = $app->getRankingRun(
+    $projectIdentity['issuer'], $projectIdentity['subject'], $directRanking['runId'],
+);
+appAssert($directRankingRead['runId'] === $directRanking['runId']
+    && $directRankingRead['inputSnapshotHash'] === $directRanking['inputSnapshotHash'],
+    'Project principal must read the persisted RankingRun through the application boundary.');
+appThrows(fn() => $app->getRankingRun(
+    $candidateIdentity['issuer'], $candidateIdentity['subject'], $directRanking['runId'],
+), 'FORBIDDEN');
+
 $unrankedMatching = $app->createMatchingRun($projectIdentity['issuer'], $projectIdentity['subject'], [
     'roleAssignmentId' => $role2->roleAssignmentId,
     'requirementProfileId' => $requirements->profileId,
@@ -483,6 +493,10 @@ try {
         ],
     ];
     $httpRanking = $httpCall('ranking/run', $httpRankingPayload, 'http-ranking-001', $projectIdentity);
+    $httpRankingRead = $httpCall('ranking/get', ['runId' => $httpRanking['runId']], '', $projectIdentity);
+    appAssert($httpRankingRead['runId'] === $httpRanking['runId']
+        && $httpRankingRead['inputSnapshotHash'] === $httpRanking['inputSnapshotHash'],
+        'Signed HTTP ranking/get must return the durable RankingRun snapshot.');
     appAssert(count($httpRanking['candidates'] ?? []) === 2
         && ($httpRanking['candidates'][0]['rank'] ?? null) === 1
         && ($httpRanking['candidates'][1]['rank'] ?? null) === 1
