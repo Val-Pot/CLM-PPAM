@@ -271,7 +271,9 @@ SQL);
         $this->pdo->exec('BEGIN IMMEDIATE');
         try {
             $result = $operation();
+            error_log('PPAM_TX_TRACE: commit start');
             $this->pdo->exec('COMMIT');
+            error_log('PPAM_TX_TRACE: commit done');
             return $result;
         } catch (Throwable $error) {
             try { $this->pdo->exec('ROLLBACK'); } catch (Throwable) {}
