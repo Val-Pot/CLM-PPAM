@@ -576,9 +576,35 @@ SQL);
     public function startNegotiation(string $issuer, string $subject, array $payload, string $idempotencyKey): array
     {
         self::assertKeys($payload, ['rankingRunId', 'matchingRunId']);
-        $rankingRunId = self::requiredString($payload, 'rankingRunId');
         $matchingRunId = self::requiredString($payload, 'matchingRunId');
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
+
+        // Pre-P6 sessions were created from a MatchingRun without a RankingRun.
+        // Permit only an exact replay of that already-persisted start command;
+        // never create a new unranked session through the compatibility path.
+        if (!array_key_exists('rankingRunId', $payload)) {
+            if ($replay = $this->idempotentReplay($issuer, $subject, 'negotiations.start', $idempotencyKey, $payload)) return $replay;
+            $matching = $this->lifecycle->loadMatchingRun($matchingRunId);
+            $role = $this->lifecycle->loadRoleAssignment((string) ($matching->inputRefs['roleAssignmentId'] ?? ''));
+            $membership = $this->assertProjectPrincipal($issuer, $subject, $role);
+            $legacySessionId = 'negotiation-' . substr(hash('sha256', $issuer . "\\0" . $subject . "\\0" . $idempotencyKey), 0, 32);
+            try {
+                $legacy = $this->lifecycle->loadNegotiationSession($legacySessionId);
+            } catch (DomainException $e) {
+                if ($e->getMessage() !== 'Negotiation session not found.') throw $e;
+                throw new DomainException('RANKING_RUN_REQUIRED');
+            }
+            if ($legacy->matchingRunId !== $matchingRunId || $legacy->rankingRunId !== null
+                || $legacy->projectPrincipalId !== $membership->principalId) {
+                throw new DomainException('IDEMPOTENCY_CONFLICT');
+            }
+            return $this->rememberIdempotentResponse(
+                $issuer, $subject, 'negotiations.start', $idempotencyKey, $payload,
+                $this->sessionSummary($this->sessionAtEvent($legacy, 0)),
+            );
+        }
+
+        $rankingRunId = self::requiredString($payload, 'rankingRunId');
         $rankingRun = $this->lifecycle->loadRankingRun($rankingRunId);
         $rankedCandidate = null;
         foreach ($rankingRun->candidates as $candidate) {
@@ -604,7 +630,7 @@ SQL);
         );
         $membership = $this->assertProjectPrincipal($issuer, $subject, $role);
         if ($replay = $this->idempotentReplay($issuer, $subject, 'negotiations.start', $idempotencyKey, $payload)) return $replay;
-        $sessionId = 'negotiation-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
+        $sessionId = 'negotiation-' . substr(hash('sha256', $issuer . "\\0" . $subject . "\\0" . $idempotencyKey), 0, 32);
 
         try {
             $existing = $this->lifecycle->loadNegotiationSession($sessionId);
