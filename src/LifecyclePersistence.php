@@ -623,12 +623,19 @@ SQL);
             $engine, $sessionId, $projectPrincipalId, $role, $requirements, $matching,
             $beforePersist, $afterPersist, $authorityGrants, $rankingRunId,
         ): mixed {
+            error_log('PPAM_SESSION_PERSIST: transaction callback entered');
             $replay = $beforePersist();
             if ($replay !== null) return $replay;
+            error_log('PPAM_SESSION_PERSIST: replay miss');
             $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
+            error_log('PPAM_SESSION_PERSIST: stored inputs verified');
             $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants, null, $rankingRunId);
+            error_log('PPAM_SESSION_PERSIST: domain session created');
             $this->insertSession($session);
-            return $afterPersist($session);
+            error_log('PPAM_SESSION_PERSIST: session inserted');
+            $response = $afterPersist($session);
+            error_log('PPAM_SESSION_PERSIST: idempotency response persisted');
+            return $response;
         });
     }
 
