@@ -754,7 +754,7 @@ final class NegotiationEngine
     private static function commandPayloadHash(array $payload): string
     {
         $normalize = static function (mixed $value) use (&$normalize): mixed {
-            if ($value instanceof \\BackedEnum) return $value->value;
+            if ($value instanceof \BackedEnum) return $value->value;
             if (!is_array($value)) return $value;
             if (array_is_list($value)) return array_map($normalize, $value);
             ksort($value);
