@@ -614,10 +614,15 @@ SQL);
         ): mixed {
             $replay = $beforePersist();
             if ($replay !== null) return $replay;
+            error_log('PPAM_SESSION_TRACE: stored-input verification start');
             $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
+            error_log('PPAM_SESSION_TRACE: stored-input verification done');
             $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants, null, $rankingRunId);
+            error_log('PPAM_SESSION_TRACE: domain session created');
             $this->insertSession($session);
+            error_log('PPAM_SESSION_TRACE: session inserted');
             $response = $afterPersist($session);
+            error_log('PPAM_SESSION_TRACE: idempotency response stored');
             return $response;
         });
     }
