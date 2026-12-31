@@ -89,8 +89,8 @@ All operations use POST so that filters and command DTOs have one bounded, valid
 | `POST /disclosure/resolve` | Query | Resolve current PPAM-owned grant revisions and return only the authorized property projection |
 | `POST /matching/run` | Command | Create a trusted MatchingRun from server-resolved inputs |
 | `POST /matching/get` | Query | Read a bounded MatchingResult |
+| `POST /ranking/get` | Query | Read a persisted RankingRun; project-principal only |
 | `POST /ranking/run` | Command | Rank a validated candidate batch |
-| `POST /ranking/get` | Query | Read a bounded RankingRun |
 | `POST /negotiations/start` | Command | Start a session using server-resolved, pinned snapshots |
 | `POST /negotiations/propose` | Command | Propose a contractual term |
 | `POST /negotiations/counterpropose` | Command | Counter-propose a contractual term |
@@ -156,13 +156,12 @@ The Python adapter maps these bounded responses to safe MCP tool errors. Interna
 
 The PPAM service owns PPAM persistence. It does not read or write CLM tables.
 
-The P6 SQLite lifecycle pilot now persists immutable profile snapshots, requirement versions, role assignments, MatchingRuns, negotiation session contexts, append-only negotiation events, and immutable draft JSON artifacts in addition to disclosure grant revisions/revocations. The explicit JSON codec reconstructs typed domain objects; it does not use PHP object serialization.
+The P6 SQLite lifecycle pilot now persists immutable profile snapshots, requirement versions, role assignments, MatchingRuns, RankingProfiles, RankingRuns, negotiation session contexts, append-only negotiation events, and immutable draft JSON artifacts in addition to disclosure grant revisions/revocations. The explicit JSON codec reconstructs typed domain objects; it does not use PHP object serialization. `POST /ranking/get` reads a persisted RankingRun and is restricted to an active PPAM project-principal membership; participant identities cannot read the full cross-candidate ranking.
 
 `SqliteLifecycleRepository::startAndPersistSession()` wraps the mandatory disclosure guard and session insertion in `BEGIN IMMEDIATE`. For that guarantee, the `SqliteDisclosureGrantRepository` injected into `SqliteNegotiationDisclosureGuard` and the lifecycle repository must share the same PDO connection. Negotiation commands are persisted with expected-revision compare-and-swap; event idempotency keys are unique per session. The acceptance test drives profile → matching → negotiation → draft in four independent PHP CLI processes against the same SQLite file.
 
-This is a working SQLite pilot persistence path, not yet the production HTTP application boundary. Before production use, PPAM still requires:
+This is a working SQLite pilot persistence path exposed through the signed private HTTP application boundary and covered by an end-to-end acceptance test. It is not production-ready until PPAM also has:
 
-- durable ranking snapshots and ranking-run orchestration; the current lifecycle pilot persists MatchingRuns but does not yet persist RankingRuns;
 - provider-backed identity mapping and PPAM authorization records;
 - a production /disclosure/resolve route that derives actor, role assignment, and timestamps from trusted PPAM state and invokes the disclosure resolver;
 - production application-service routing and operation-specific DTOs;
@@ -199,7 +198,7 @@ The first CI proof should expose only the minimum operations needed to demonstra
 
 The test fixture may supply a synthetic MatchingResult and immutable profile snapshots internally. MCP clients must not be able to submit those trusted snapshots.
 
-The CI proof must run the PHP service as a separate process/container and call it through the same private HTTP contract used by the Python adapter. The MCP request must travel through the existing CLM SDK server and an actual MCP client. Direct Python function calls alone do not satisfy acceptance.
+The CI proof runs the real `public/index.php` PHP service as a separate process and calls it through the same signed private HTTP contract used by the CLM Python application client. The MCP request travels through the existing CLM SDK server and an actual MCP client; the CI-only MCP registry delegates through that production client implementation. Direct Python function calls or a session-backed PHP stub do not satisfy acceptance.
 
 CI-only tools use a separate test registry. No PPAM tool is added to the production catalog or production allow-list by this work.
 

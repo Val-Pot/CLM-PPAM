@@ -572,6 +572,29 @@ SQL);
         return $result;
     }
 
+    public function getRankingRun(string $issuer, string $subject, string $runId): array
+    {
+        $ranking = $this->lifecycle->loadRankingRun($runId);
+        $projectId = null;
+        foreach ($ranking->candidates as $candidate) {
+            $matching = $this->lifecycle->loadMatchingRun($candidate->matchingRunId);
+            $roleId = $matching->inputRefs['roleAssignmentId'] ?? '';
+            if (!is_string($roleId) || $roleId === '') throw new DomainException('INVALID_REQUEST');
+            $role = $this->lifecycle->loadRoleAssignment($roleId);
+            if ($projectId !== null && $projectId !== $role->projectId) {
+                throw new DomainException('RANKING_PROJECT_SCOPE_MISMATCH');
+            }
+            $projectId = $role->projectId;
+        }
+        if ($projectId === null) throw new DomainException('NOT_FOUND');
+        $membership = $this->identities->resolveMembership($issuer, $subject, $projectId);
+        if ($membership->membershipRole !== 'PROJECT_PRINCIPAL'
+            || $membership->actorId !== $membership->principalId) {
+            throw new DomainException('FORBIDDEN');
+        }
+        return $ranking->jsonSerialize();
+    }
+
     public function getMatchingRun(string $issuer, string $subject, string $runId): array
     {
         $matching = $this->lifecycle->loadMatchingRun($runId);
@@ -848,6 +871,7 @@ SQL);
                 'activeProposalSequence' => $state->activeProposalSequence,
                 'activeProposerPrincipalId' => $state->activeProposerPrincipalId,
                 'activeValue' => $state->activeValue,
+                'agreedValue' => $state->agreedValue,
                 'agreedProposalRevision' => $state->agreedProposalRevision,
             ];
         }

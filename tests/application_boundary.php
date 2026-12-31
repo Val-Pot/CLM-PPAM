@@ -252,6 +252,16 @@ $directRanking = $app->rankMatchingRuns($projectIdentity['issuer'], $projectIden
     'matchingRunIds' => [$matching['runId']], 'rankingProfile' => $directRankingProfile,
 ], 'direct-ranking-001');
 
+$directRankingRead = $app->getRankingRun(
+    $projectIdentity['issuer'], $projectIdentity['subject'], $directRanking['runId'],
+);
+appAssert($directRankingRead['runId'] === $directRanking['runId']
+    && $directRankingRead['inputSnapshotHash'] === $directRanking['inputSnapshotHash'],
+    'Project principal must read the persisted RankingRun through the application boundary.');
+appThrows(fn() => $app->getRankingRun(
+    $candidateIdentity['issuer'], $candidateIdentity['subject'], $directRanking['runId'],
+), 'FORBIDDEN');
+
 $unrankedMatching = $app->createMatchingRun($projectIdentity['issuer'], $projectIdentity['subject'], [
     'roleAssignmentId' => $role2->roleAssignmentId,
     'requirementProfileId' => $requirements->profileId,
@@ -396,7 +406,7 @@ try {
     }
     appAssert($ready, 'Signed PPAM application HTTP process did not become ready.');
 
-    $httpCall = static function (string $route, array $payload, string $key, array $identity) use ($port, $httpToken, $httpSecret, $httpLogPath, $server): array {
+    $httpCall = static function (string $route, array $payload, string $key, array $identity) use ($port, $httpToken, $httpSecret, $httpLogPath, &$server): array {
         $requestId = sprintf('%s-%s-%s-%s-%s',
             bin2hex(random_bytes(4)), bin2hex(random_bytes(2)),
             bin2hex(random_bytes(2)), bin2hex(random_bytes(2)), bin2hex(random_bytes(6)));
@@ -483,6 +493,10 @@ try {
         ],
     ];
     $httpRanking = $httpCall('ranking/run', $httpRankingPayload, 'http-ranking-001', $projectIdentity);
+    $httpRankingRead = $httpCall('ranking/get', ['runId' => $httpRanking['runId']], '', $projectIdentity);
+    appAssert($httpRankingRead['runId'] === $httpRanking['runId']
+        && $httpRankingRead['inputSnapshotHash'] === $httpRanking['inputSnapshotHash'],
+        'Signed HTTP ranking/get must return the durable RankingRun snapshot.');
     appAssert(count($httpRanking['candidates'] ?? []) === 2
         && ($httpRanking['candidates'][0]['rank'] ?? null) === 1
         && ($httpRanking['candidates'][1]['rank'] ?? null) === 1
@@ -515,15 +529,47 @@ try {
 
     $httpProposalPayload = ['sessionId' => $httpSessionId, 'propertyId' => 'p-rate', 'value' => 30, 'expectedPropertyRevision' => 0];
     $httpProposalResponse = $httpCall('negotiations/propose', $httpProposalPayload, 'http-propose-rate-001', $candidateIdentity);
+    // Restart the actual public HTTP process after a committed command. The
+    // following read and all later transitions must be reconstructed from SQLite.
+    proc_terminate($server);
+    proc_close($server);
+    $server = proc_open([
+        '/usr/bin/env',
+        'PPAM_DB_PATH=' . $httpDbPath,
+        'PPAM_SERVICE_TOKEN=' . $httpToken,
+        'PPAM_IDENTITY_HMAC_SECRET=' . $httpSecret,
+        PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t',
+        __DIR__ . '/../public', __DIR__ . '/../public/index.php',
+    ], [
+        0 => ['pipe', 'r'],
+        1 => ['file', '/dev/null', 'a'],
+        2 => ['file', $httpLogPath, 'a'],
+    ], $restartPipes, __DIR__ . '/..');
+    if (!is_resource($server)) throw new RuntimeException('Could not restart private PPAM HTTP process.');
+    fclose($restartPipes[0]);
+    $restarted = false;
+    for ($attempt = 0; $attempt < 60; $attempt++) {
+        $probe = @fsockopen('127.0.0.1', $port, $probeErrno, $probeError, 0.1);
+        if (is_resource($probe)) {
+            fclose($probe);
+            $restarted = true;
+            break;
+        }
+        usleep(50000);
+    }
+    appAssert($restarted, 'PPAM HTTP process did not restart against the existing SQLite database.');
     $httpProposalRead = $httpCall('negotiations/get', ['sessionId' => $httpSessionId], '', $projectIdentity);
     appAssert(($httpProposalRead['properties']['p-rate']['activeValue'] ?? null) === 30
         && ($httpProposalRead['properties']['p-rate']['activeProposerPrincipalId'] ?? null) === $role->participantId
         && ($httpProposalRead['properties']['p-rate']['activeProposalSequence'] ?? null) === 1,
         'HTTP negotiation read must expose the active proposal value, proposer and sequence.');
-    $httpCall('negotiations/accept', [
+    $httpRateAccepted = $httpCall('negotiations/accept', [
         'sessionId' => $httpSessionId, 'propertyId' => 'p-rate',
         'proposalRevision' => 1, 'expectedPropertyRevision' => 1,
     ], 'http-accept-rate-001', $projectIdentity);
+    appAssert(($httpRateAccepted['properties']['p-rate']['status'] ?? null) === 'AGREED'
+        && ($httpRateAccepted['properties']['p-rate']['agreedValue'] ?? null) === 30,
+        'HTTP negotiation response must expose the exact agreed contractual value.');
     $httpCall('negotiations/propose', [
         'sessionId' => $httpSessionId, 'propertyId' => 'p-hours',
         'value' => 20, 'expectedPropertyRevision' => 0,

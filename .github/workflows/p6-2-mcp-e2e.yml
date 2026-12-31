@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Val-Pot/CLM
-          ref: main
+          ref: 3575bcdb0ad0d7d5b5fb1c38c721d00112d6fc8e
           path: clm
           fetch-depth: 0
 
@@ -44,23 +44,47 @@ jobs:
       - name: Install shared CLM MCP runtime dependencies
         run: python -m pip install -r clm/requirements-mcp-pilot.txt httpx
 
-      - name: Validate PHP CI adapter syntax
-        run: php -l tests/ci_http_server.php
+      - name: Validate PPAM production application boundary syntax
+        run: php -l public/index.php && php -l src/ApplicationBoundary.php
+
+      - name: Run durable application and signed HTTP E2E
+        run: php tests/application_boundary.php
+
+      - name: Run multi-process SQLite lifecycle persistence
+        run: php tests/lifecycle_persistence.php
+
+      - name: Run production HTTP boundary security checks
+        run: php tests/http_boundary.php
+
+      - name: Run RankingRun persistence contract
+        run: php tests/ranking_persistence.php
+
+      - name: Validate CI fixture and MCP adapter syntax
+        run: php -l tests/mcp_e2e_fixture.php
 
       - name: Validate shared CLM Python adapter and MCP client test
         env:
           PYTHONPATH: clm
         run: python -m compileall -q clm/tools/mcp_server/ppam_ci_server.py clm/tests/test_ppam_mcp_e2e.py
 
-      - name: Start PHP PPAM domain service
+      - name: Seed durable PPAM SQLite fixture
         env:
-          PPAM_CI_SERVICE_TOKEN: ci-only-ppam-service-token
+          PPAM_DB_PATH: /tmp/ppam-durable-e2e.sqlite
         run: |
-          mkdir -p /tmp/ppam-php-sessions
-          php -d session.save_path=/tmp/ppam-php-sessions -S 127.0.0.1:8081 tests/ci_http_server.php > /tmp/ppam-php.log 2>&1 &
+          php tests/mcp_e2e_fixture.php "$PPAM_DB_PATH" | tee /tmp/ppam-fixture.env
+          cat /tmp/ppam-fixture.env >> "$GITHUB_ENV"
+          echo "PPAM_DB_PATH=$PPAM_DB_PATH" >> "$GITHUB_ENV"
+
+      - name: Start real PPAM public HTTP application
+        env:
+          PPAM_DB_PATH: /tmp/ppam-durable-e2e.sqlite
+          PPAM_SERVICE_TOKEN: ci-only-ppam-service-token-with-32-chars
+          PPAM_IDENTITY_HMAC_SECRET: ci-only-ppam-identity-hmac-secret-with-32-chars
+        run: |
+          php -S 127.0.0.1:8081 -t public public/index.php > /tmp/ppam-php.log 2>&1 &
           echo $! > /tmp/ppam-php.pid
           for attempt in $(seq 1 30); do
-            status=$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8081/health || true)
+            status=$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8081/internal/v1/health || true)
             if [ "$status" != "000" ]; then exit 0; fi
             sleep 1
           done
@@ -70,8 +94,9 @@ jobs:
       - name: Start CI-only PPAM adapter on the shared CLM MCP runtime
         env:
           PYTHONPATH: clm
-          PPAM_INTERNAL_URL: http://127.0.0.1:8081/internal/v1
-          PPAM_CI_SERVICE_TOKEN: ci-only-ppam-service-token
+          PPAM_INTERNAL_URL: http://127.0.0.1:8081
+          PPAM_SERVICE_TOKEN: ci-only-ppam-service-token-with-32-chars
+          PPAM_IDENTITY_HMAC_SECRET: ci-only-ppam-identity-hmac-secret-with-32-chars
         run: |
           python -m tools.mcp_server.ppam_ci_server > /tmp/ppam-mcp.log 2>&1 &
           echo $! > /tmp/ppam-mcp.pid
