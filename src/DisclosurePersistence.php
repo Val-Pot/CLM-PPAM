@@ -193,7 +193,6 @@ SQL);
             );
         }
         $query->closeCursor();
-        error_log('PPAM_GUARD_TRACE: disclosure rows loaded=' . count($grants));
         $grantProjection = array_map(static fn(DisclosureGrant $grant): array => [
             'grantId' => $grant->grantId,
             'revision' => $grant->revision,
@@ -296,9 +295,7 @@ final class SqliteNegotiationDisclosureGuard implements NegotiationDisclosureGua
             throw new DomainException('Negotiation requires pinned disclosure grant revisions from the MatchingRun.');
         }
 
-        error_log('PPAM_GUARD_TRACE: snapshot start');
         $snapshot = $this->repository->snapshotFor($roleAssignment);
-        error_log('PPAM_GUARD_TRACE: snapshot done');
         $current = [];
         foreach ($snapshot->grants as $grant) $current[$grant->grantId . ':' . $grant->revision] = $grant;
 
