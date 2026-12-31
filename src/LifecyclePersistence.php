@@ -82,6 +82,37 @@ final class LifecycleJsonCodec
             $properties, $d['auditTrace'], $d['inputRefs']);
     }
 
+    public static function rankingProfile(string $json): RankingProfile
+    {
+        $d = self::decode($json);
+        $rules = array_map(static fn(array $r): PropertyScoreRule => new PropertyScoreRule(
+            $r['propertyId'], $r['weight'], $r['matchScoreBasisPoints'], $r['mismatchScoreBasisPoints'],
+            MissingScoreTreatment::from($r['missingTreatment']), $r['missingScoreBasisPoints'],
+        ), $d['rules']);
+        return new RankingProfile($d['profileId'], $d['version'], $d['requirementProfileId'],
+            $d['requirementProfileVersion'], $rules, $d['minimumCoverageBasisPoints']);
+    }
+
+    public static function rankingRun(string $json): RankingRunResult
+    {
+        $d = self::decode($json);
+        $candidates = array_map(static function (array $c): RankedCandidate {
+            $contributions = array_map(static fn(array $v): PropertyScoreContribution => new PropertyScoreContribution(
+                $v['propertyId'], $v['propertyCode'], PropertyOutcome::from($v['outcome']), $v['weight'],
+                $v['scoreBasisPoints'], $v['included'], $v['treatment'],
+            ), $c['contributions']);
+            return new RankedCandidate(
+                $c['participantId'], $c['matchingRunId'], $c['matchingInputSnapshotHash'], $c['matchingRuleSetVersion'],
+                RankingStatus::from($c['status']), Eligibility::from($c['eligibility']), $c['rank'],
+                $c['scoreBasisPoints'], $c['coverageBasisPoints'], $c['appliedWeight'], $c['configuredWeight'], $contributions,
+            );
+        }, $d['candidates']);
+        return new RankingRunResult(
+            $d['runId'], $d['createdAt'], $d['evaluationInstant'], $d['rankingProfileId'], $d['rankingProfileVersion'],
+            $d['requirementProfileId'], $d['requirementProfileVersion'], $d['inputSnapshotHash'], $candidates,
+        );
+    }
+
     public static function negotiationEvent(string $json): NegotiationEvent
     {
         $d = self::decode($json);
@@ -164,6 +195,21 @@ CREATE TABLE IF NOT EXISTS ppam_matching_runs (
     payload_json TEXT NOT NULL,
     content_hash TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ppam_ranking_profiles (
+    profile_id TEXT NOT NULL,
+    version INTEGER NOT NULL CHECK(version > 0),
+    payload_json TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    PRIMARY KEY(profile_id, version)
+);
+CREATE TABLE IF NOT EXISTS ppam_ranking_runs (
+    run_id TEXT PRIMARY KEY,
+    ranking_profile_id TEXT NOT NULL,
+    ranking_profile_version INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    FOREIGN KEY(ranking_profile_id, ranking_profile_version) REFERENCES ppam_ranking_profiles(profile_id, version)
+);
 CREATE TABLE IF NOT EXISTS ppam_negotiation_sessions (
     session_id TEXT PRIMARY KEY,
     matching_run_id TEXT NOT NULL,
@@ -212,7 +258,7 @@ BEGIN SELECT RAISE(ABORT, 'session head must advance to the exact append-only ev
 SQL);
         foreach ([
             'ppam_profile_snapshots', 'ppam_requirement_profiles', 'ppam_role_assignments',
-            'ppam_matching_runs', 'ppam_negotiation_sessions', 'ppam_negotiation_events',
+            'ppam_matching_runs', 'ppam_ranking_profiles', 'ppam_ranking_runs', 'ppam_negotiation_sessions', 'ppam_negotiation_events',
             'ppam_agreement_drafts',
         ] as $table) {
             $this->pdo->exec("CREATE TRIGGER IF NOT EXISTS {$table}_no_update BEFORE UPDATE ON {$table} BEGIN SELECT RAISE(ABORT, 'PPAM lifecycle history is immutable'); END");
@@ -336,6 +382,111 @@ SQL);
         $json = $q->fetchColumn();
         if (!is_string($json)) throw new DomainException('MatchingRun not found.');
         return LifecycleJsonCodec::matchingResult($json);
+    }
+
+    public function saveRankingProfile(RankingProfile $profile): void
+    {
+        $payload = [
+            'profileId' => $profile->profileId,
+            'version' => $profile->version,
+            'requirementProfileId' => $profile->requirementProfileId,
+            'requirementProfileVersion' => $profile->requirementProfileVersion,
+            'rules' => array_map(static fn(PropertyScoreRule $r): array => [
+                'propertyId' => $r->propertyId,
+                'weight' => $r->weight,
+                'matchScoreBasisPoints' => $r->matchScoreBasisPoints,
+                'mismatchScoreBasisPoints' => $r->mismatchScoreBasisPoints,
+                'missingTreatment' => $r->missingTreatment->value,
+                'missingScoreBasisPoints' => $r->missingScoreBasisPoints,
+            ], $profile->rules),
+            'minimumCoverageBasisPoints' => $profile->minimumCoverageBasisPoints,
+        ];
+        $json = CanonicalJson::encode($payload);
+        $hash = hash('sha256', $json);
+        $this->transaction(function () use ($profile, $json, $hash): void {
+            $q = $this->pdo->prepare('SELECT content_hash FROM ppam_ranking_profiles WHERE profile_id=? AND version=?');
+            $q->execute([$profile->profileId, $profile->version]);
+            $existing = $q->fetchColumn();
+            if (is_string($existing)) {
+                if (!hash_equals($existing, $hash)) throw new DomainException('RankingProfile revision is immutable.');
+                return;
+            }
+            $this->pdo->prepare('INSERT INTO ppam_ranking_profiles(profile_id,version,payload_json,content_hash) VALUES(?,?,?,?)')
+                ->execute([$profile->profileId, $profile->version, $json, $hash]);
+        });
+    }
+
+    public function loadRankingProfile(string $profileId, int $version): RankingProfile
+    {
+        $q = $this->pdo->prepare('SELECT payload_json,content_hash FROM ppam_ranking_profiles WHERE profile_id=? AND version=?');
+        $q->execute([$profileId, $version]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row) || !is_string($row['payload_json'] ?? null)
+            || !hash_equals((string) ($row['content_hash'] ?? ''), hash('sha256', (string) $row['payload_json']))) {
+            throw new DomainException('RankingProfile not found or its immutable content hash is invalid.');
+        }
+        return LifecycleJsonCodec::rankingProfile((string) $row['payload_json']);
+    }
+
+    /**
+     * Trusted pilot orchestration: candidateRunIds is a server-built map
+     * participant ID => persisted MatchingRun ID. No caller-supplied
+     * MatchingResult objects or candidate scores are accepted.
+     *
+     * @param array<string,string> $candidateRunIds
+     */
+    public function rankAndPersist(
+        RankingEngine $engine,
+        string $runId,
+        string $createdAt,
+        string $rankingProfileId,
+        int $rankingProfileVersion,
+        array $candidateRunIds,
+    ): RankingRunResult {
+        return $this->transaction(function () use (
+            $engine, $runId, $createdAt, $rankingProfileId, $rankingProfileVersion, $candidateRunIds,
+        ): RankingRunResult {
+            if ($runId === '' || $candidateRunIds === [] || !array_is_list(array_values($candidateRunIds))) {
+                throw new DomainException('Ranking run identity and persisted candidate mapping are required.');
+            }
+            $profile = $this->loadRankingProfile($rankingProfileId, $rankingProfileVersion);
+            $candidateResults = [];
+            foreach ($candidateRunIds as $participantId => $matchingRunId) {
+                if (!is_string($participantId) || trim($participantId) === '' || !is_string($matchingRunId) || $matchingRunId === '') {
+                    throw new DomainException('Ranking candidate mapping must contain non-empty participant and MatchingRun IDs.');
+                }
+                $matching = $this->loadMatchingRun($matchingRunId);
+                if (($matching->inputRefs['participantId'] ?? null) !== $participantId) {
+                    throw new DomainException('Persisted MatchingRun participant does not match the trusted ranking candidate mapping.');
+                }
+                $candidateResults[$participantId] = $matching;
+            }
+            $result = $engine->rankPilot($runId, $createdAt, $profile, $candidateResults);
+            $json = LifecycleJsonCodec::encode($result);
+            $hash = hash('sha256', $json);
+            $existingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_ranking_runs WHERE run_id=?');
+            $existingQuery->execute([$runId]);
+            $existing = $existingQuery->fetchColumn();
+            if (is_string($existing)) {
+                if (!hash_equals($existing, $hash)) throw new DomainException('RankingRun ID already exists with different immutable content.');
+                return LifecycleJsonCodec::rankingRun($json);
+            }
+            $this->pdo->prepare('INSERT INTO ppam_ranking_runs(run_id,ranking_profile_id,ranking_profile_version,payload_json,content_hash) VALUES(?,?,?,?,?)')
+                ->execute([$runId, $rankingProfileId, $rankingProfileVersion, $json, $hash]);
+            return $result;
+        });
+    }
+
+    public function loadRankingRun(string $runId): RankingRunResult
+    {
+        $q = $this->pdo->prepare('SELECT payload_json,content_hash FROM ppam_ranking_runs WHERE run_id=?');
+        $q->execute([$runId]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row) || !is_string($row['payload_json'] ?? null)
+            || !hash_equals((string) ($row['content_hash'] ?? ''), hash('sha256', (string) $row['payload_json']))) {
+            throw new DomainException('RankingRun not found or its immutable content hash is invalid.');
+        }
+        return LifecycleJsonCodec::rankingRun((string) $row['payload_json']);
     }
 
     private function contextOnly(NegotiationSession $session): NegotiationSession
