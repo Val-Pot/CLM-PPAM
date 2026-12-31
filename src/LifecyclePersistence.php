@@ -75,7 +75,7 @@ final class LifecycleJsonCodec
             PropertyOutcome::from($p['outcome']), $p['resolvedValue'], $p['valueState'], EvidenceState::from($p['evidenceState']),
             $p['claimComparison'] === null ? null : PropertyOutcome::from($p['claimComparison']),
             $p['eligibilityImpact'], $p['readinessImpact'], $p['reasonCodes'], $p['explanation'], $p['provenance'],
-            $p['evidenceDecision'],
+            $p['evidenceDecision'] ?? null,
         ), $d['properties']);
         return new MatchingResult($d['runId'], $d['createdAt'], $d['evaluationInstant'], $d['inputSnapshotHash'],
             $d['matchingRuleSetVersion'], Eligibility::from($d['eligibility']), AgreementReadiness::from($d['agreementReadiness']),
