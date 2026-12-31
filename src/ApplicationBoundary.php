@@ -519,7 +519,14 @@ SQL);
         }
 
         $createdAt = $results[array_key_first($results)]->createdAt;
-        $ranked = (new RankingEngine())->rankPilot($runId, $createdAt, $profile, $results);
+        $this->lifecycle->saveRankingProfile($profile);
+        $candidateRunIds = [];
+        foreach ($results as $participantId => $matching) {
+            $candidateRunIds[$participantId] = $matching->runId;
+        }
+        $ranked = $this->lifecycle->rankAndPersist(
+            new RankingEngine(), $runId, $createdAt, $profile->profileId, $profile->version, $candidateRunIds,
+        );
         $result = $ranked->jsonSerialize();
         $insert = $this->pdo->prepare(
             'INSERT INTO ppam_ranking_runs (run_id, issuer, subject, idempotency_key, input_hash, result_json, created_at) VALUES (:run_id, :issuer, :subject, :key, :input_hash, :result_json, :created_at)'
