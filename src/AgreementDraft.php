@@ -27,9 +27,9 @@ final class DraftCanonicalHash
 
     private static function normalize(mixed $value): mixed
     {
-        if ($value instanceof \\BackedEnum) return $value->value;
+        if ($value instanceof \BackedEnum) return $value->value;
         if (is_object($value)) {
-            $value = $value instanceof \\JsonSerializable ? $value->jsonSerialize() : get_object_vars($value);
+            $value = $value instanceof \JsonSerializable ? $value->jsonSerialize() : get_object_vars($value);
         }
         if (!is_array($value)) return $value;
         if (array_is_list($value)) return array_map(self::normalize(...), $value);
