@@ -13,7 +13,7 @@ SqliteLifecycleRepository owns these PPAM tables:
 | ppam_profile_snapshots | Immutable participant profile versions and typed assignments | Insert-only |
 | ppam_requirement_profiles | Immutable requirement profile versions and exact property definition pins | Insert-only |
 | ppam_role_assignments | Pilot role assignment identity and scope | Insert-only |
-| ppam_matching_runs | Immutable MatchingResult snapshots and provenance | Insert-only |\n| ppam_ranking_profiles | Immutable versioned scoring policies and requirement-profile binding | Insert-only |\n| ppam_ranking_runs | Immutable comparative results, candidate provenance, scores, ranks and input hash | Insert-only |
+| ppam_matching_runs | Immutable MatchingResult snapshots and provenance | Insert-only |\n| ppam_ranking_profiles | Immutable versioned scoring policies and requirement-profile binding | Insert-only |\n| ppam_persisted_ranking_runs | Immutable comparative results, candidate provenance, scores, ranks and input hash | Insert-only |
 | ppam_negotiation_sessions | Immutable negotiation context snapshot | Insert-only |
 | ppam_negotiation_session_heads | Current event revision for optimistic concurrency | Compare-and-swap update |
 | ppam_negotiation_events | Append-only negotiation event history | Insert-only; unique event and idempotency keys per session |
