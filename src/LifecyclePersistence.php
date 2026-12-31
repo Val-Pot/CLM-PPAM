@@ -144,7 +144,7 @@ final class LifecycleJsonCodec
             $d['matchingInputSnapshotHash'], $d['requirementProfileId'], $d['requirementProfileVersion'],
             $d['requirementProfileHash'], $d['roleTemplateId'], $d['roleTemplateVersion'],
             $d['profileSnapshotRefs'], $d['disclosureSnapshotId'], $d['disclosureGrantRevisions'],
-            $requirements, $matching, $role, $grants, $d['priorSessionId'], $events,
+            $requirements, $matching, $role, $grants, $d['priorSessionId'], $events, $d['rankingRunId'] ?? null,
         );
     }
 }
@@ -499,7 +499,7 @@ SQL);
             $session->requirementProfileVersion, $session->requirementProfileHash, $session->roleTemplateId,
             $session->roleTemplateVersion, $session->profileSnapshotRefs, $session->disclosureSnapshotId,
             $session->disclosureGrantRevisions, $session->requirements, $session->matchingResult,
-            $session->roleAssignment, $session->authorityGrants, $session->priorSessionId, [],
+            $session->roleAssignment, $session->authorityGrants, $session->priorSessionId, [], $session->rankingRunId,
         );
     }
 
@@ -583,10 +583,11 @@ SQL);
         RequirementProfile $requirements,
         MatchingResult $matching,
         array $authorityGrants = [],
+        ?string $rankingRunId = null,
     ): NegotiationSession {
-        return $this->transaction(function () use ($engine, $sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants): NegotiationSession {
+        return $this->transaction(function () use ($engine, $sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants, $rankingRunId): NegotiationSession {
             $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
-            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants);
+            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants, null, $rankingRunId);
             $this->insertSession($session);
             return $session;
         });
@@ -603,15 +604,16 @@ SQL);
         callable $beforePersist,
         callable $afterPersist,
         array $authorityGrants = [],
+        ?string $rankingRunId = null,
     ): mixed {
         return $this->transaction(function () use (
             $engine, $sessionId, $projectPrincipalId, $role, $requirements, $matching,
-            $beforePersist, $afterPersist, $authorityGrants,
+            $beforePersist, $afterPersist, $authorityGrants, $rankingRunId,
         ): mixed {
             $replay = $beforePersist();
             if ($replay !== null) return $replay;
             $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
-            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants);
+            $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $matching, $authorityGrants, null, $rankingRunId);
             $this->insertSession($session);
             return $afterPersist($session);
         });
