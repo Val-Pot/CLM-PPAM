@@ -45,16 +45,29 @@ foreach (['EN,RU','RU,EN'] as $order) {
         } catch (DomainException $e) {
             $unrankedStart = $e->getMessage();
         }
+        $repository = new SqliteLifecycleRepository($db);
+        $contractual = new RequirementProperty(new PropertyDefinition('languages', 1, 'LANGUAGES', 'SET', 'MULTIPLE'),
+            RequirementLevel::CONTRACTUAL, Comparator::EXACT, ['value' => ['EN', 'RU']], false, true);
+        $preferred = new RequirementProperty(new PropertyDefinition('rank-preference', 1, 'RANK_PREFERENCE', 'STRING'),
+            RequirementLevel::PREFERRED, Comparator::EXACT, ['value' => 'yes'], false, false);
+        $repository->saveRequirementProfile(new RequirementProfile('profile-ranked', 1, 'project', 'template', 1,
+            [$contractual, $preferred]));
+        $rankMatching = $app->createMatchingRun(REVIEW4_ISSUER, REVIEW4_BUYER, [
+            'roleAssignmentId' => 'role',
+            'requirementProfileId' => 'profile-ranked',
+            'requirementProfileVersion' => 1,
+            'evaluationInstant' => gmdate('Y-m-d\\TH:i:s\\Z', time() - 30),
+        ], 'matching-after-upgrade');
         $ranking = $app->rankMatchingRuns(REVIEW4_ISSUER, REVIEW4_BUYER, [
-            'matchingRunIds' => [$row['matching_run_id']],
+            'matchingRunIds' => [$rankMatching['runId']],
             'rankingProfile' => [
                 'profileId' => 'review4-ranking-profile',
                 'version' => 1,
-                'requirementProfileId' => 'profile',
+                'requirementProfileId' => 'profile-ranked',
                 'requirementProfileVersion' => 1,
-                'minimumCoverageBasisPoints' => 10000,
+                'minimumCoverageBasisPoints' => 0,
                 'rules' => [[
-                    'propertyId' => 'languages',
+                    'propertyId' => 'rank-preference',
                     'weight' => 1,
                     'matchScoreBasisPoints' => 10000,
                     'mismatchScoreBasisPoints' => 0,
@@ -65,7 +78,7 @@ foreach (['EN,RU','RU,EN'] as $order) {
         ], 'rank-after-upgrade');
         $newStart = $app->startNegotiation(REVIEW4_ISSUER, REVIEW4_BUYER, [
             'rankingRunId' => $ranking['runId'],
-            'matchingRunId' => $row['matching_run_id'],
+            'matchingRunId' => $rankMatching['runId'],
         ], 'start-after-upgrade');
         $state = $app->getNegotiation(REVIEW4_ISSUER, REVIEW4_SELLER, $sid);
         $live = $state['revision'];
