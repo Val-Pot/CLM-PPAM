@@ -48,6 +48,8 @@ $requirements = new RequirementProfile('ci-req-v1', 1, 'ci-project', 'ci-role', 
         RequirementLevel::CONTRACTUAL, Comparator::RANGE, ['min' => 20, 'max' => 35], false, true),
     new RequirementProperty(new PropertyDefinition('p-hours', 1, 'WEEKLY_HOURS', 'INTEGER'),
         RequirementLevel::CONTRACTUAL, Comparator::MIN, ['min' => 10], false, true),
+    new RequirementProperty(new PropertyDefinition('p-language', 1, 'LANGUAGE', 'STRING'),
+        RequirementLevel::PREFERRED, Comparator::EXACT, ['value' => 'EN']),
 ]);
 $profile = new ProfileSnapshot('ci-candidate-profile-v1', 1, ContextType::PARTICIPANT,
     'candidate', 'candidate', [
@@ -60,6 +62,9 @@ $profile = new ProfileSnapshot('ci-candidate-profile-v1', 1, ContextType::PARTIC
         new PropertyAssignment('ci-assignment-hours', 1, 'candidate', 'p-hours', 1, 20,
             ContextType::PARTICIPANT, 'candidate', $validFrom, null, AssignmentStatus::ACTIVE,
             'SELF_DECLARATION', null, 'candidate', $validFrom),
+        new PropertyAssignment('ci-assignment-language', 1, 'candidate', 'p-language', 1, 'EN',
+            ContextType::PARTICIPANT, 'candidate', $validFrom, null, AssignmentStatus::ACTIVE,
+            'SELF_DECLARATION', null, 'candidate', $validFrom),
     ]);
 
 $store->saveRoleAssignment($role);
@@ -67,7 +72,7 @@ $store->saveRequirementProfile($requirements);
 $store->saveProfileSnapshot($profile);
 $disclosures->appendRevision(new DisclosureGrant(
     'ci-grant-1', 1, 'candidate', 'ci-project', $role->roleAssignmentId,
-    ['p-license', 'p-rate', 'p-hours'],
+    ['p-license', 'p-rate', 'p-hours', 'p-language'],
     [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION],
     $validFrom, null, 'candidate',
 ), $recordedAt);
@@ -95,7 +100,7 @@ $ranking = $app->rankMatchingRuns($issuer, 'project-owner', [
         'requirementProfileVersion' => 1,
         'minimumCoverageBasisPoints' => 10000,
         'rules' => [[
-            'propertyId' => 'p-license',
+            'propertyId' => 'p-language',
             'weight' => 100,
             'matchScoreBasisPoints' => 10000,
             'mismatchScoreBasisPoints' => 0,
