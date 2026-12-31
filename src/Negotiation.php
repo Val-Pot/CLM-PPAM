@@ -554,7 +554,7 @@ final class NegotiationEngine
             sort($value, SORT_STRING);
         }
         $payload = compact('action', 'propertyId', 'value', 'actorId', 'principalId', 'expectedRevision', 'proposalRevision', 'reason', 'priorSessionId', 'priorEventSequence');
-        $commandHash = CanonicalJson::hash($payload);
+        $commandHash = self::commandPayloadHash($payload);
         if ($existing = $this->idempotentReplay($session, $idempotencyKey, $commandHash)) return $existing;
         $this->assertOpen($session);
         $state = $session->replay()->properties[$propertyId] ?? new NegotiationPropertyState($propertyId, NegotiationPropertyStatus::NOT_STARTED, 0, 0, null, null, null, null, null, null, null);
@@ -622,7 +622,7 @@ final class NegotiationEngine
     private function sessionCommand(NegotiationSession $session, NegotiationAction $action, string $actorId, string $principalId, int $expectedRevision, string $idempotencyKey, ?string $reason): NegotiationSession
     {
         $payload = compact('action', 'actorId', 'principalId', 'expectedRevision', 'reason');
-        $commandHash = CanonicalJson::hash($payload);
+        $commandHash = self::commandPayloadHash($payload);
         if ($existing = $this->idempotentReplay($session, $idempotencyKey, $commandHash)) return $existing;
         $this->assertOpen($session);
         $replay = $session->replay();
@@ -749,6 +749,22 @@ final class NegotiationEngine
     private function assertOpen(NegotiationSession $session): void
     {
         if ($session->replay()->sessionStatus !== NegotiationSessionStatus::OPEN) throw new DomainException('Negotiation session is not OPEN.');
+    }
+
+    private static function commandPayloadHash(array $payload): string
+    {
+        $normalize = static function (mixed $value) use (&$normalize): mixed {
+            if ($value instanceof \\BackedEnum) return $value->value;
+            if (!is_array($value)) return $value;
+            if (array_is_list($value)) return array_map($normalize, $value);
+            ksort($value);
+            foreach ($value as $key => $item) $value[$key] = $normalize($item);
+            return $value;
+        };
+        return hash('sha256', json_encode(
+            $normalize($payload),
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        ));
     }
 
     private function idempotentReplay(NegotiationSession $session, string $key, string $commandHash): ?NegotiationSession
