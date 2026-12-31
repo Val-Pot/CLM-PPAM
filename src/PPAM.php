@@ -366,9 +366,13 @@ final class DecimalExact
     public static function isSupportedLegacy(mixed $value): bool
     {
         if (self::isSupported($value)) return true;
-        if (!is_string($value) || strlen($value) > 256
-            || preg_match('/^[+-]?(?:(?:[0-9]+(?:\\.[0-9]*)?)|(?:\\.[0-9]+))(?:[eE][+-]?[0-9]{1,3})?$/D', $value) !== 1) return false;
-        if (preg_match('/[eE]([+-]?[0-9]+)$/D', $value, $match) === 1 && abs((int) $match[1]) > 256) return false;
+        if (!is_string($value) || strlen($value) > 256) return false;
+        // Earlier releases persisted numeric strings accepted by PHP is_numeric(),
+        // including surrounding ASCII whitespace and exponent spellings with
+        // leading zeroes. Accept those forms only while reading legacy snapshots.
+        $legacy = trim($value);
+        if ($legacy === '' || preg_match('/^[+-]?(?:(?:[0-9]+(?:\\.[0-9]*)?)|(?:\\.[0-9]+))(?:[eE][+-]?[0-9]+)?$/D', $legacy) !== 1) return false;
+        if (preg_match('/[eE]([+-]?[0-9]+)$/D', $legacy, $match) === 1 && abs((int) $match[1]) > 256) return false;
         return true;
     }
 
@@ -415,10 +419,10 @@ final class DecimalExact
     private static function normalizeLegacy(int|float|string $value): int|float|string
     {
         if (!is_string($value)) return $value;
-        $raw = $value;
+        $raw = trim($value);
         $sign = '';
         if (str_starts_with($raw, '+')) $raw = substr($raw, 1);
-        if (preg_match('/^(-?)([0-9]*)(?:\\.([0-9]*))?([eE][+-]?[0-9]{1,3})?$/D', $raw, $match) !== 1) return $value;
+        if (preg_match('/^(-?)([0-9]*)(?:\\.([0-9]*))?([eE][+-]?[0-9]+)?$/D', $raw, $match) !== 1) return $value;
         $sign = $match[1];
         $whole = ltrim($match[2], '0');
         if ($whole === '') $whole = '0';
