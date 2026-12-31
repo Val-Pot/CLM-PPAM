@@ -550,7 +550,10 @@ final class AgreementDraftComposer
             'warnings' => $issueProjection($warnings),
         ];
         error_log('PPAM_DRAFT_TRACE: content hash start');
-        $contentHash = DraftCanonicalHash::hash($contentPayload);
+        $contentHash = hash('sha256', json_encode(
+            $contentPayload,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        ));
         error_log('PPAM_DRAFT_TRACE: content hash done');
 
         return new AgreementDraftResult(
