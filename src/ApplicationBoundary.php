@@ -180,7 +180,7 @@ SQL);
         $q->execute([$issuer, $subject, $operation, $key]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         if (!is_array($row)) return null;
-        if (!hash_equals((string) $row['input_hash'], CanonicalJson::hash($payload))) throw new DomainException('IDEMPOTENCY_CONFLICT');
+        if (!hash_equals((string) $row['input_hash'], self::idempotencyPayloadHash($payload))) throw new DomainException('IDEMPOTENCY_CONFLICT');
         $response = json_decode((string) $row['response_json'], true, 128, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
         if (!is_array($response)) throw new RuntimeException('Persisted idempotency response is invalid.');
         return $response;
@@ -199,6 +199,21 @@ SQL);
         $decoded = json_decode((string) $row['response_json'], true, 128, JSON_THROW_ON_ERROR);
         if (!is_array($decoded)) throw new RuntimeException('Persisted idempotency response is invalid.');
         return $decoded;
+    }
+
+    private static function idempotencyPayloadHash(array $payload): string
+    {
+        $normalize = static function (mixed $value) use (&$normalize): mixed {
+            if (!is_array($value)) return $value;
+            if (array_is_list($value)) return array_map($normalize, $value);
+            ksort($value);
+            foreach ($value as $key => $item) $value[$key] = $normalize($item);
+            return $value;
+        };
+        return hash('sha256', json_encode(
+            $normalize($payload),
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        ));
     }
 
     private function now(): string
