@@ -587,7 +587,7 @@ SQL);
             $matching = $this->lifecycle->loadMatchingRun($matchingRunId);
             $role = $this->lifecycle->loadRoleAssignment((string) ($matching->inputRefs['roleAssignmentId'] ?? ''));
             $membership = $this->assertProjectPrincipal($issuer, $subject, $role);
-            $legacySessionId = 'negotiation-' . substr(hash('sha256', $issuer . "\\0" . $subject . "\\0" . $idempotencyKey), 0, 32);
+            $legacySessionId = 'negotiation-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
             try {
                 $legacy = $this->lifecycle->loadNegotiationSession($legacySessionId);
             } catch (DomainException $e) {
@@ -630,7 +630,7 @@ SQL);
         );
         $membership = $this->assertProjectPrincipal($issuer, $subject, $role);
         if ($replay = $this->idempotentReplay($issuer, $subject, 'negotiations.start', $idempotencyKey, $payload)) return $replay;
-        $sessionId = 'negotiation-' . substr(hash('sha256', $issuer . "\\0" . $subject . "\\0" . $idempotencyKey), 0, 32);
+        $sessionId = 'negotiation-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
 
         try {
             $existing = $this->lifecycle->loadNegotiationSession($sessionId);
