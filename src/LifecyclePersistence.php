@@ -532,6 +532,7 @@ SQL);
 
     private function assertStoredIdentityAndInputs(RoleAssignment $role, RequirementProfile $requirements, MatchingResult $matching): void
     {
+        error_log('PPAM_VERIFY: role start');
         $roleQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_role_assignments WHERE role_assignment_id=?');
         $roleQuery->execute([$role->roleAssignmentId]);
         $roleHash = $roleQuery->fetchColumn();
@@ -539,6 +540,7 @@ SQL);
             throw new DomainException('Negotiation role assignment must be loaded from the PPAM-owned store.');
         }
 
+        error_log('PPAM_VERIFY: role done');
         // Verify the immutable bytes first, then compare normalized domain values.
         // Older PPAM versions preserved caller order in SET arrays; the current
         // canonical codec sorts those arrays. Re-hashing the decoded object alone
@@ -552,6 +554,7 @@ SQL);
             || !hash_equals((string) $requirementRow['content_hash'], hash('sha256', (string) $requirementRow['payload_json']))) {
             throw new DomainException('Negotiation requirements must be loaded from the PPAM-owned store.');
         }
+        error_log('PPAM_VERIFY: requirement row done');
         // The boundary has already loaded this immutable row. The persisted
         // MatchingRun pins its requirement-profile hash, and startSession()
         // verifies the supplied snapshot against that pin. Avoid constructing
@@ -565,8 +568,10 @@ SQL);
             throw new DomainException('Negotiation MatchingRun must be loaded from the PPAM-owned store.');
         }
 
+        error_log('PPAM_VERIFY: matching done');
         $profileRefs = $matching->inputRefs['profileSnapshots'] ?? null;
         if (!is_array($profileRefs)) throw new DomainException('MatchingRun profile snapshot references are missing.');
+        error_log('PPAM_VERIFY: refs count=' . count($profileRefs));
         foreach ($profileRefs as $ref) {
             if (!is_array($ref) || !is_string($ref['id'] ?? null) || !is_int($ref['version'] ?? null)) {
                 throw new DomainException('MatchingRun profile snapshot reference is malformed.');
@@ -574,6 +579,7 @@ SQL);
             $profileQuery = $this->pdo->prepare('SELECT 1 FROM ppam_profile_snapshots WHERE profile_id=? AND version=?');
             $profileQuery->execute([$ref['id'], $ref['version']]);
             if ($profileQuery->fetchColumn() === false) throw new DomainException('MatchingRun references a profile snapshot not stored in PPAM.');
+            error_log('PPAM_VERIFY: ref done');
         }
     }
 
