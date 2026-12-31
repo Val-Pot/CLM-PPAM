@@ -52,6 +52,19 @@ foreach (['EN,RU','RU,EN'] as $order) {
             RequirementLevel::PREFERRED, Comparator::EXACT, ['value' => 'yes'], false, false);
         $repository->saveRequirementProfile(new RequirementProfile('profile-ranked', 1, 'project', 'template', 1,
             [$contractual, $preferred]));
+        $repository->saveProfileSnapshot(new ProfileSnapshot('candidate', 2, ContextType::PARTICIPANT,
+            REVIEW4_SELLER, REVIEW4_SELLER, [
+                new PropertyAssignment('ranked-languages', 1, REVIEW4_SELLER, 'languages', 1, ['EN', 'RU'],
+                    ContextType::PARTICIPANT, REVIEW4_SELLER, REVIEW4_SINCE, null,
+                    AssignmentStatus::ACTIVE, 'SELF_DECLARATION', null, REVIEW4_SELLER, REVIEW4_SINCE),
+                new PropertyAssignment('ranked-preference', 1, REVIEW4_SELLER, 'rank-preference', 1, 'yes',
+                    ContextType::PARTICIPANT, REVIEW4_SELLER, REVIEW4_SINCE, null,
+                    AssignmentStatus::ACTIVE, 'SELF_DECLARATION', null, REVIEW4_SELLER, REVIEW4_SINCE),
+            ]));
+        $grants = new SqliteDisclosureGrantRepository($db);
+        $grants->appendRevision(new DisclosureGrant('grant', 2, REVIEW4_SELLER, 'project', 'role',
+            ['languages', 'rank-preference'], [DisclosurePurpose::MATCHING, DisclosurePurpose::NEGOTIATION],
+            REVIEW4_SINCE, null, REVIEW4_SELLER), gmdate('Y-m-d\\TH:i:s\\Z'));
         $rankMatching = $app->createMatchingRun(REVIEW4_ISSUER, REVIEW4_BUYER, [
             'roleAssignmentId' => 'role',
             'requirementProfileId' => 'profile-ranked',
@@ -65,7 +78,7 @@ foreach (['EN,RU','RU,EN'] as $order) {
                 'version' => 1,
                 'requirementProfileId' => 'profile-ranked',
                 'requirementProfileVersion' => 1,
-                'minimumCoverageBasisPoints' => 0,
+                'minimumCoverageBasisPoints' => 1,
                 'rules' => [[
                     'propertyId' => 'rank-preference',
                     'weight' => 1,
