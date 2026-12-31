@@ -887,6 +887,7 @@ final class RankingEngine
 
     public function rank(string $runId, string $createdAt, RankingProfile $profile, array $candidateResults): RankingRunResult
     {
+        error_log('PPAM_RANK_ENGINE: rank entered');
         if ($runId === '' || $createdAt === '' || $candidateResults === []) throw new DomainException('Ranking run metadata and candidate results are required.');
         new \DateTimeImmutable($createdAt);
         $seenRoleAssignments = [];
@@ -895,7 +896,9 @@ final class RankingEngine
         $matchingEvaluationInstant = null;
         $matchingCreatedAt = null;
         $seenParticipants = [];
+        error_log('PPAM_RANK_ENGINE: validation loop start');
         foreach ($candidateResults as $participantKey => $result) {
+            error_log('PPAM_RANK_ENGINE: validate candidate');
             if (!$result instanceof MatchingResult) throw new DomainException('Candidate results must be MatchingResult values keyed by participant ID.');
             // PHP casts canonical numeric-string keys (for example "42") to integers.
             $participantId = is_int($participantKey) ? (string) $participantKey : $participantKey;
@@ -925,13 +928,16 @@ final class RankingEngine
             elseif (!hash_equals($requirementProfileHash, $candidateRequirementHash)) throw new DomainException('Candidate matching results must use identical requirement profile content, not only matching IDs and versions.');
         }
 
+        error_log('PPAM_RANK_ENGINE: validation loop done');
         $rules = $profile->rules;
         usort($rules, static fn(PropertyScoreRule $a, PropertyScoreRule $b): int => strcmp($a->propertyId, $b->propertyId));
         $configuredWeight = array_sum(array_map(static fn(PropertyScoreRule $r): int => $r->weight, $rules));
         $rankable = [];
         $unrankable = [];
         $hashCandidates = [];
+        error_log('PPAM_RANK_ENGINE: scoring loop start');
         foreach ($candidateResults as $participantKey => $result) {
+            error_log('PPAM_RANK_ENGINE: score candidate');
             $participantId = is_int($participantKey) ? (string) $participantKey : $participantKey;
             if (!is_string($participantId) || trim($participantId) === '' || ($result->inputRefs['participantId'] ?? null) !== $participantId) throw new DomainException('Candidate result key does not match the participant pinned in its matching snapshot.');
             $normalizedProperties = $result->properties;
@@ -1001,6 +1007,7 @@ final class RankingEngine
             $rankable[] = new RankedCandidate($participantId, $result->runId, $result->inputSnapshotHash, $result->matchingRuleSetVersion, RankingStatus::RANKED, $result->eligibility, null, $scoreBasisPoints, $coverageBasisPoints, $appliedWeight, $configuredWeight, $contributions);
         }
 
+        error_log('PPAM_RANK_ENGINE: scoring loop done');
         usort($rankable, static fn(RankedCandidate $a, RankedCandidate $b): int => ($b->scoreBasisPoints <=> $a->scoreBasisPoints) ?: strcmp($a->participantId, $b->participantId));
         $ranked = [];
         $previousScore = null;
@@ -1013,11 +1020,17 @@ final class RankingEngine
         usort($unrankable, static fn(RankedCandidate $a, RankedCandidate $b): int => strcmp($a->participantId, $b->participantId));
         $ordered = [...$ranked, ...$unrankable];
         ksort($hashCandidates);
+        error_log('PPAM_RANK_ENGINE: sorting done');
         $hashPayload = [
             'rankingProfile' => ['id' => $profile->profileId, 'version' => $profile->version, 'requirementProfileId' => $profile->requirementProfileId, 'requirementProfileVersion' => $profile->requirementProfileVersion, 'minimumCoverageBasisPoints' => $profile->minimumCoverageBasisPoints, 'rules' => $rules],
             'candidateMatchingResults' => $hashCandidates,
         ];
-        return new RankingRunResult($runId, $createdAt, $matchingEvaluationInstant === null ? '' : (new \DateTimeImmutable($candidateResults[array_key_first($candidateResults)]->evaluationInstant))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.u\Z'), $profile->profileId, $profile->version, $profile->requirementProfileId, $profile->requirementProfileVersion, CanonicalJson::hash($hashPayload), $ordered);
+        error_log('PPAM_RANK_ENGINE: hash start');
+        $inputHash = CanonicalJson::hash($hashPayload);
+        error_log('PPAM_RANK_ENGINE: hash done');
+        $result = new RankingRunResult($runId, $createdAt, $matchingEvaluationInstant === null ? '' : (new \DateTimeImmutable($candidateResults[array_key_first($candidateResults)]->evaluationInstant))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.u\Z'), $profile->profileId, $profile->version, $profile->requirementProfileId, $profile->requirementProfileVersion, $inputHash, $ordered);
+        error_log('PPAM_RANK_ENGINE: result constructed');
+        return $result;
     }
 }
 
