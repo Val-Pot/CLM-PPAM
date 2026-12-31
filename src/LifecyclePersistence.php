@@ -511,13 +511,19 @@ SQL);
 
     private function insertSession(NegotiationSession $session): void
     {
+        error_log('PPAM_INSERT_TRACE: context start');
         $context = $this->contextOnly($session);
+        error_log('PPAM_INSERT_TRACE: context done');
         $json = LifecycleJsonCodec::encode($context);
+        error_log('PPAM_INSERT_TRACE: json encoded');
         $hash = $context->contextSnapshotHash();
+        error_log('PPAM_INSERT_TRACE: context hash computed');
         $this->pdo->prepare('INSERT INTO ppam_negotiation_sessions(session_id,matching_run_id,context_json,context_hash) VALUES(?,?,?,?)')
             ->execute([$session->sessionId, $session->matchingRunId, $json, $hash]);
+        error_log('PPAM_INSERT_TRACE: session row inserted');
         $this->pdo->prepare('INSERT INTO ppam_negotiation_session_heads(session_id,revision) VALUES(?,0)')
             ->execute([$session->sessionId]);
+        error_log('PPAM_INSERT_TRACE: head row inserted');
         if ($session->events !== []) {
             foreach ($session->events as $event) $this->insertEvent($session->sessionId, $event);
             $this->pdo->prepare('UPDATE ppam_negotiation_session_heads SET revision=? WHERE session_id=?')
