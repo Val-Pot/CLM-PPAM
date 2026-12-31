@@ -879,7 +879,9 @@ final class RankingEngine
      */
     public function rankPilot(string $runId, string $createdAt, RankingProfile $profile, array $candidateResults): RankingRunResult
     {
+        error_log('PPAM_RANK_ENGINE: pilot-safe start');
         $profile->assertPilotSafe();
+        error_log('PPAM_RANK_ENGINE: pilot-safe done; candidates=' . count($candidateResults));
         return $this->rank($runId, $createdAt, $profile, $candidateResults);
     }
 
