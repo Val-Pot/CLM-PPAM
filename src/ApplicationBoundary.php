@@ -572,6 +572,34 @@ SQL);
         return $result;
     }
 
+    public function getRankingRun(string $issuer, string $subject, string $runId): array
+    {
+        $ranking = $this->lifecycle->loadRankingRun($runId);
+        $projectId = null;
+        $visible = false;
+        foreach ($ranking->candidates as $candidate) {
+            $matching = $this->lifecycle->loadMatchingRun($candidate->matchingRunId);
+            $roleId = $matching->inputRefs['roleAssignmentId'] ?? '';
+            if (!is_string($roleId) || $roleId === '') throw new DomainException('INVALID_REQUEST');
+            $role = $this->lifecycle->loadRoleAssignment($roleId);
+            if ($projectId !== null && $projectId !== $role->projectId) {
+                throw new DomainException('RANKING_PROJECT_SCOPE_MISMATCH');
+            }
+            $projectId = $role->projectId;
+            $membership = $this->identities->resolveMembership($issuer, $subject, $role->projectId);
+            $isProjectPrincipal = $membership->membershipRole === 'PROJECT_PRINCIPAL'
+                && $membership->actorId === $membership->principalId
+                && $membership->principalId !== $role->participantId;
+            $isCandidate = $membership->membershipRole === 'PARTICIPANT'
+                && $membership->actorId === $membership->principalId
+                && $membership->principalId === $role->participantId;
+            if (!$isProjectPrincipal && !$isCandidate) throw new DomainException('FORBIDDEN');
+            if ($isProjectPrincipal || $membership->principalId === $candidate->participantId) $visible = true;
+        }
+        if (!$visible || $projectId === null) throw new DomainException('FORBIDDEN');
+        return $ranking->jsonSerialize();
+    }
+
     public function getMatchingRun(string $issuer, string $subject, string $runId): array
     {
         $matching = $this->lifecycle->loadMatchingRun($runId);
