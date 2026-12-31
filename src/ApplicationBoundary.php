@@ -570,10 +570,27 @@ SQL);
 
     public function startNegotiation(string $issuer, string $subject, array $payload, string $idempotencyKey): array
     {
-        self::assertKeys($payload, ['matchingRunId']);
+        self::assertKeys($payload, ['rankingRunId', 'matchingRunId']);
+        $rankingRunId = self::requiredString($payload, 'rankingRunId');
         $matchingRunId = self::requiredString($payload, 'matchingRunId');
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
+        $rankingRun = $this->lifecycle->loadRankingRun($rankingRunId);
+        $rankedCandidate = null;
+        foreach ($rankingRun->candidates as $candidate) {
+            if ($candidate->matchingRunId === $matchingRunId) {
+                if ($rankedCandidate !== null) throw new DomainException('RANKING_CANDIDATE_AMBIGUOUS');
+                $rankedCandidate = $candidate;
+            }
+        }
+        if ($rankedCandidate === null || $rankedCandidate->status !== RankingStatus::RANKED
+            || $rankedCandidate->eligibility !== Eligibility::ELIGIBLE) {
+            throw new DomainException('RANKING_CANDIDATE_NOT_SELECTABLE');
+        }
         $matching = $this->lifecycle->loadMatchingRun($matchingRunId);
+        if ($rankedCandidate->participantId !== ($matching->inputRefs['participantId'] ?? null)
+            || !hash_equals($rankedCandidate->matchingInputSnapshotHash, $matching->inputSnapshotHash)) {
+            throw new DomainException('RANKING_CANDIDATE_PROVENANCE_MISMATCH');
+        }
         $role = $this->lifecycle->loadRoleAssignment((string) ($matching->inputRefs['roleAssignmentId'] ?? ''));
         $requirementsRef = $matching->inputRefs['requirementProfile'] ?? [];
         $requirements = $this->lifecycle->loadRequirementProfile(
@@ -586,7 +603,7 @@ SQL);
 
         try {
             $existing = $this->lifecycle->loadNegotiationSession($sessionId);
-            if ($existing->matchingRunId !== $matchingRunId
+            if ($existing->matchingRunId !== $matchingRunId || $existing->rankingRunId !== $rankingRunId
                 || $existing->projectPrincipalId !== $membership->principalId) {
                 throw new DomainException('IDEMPOTENCY_CONFLICT');
             }
@@ -604,6 +621,7 @@ SQL);
             fn(NegotiationSession $persisted): array => $this->rememberIdempotentResponse(
                 $issuer, $subject, 'negotiations.start', $idempotencyKey, $payload, $this->sessionSummary($persisted),
             ),
+            [], $rankingRunId,
         );
     }
 
@@ -617,7 +635,7 @@ SQL);
             $session->roleTemplateId, $session->roleTemplateVersion, $session->profileSnapshotRefs,
             $session->disclosureSnapshotId, $session->disclosureGrantRevisions, $session->requirements,
             $session->matchingResult, $session->roleAssignment, $session->authorityGrants,
-            $session->priorSessionId, array_slice($session->events, 0, $eventCount),
+            $session->priorSessionId, array_slice($session->events, 0, $eventCount), $session->rankingRunId,
         );
     }
 
@@ -794,6 +812,7 @@ SQL);
             'revision' => $replay->sessionRevision,
             'eventCount' => count($session->events),
             'matchingRunId' => $session->matchingRunId,
+            'rankingRunId' => $session->rankingRunId,
             'projectPrincipalId' => $session->projectPrincipalId,
             'candidatePrincipalId' => $session->candidatePrincipalId,
             'startupWarnings' => $session->startupWarnings(),
