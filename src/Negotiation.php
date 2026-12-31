@@ -241,7 +241,16 @@ final readonly class NegotiationSession
 
     public function contextSnapshotHash(): string
     {
-        return CanonicalJson::hash([
+        $authorityGrants = array_map(static fn(NegotiationAuthorityGrant $grant): array => [
+            'actorId' => $grant->actorId,
+            'principalId' => $grant->principalId,
+            'authorityReference' => $grant->authorityReference,
+            'actions' => array_map(static fn(NegotiationAction $action): string => $action->value, $grant->actions),
+            'propertyIds' => $grant->propertyIds,
+            'validFrom' => $grant->validFrom,
+            'validUntil' => $grant->validUntil,
+        ], $this->authorityGrants);
+        $payload = self::normalizeContextHashValue([
             'sessionId' => $this->sessionId,
             'projectId' => $this->projectId,
             'roleAssignmentId' => $this->roleAssignmentId,
@@ -260,8 +269,21 @@ final readonly class NegotiationSession
             'profileSnapshotRefs' => $this->profileSnapshotRefs,
             'disclosureSnapshotId' => $this->disclosureSnapshotId,
             'disclosureGrantRevisions' => $this->disclosureGrantRevisions,
-            'authorityGrants' => $this->authorityGrants,
+            'authorityGrants' => $authorityGrants,
         ]);
+        return hash('sha256', json_encode(
+            $payload,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        ));
+    }
+
+    private static function normalizeContextHashValue(mixed $value): mixed
+    {
+        if (!is_array($value)) return $value;
+        if (array_is_list($value)) return array_map(self::normalizeContextHashValue(...), $value);
+        ksort($value);
+        foreach ($value as $key => $item) $value[$key] = self::normalizeContextHashValue($item);
+        return $value;
     }
 }
 
