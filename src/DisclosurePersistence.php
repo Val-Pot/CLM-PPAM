@@ -194,11 +194,24 @@ SQL);
         }
         $query->closeCursor();
         error_log('PPAM_GUARD_TRACE: disclosure rows loaded=' . count($grants));
+        $grantProjection = array_map(static fn(DisclosureGrant $grant): array => [
+            'grantId' => $grant->grantId,
+            'revision' => $grant->revision,
+            'participantId' => $grant->participantId,
+            'projectId' => $grant->projectId,
+            'roleAssignmentId' => $grant->roleAssignmentId,
+            'propertyIds' => $grant->propertyIds,
+            'purposes' => array_map(static fn(DisclosurePurpose $purpose): string => $purpose->value, $grant->purposes),
+            'validFrom' => $grant->validFrom,
+            'validUntil' => $grant->validUntil,
+            'grantor' => $grant->grantor,
+            'revokedAt' => $grant->revokedAt,
+        ], $grants);
         $snapshotId = 'disclosure-' . substr(hash('sha256', CanonicalJson::encode([
             'participantId' => $role->participantId,
             'projectId' => $role->projectId,
             'roleAssignmentId' => $role->roleAssignmentId,
-            'grants' => $grants,
+            'grants' => $grantProjection,
         ])), 0, 32);
         return new DisclosureSnapshot($snapshotId, $grants);
     }
