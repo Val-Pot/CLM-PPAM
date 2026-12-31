@@ -576,7 +576,6 @@ SQL);
     {
         $ranking = $this->lifecycle->loadRankingRun($runId);
         $projectId = null;
-        $visible = false;
         foreach ($ranking->candidates as $candidate) {
             $matching = $this->lifecycle->loadMatchingRun($candidate->matchingRunId);
             $roleId = $matching->inputRefs['roleAssignmentId'] ?? '';
@@ -586,17 +585,13 @@ SQL);
                 throw new DomainException('RANKING_PROJECT_SCOPE_MISMATCH');
             }
             $projectId = $role->projectId;
-            $membership = $this->identities->resolveMembership($issuer, $subject, $role->projectId);
-            $isProjectPrincipal = $membership->membershipRole === 'PROJECT_PRINCIPAL'
-                && $membership->actorId === $membership->principalId
-                && $membership->principalId !== $role->participantId;
-            $isCandidate = $membership->membershipRole === 'PARTICIPANT'
-                && $membership->actorId === $membership->principalId
-                && $membership->principalId === $role->participantId;
-            if (!$isProjectPrincipal && !$isCandidate) throw new DomainException('FORBIDDEN');
-            if ($isProjectPrincipal || $membership->principalId === $candidate->participantId) $visible = true;
         }
-        if (!$visible || $projectId === null) throw new DomainException('FORBIDDEN');
+        if ($projectId === null) throw new DomainException('NOT_FOUND');
+        $membership = $this->identities->resolveMembership($issuer, $subject, $projectId);
+        if ($membership->membershipRole !== 'PROJECT_PRINCIPAL'
+            || $membership->actorId !== $membership->principalId) {
+            throw new DomainException('FORBIDDEN');
+        }
         return $ranking->jsonSerialize();
     }
 
