@@ -120,6 +120,7 @@ function ci_summary(NegotiationSession $session): array
             'revision' => $state->revision,
             'activeProposalRevision' => $state->activeProposalRevision,
             'activeValue' => $state->activeValue,
+            'agreedValue' => $state->agreedValue,
             'activeProposerPrincipalId' => $state->activeProposerPrincipalId,
             'activeProposalSequence' => $state->activeProposalSequence,
             'agreedProposalRevision' => $state->agreedProposalRevision,
