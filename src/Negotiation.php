@@ -342,12 +342,14 @@ final class NegotiationEngine
     ): NegotiationSession {
         error_log('PPAM_ENGINE_TRACE: start entered');
         $candidatePrincipalId = $roleAssignment->participantId;
+        error_log('PPAM_ENGINE_TRACE: candidate principal loaded');
         if ($sessionId === '' || $projectPrincipalId === '' || $projectPrincipalId === $candidatePrincipalId) throw new DomainException('A session requires two distinct principal parties.');
         if ($requirements->projectId !== $roleAssignment->projectId
             || $requirements->roleTemplateId !== $roleAssignment->roleTemplateId
             || $requirements->roleTemplateVersion !== $roleAssignment->roleTemplateVersion) {
             throw new DomainException('Negotiation requirement snapshot does not match the role assignment.');
         }
+        error_log('PPAM_ENGINE_TRACE: role and requirements compatible');
         $refs = $matchingResult->inputRefs;
         if (($refs['participantId'] ?? null) !== $candidatePrincipalId
             || ($refs['roleAssignmentId'] ?? null) !== $roleAssignment->roleAssignmentId
@@ -355,8 +357,10 @@ final class NegotiationEngine
             || ($refs['requirementProfile']['version'] ?? null) !== $requirements->version) {
             throw new DomainException('MatchingRun does not pin the supplied candidate, role assignment, or requirement profile.');
         }
+        error_log('PPAM_ENGINE_TRACE: matching refs verified');
         $sorted = $requirements->properties;
         usort($sorted, static fn(RequirementProperty $a, RequirementProperty $b): int => strcmp($a->definition->propertyId, $b->definition->propertyId));
+        error_log('PPAM_ENGINE_TRACE: requirements sorted');
         $propertyProjection = static fn(RequirementProperty $property): array => [
             'definition' => [
                 'propertyId' => $property->definition->propertyId,
@@ -381,7 +385,9 @@ final class NegotiationEngine
             'roleTemplateVersion' => $requirements->roleTemplateVersion,
             'properties' => array_map($propertyProjection, $sorted),
         ];
+        error_log('PPAM_ENGINE_TRACE: profile payload built');
         $expectedHash = CanonicalJson::hash($profileHashPayload);
+        error_log('PPAM_ENGINE_TRACE: profile hash computed');
         $legacyExpectedHash = CanonicalJson::hashLegacy($profileHashPayload);
         // Older PPAM versions sorted numeric-looking property IDs numerically.
         // Rebuild that exact historical order without coercing IDs to integers.
