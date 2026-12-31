@@ -446,12 +446,13 @@ SQL);
         return $this->transaction(function () use (
             $engine, $runId, $createdAt, $rankingProfileId, $rankingProfileVersion, $candidateRunIds,
         ): RankingRunResult {
-            if ($runId === '' || $candidateRunIds === [] || !array_is_list(array_values($candidateRunIds))) {
+            if ($runId === '' || $candidateRunIds === []) {
                 throw new DomainException('Ranking run identity and persisted candidate mapping are required.');
             }
             $profile = $this->loadRankingProfile($rankingProfileId, $rankingProfileVersion);
             $candidateResults = [];
-            foreach ($candidateRunIds as $participantId => $matchingRunId) {
+            foreach ($candidateRunIds as $participantKey => $matchingRunId) {
+                $participantId = is_int($participantKey) ? (string) $participantKey : $participantKey;
                 if (!is_string($participantId) || trim($participantId) === '' || !is_string($matchingRunId) || $matchingRunId === '') {
                     throw new DomainException('Ranking candidate mapping must contain non-empty participant and MatchingRun IDs.');
                 }
