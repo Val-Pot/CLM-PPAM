@@ -18,6 +18,85 @@ final class LifecycleJsonCodec
         return CanonicalJson::encode($value);
     }
 
+    public static function encodeNegotiationContext(NegotiationSession $session): string
+    {
+        $requirements = $session->requirements;
+        $requirementProperties = array_map(static fn(RequirementProperty $property): array => [
+            'definition' => [
+                'propertyId' => $property->definition->propertyId,
+                'version' => $property->definition->version,
+                'code' => $property->definition->code,
+                'valueType' => $property->definition->valueType,
+                'cardinality' => $property->definition->cardinality,
+                'allowedValues' => $property->definition->allowedValues,
+            ],
+            'level' => $property->level->value,
+            'comparator' => $property->comparator->value,
+            'constraint' => $property->constraint,
+            'evidenceRequired' => $property->evidenceRequired,
+            'negotiable' => $property->negotiable,
+            'missingEligibility' => $property->missingEligibility->value,
+            'unverifiedEligibility' => $property->unverifiedEligibility->value,
+            'rejectedEligibility' => $property->rejectedEligibility->value,
+        ], $requirements->properties);
+        $matching = $session->matchingResult->toArray();
+        $matching['auditTrace'] = $session->matchingResult->auditTrace;
+        $role = [
+            'roleAssignmentId' => $session->roleAssignment->roleAssignmentId,
+            'projectId' => $session->roleAssignment->projectId,
+            'participantId' => $session->roleAssignment->participantId,
+            'roleTemplateId' => $session->roleAssignment->roleTemplateId,
+            'roleTemplateVersion' => $session->roleAssignment->roleTemplateVersion,
+        ];
+        $authorityGrants = array_map(static fn(NegotiationAuthorityGrant $grant): array => [
+            'actorId' => $grant->actorId,
+            'principalId' => $grant->principalId,
+            'authorityReference' => $grant->authorityReference,
+            'actions' => array_map(static fn(NegotiationAction $action): string => $action->value, $grant->actions),
+            'propertyIds' => $grant->propertyIds,
+            'validFrom' => $grant->validFrom,
+            'validUntil' => $grant->validUntil,
+        ], $session->authorityGrants);
+        return json_encode([
+            'sessionId' => $session->sessionId,
+            'projectId' => $session->projectId,
+            'roleAssignmentId' => $session->roleAssignmentId,
+            'projectPrincipalId' => $session->projectPrincipalId,
+            'candidatePrincipalId' => $session->candidatePrincipalId,
+            'matchingRunId' => $session->matchingRunId,
+            'matchingCreatedAt' => $session->matchingCreatedAt,
+            'evaluationInstant' => $session->evaluationInstant,
+            'matchingInputSnapshotHash' => $session->matchingInputSnapshotHash,
+            'requirementProfileId' => $session->requirementProfileId,
+            'requirementProfileVersion' => $session->requirementProfileVersion,
+            'requirementProfileHash' => $session->requirementProfileHash,
+            'roleTemplateId' => $session->roleTemplateId,
+            'roleTemplateVersion' => $session->roleTemplateVersion,
+            'profileSnapshotRefs' => $session->profileSnapshotRefs,
+            'disclosureSnapshotId' => $session->disclosureSnapshotId,
+            'disclosureGrantRevisions' => $session->disclosureGrantRevisions,
+            'requirements' => [
+                'profileId' => $requirements->profileId,
+                'version' => $requirements->version,
+                'projectId' => $requirements->projectId,
+                'roleTemplateId' => $requirements->roleTemplateId,
+                'roleTemplateVersion' => $requirements->roleTemplateVersion,
+                'properties' => $requirementProperties,
+            ],
+            'matchingResult' => $matching,
+            'roleAssignment' => $role,
+            'authorityGrants' => $authorityGrants,
+            'priorSessionId' => $session->priorSessionId,
+            'events' => [],
+            'rankingRunId' => $session->rankingRunId,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+    }
+
+    private static function encodeSessionValue(array $value): string
+    {
+        return json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+    }
+
     private static function decode(string $json): array
     {
         $value = json_decode($json, true, 128, JSON_THROW_ON_ERROR);
@@ -128,9 +207,9 @@ final class LifecycleJsonCodec
     public static function negotiationContext(string $json, array $events): NegotiationSession
     {
         $d = self::decode($json);
-        $requirements = self::requirementProfile(self::encode($d['requirements']));
-        $matching = self::matchingResult(self::encode($d['matchingResult']));
-        $role = self::roleAssignment(self::encode($d['roleAssignment']));
+        $requirements = self::requirementProfile(self::encodeSessionValue($d['requirements']));
+        $matching = self::matchingResult(self::encodeSessionValue($d['matchingResult']));
+        $role = self::roleAssignment(self::encodeSessionValue($d['roleAssignment']));
         $grants = array_map(static function (array $g): NegotiationAuthorityGrant {
             return new NegotiationAuthorityGrant(
                 $g['actorId'], $g['principalId'], $g['authorityReference'],
@@ -514,7 +593,7 @@ SQL);
         error_log('PPAM_INSERT_TRACE: context start');
         $context = $this->contextOnly($session);
         error_log('PPAM_INSERT_TRACE: context done');
-        $json = LifecycleJsonCodec::encode($context);
+        $json = LifecycleJsonCodec::encodeNegotiationContext($context);
         error_log('PPAM_INSERT_TRACE: json encoded');
         $hash = $context->contextSnapshotHash();
         error_log('PPAM_INSERT_TRACE: context hash computed');
