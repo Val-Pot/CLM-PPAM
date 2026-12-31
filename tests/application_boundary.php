@@ -563,10 +563,13 @@ try {
         && ($httpProposalRead['properties']['p-rate']['activeProposerPrincipalId'] ?? null) === $role->participantId
         && ($httpProposalRead['properties']['p-rate']['activeProposalSequence'] ?? null) === 1,
         'HTTP negotiation read must expose the active proposal value, proposer and sequence.');
-    $httpCall('negotiations/accept', [
+    $httpRateAccepted = $httpCall('negotiations/accept', [
         'sessionId' => $httpSessionId, 'propertyId' => 'p-rate',
         'proposalRevision' => 1, 'expectedPropertyRevision' => 1,
     ], 'http-accept-rate-001', $projectIdentity);
+    appAssert(($httpRateAccepted['properties']['p-rate']['status'] ?? null) === 'AGREED'
+        && ($httpRateAccepted['properties']['p-rate']['agreedValue'] ?? null) === 30,
+        'HTTP negotiation response must expose the exact agreed contractual value.');
     $httpCall('negotiations/propose', [
         'sessionId' => $httpSessionId, 'propertyId' => 'p-hours',
         'value' => 20, 'expectedPropertyRevision' => 0,
