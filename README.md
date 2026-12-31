@@ -34,7 +34,7 @@ The P1/P2 runner executes profile resolution, matching, ranking, and boundary sc
 
 - `src/PPAM.php` — P1 matching core and P2 ranking engine.
 - `src/DisclosurePersistence.php` — append-only SQLite grant revisions, revocation history, trusted matching projection, and negotiation-start consent guard.
-- `src/LifecyclePersistence.php` — explicit JSON codecs and PPAM-owned SQLite persistence for profile snapshots, requirement versions, role assignments, MatchingRuns, immutable RankingProfiles/RankingRuns, negotiation sessions/events, and drafts.
+- `src/LifecyclePersistence.php` — explicit JSON codecs and PPAM-owned SQLite persistence for profile snapshots, requirement versions, role assignments, MatchingRuns, immutable RankingProfiles/RankingRuns, negotiation sessions/events with RankingRun provenance, and drafts.
 - `src/Negotiation.php` — standalone P3 negotiation engine.
 - `src/AgreementDraft.php` — standalone P4 Agreement Draft Composer.
 - `tests/run.php` — P1/P2 acceptance and boundary scenarios.
