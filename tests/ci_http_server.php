@@ -126,6 +126,7 @@ function ci_summary(NegotiationSession $session): array
             'activeProposerPrincipalId' => $state->activeProposerPrincipalId,
             'activeProposalSequence' => $state->activeProposalSequence,
             'agreedProposalRevision' => $state->agreedProposalRevision,
+            'agreedValue' => $state->agreedValue,
         ];
     }
     ksort($properties);
