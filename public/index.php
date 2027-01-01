@@ -168,7 +168,7 @@ try {
             $identity['issuer'], $identity['subject'], ppam_required_string($payload, 'runId'),
             );
         })(),
-        '/internal/v1/ranking/get' => (function () use ($application, $identity, $payload): array {
+        '/internal/v1/ranking/get' => (function () use ($application, $identity, $payload, $requestId): array {
             ppam_assert_keys($payload, ['runId']);
             return $application->getRankingRun(
                 $identity['issuer'], $identity['subject'], ppam_required_string($payload, 'runId'), $requestId,
