@@ -277,6 +277,47 @@ final readonly class NegotiationSession
         ));
     }
 
+    /**
+     * Hash format used by sessions persisted before RankingRun was pinned.
+     * This is read-only compatibility: all legacy fields are still compared.
+     */
+    public function legacyContextSnapshotHash(): string
+    {
+        $authorityGrants = array_map(static fn(NegotiationAuthorityGrant $grant): array => [
+            'actorId' => $grant->actorId,
+            'principalId' => $grant->principalId,
+            'authorityReference' => $grant->authorityReference,
+            'actions' => array_map(static fn(NegotiationAction $action): string => $action->value, $grant->actions),
+            'propertyIds' => $grant->propertyIds,
+            'validFrom' => $grant->validFrom,
+            'validUntil' => $grant->validUntil,
+        ], $this->authorityGrants);
+        $payload = self::normalizeContextHashValue([
+            'sessionId' => $this->sessionId,
+            'projectId' => $this->projectId,
+            'roleAssignmentId' => $this->roleAssignmentId,
+            'projectPrincipalId' => $this->projectPrincipalId,
+            'candidatePrincipalId' => $this->candidatePrincipalId,
+            'matchingRunId' => $this->matchingRunId,
+            'matchingCreatedAt' => $this->matchingCreatedAt,
+            'evaluationInstant' => $this->evaluationInstant,
+            'matchingInputSnapshotHash' => $this->matchingInputSnapshotHash,
+            'requirementProfileId' => $this->requirementProfileId,
+            'requirementProfileVersion' => $this->requirementProfileVersion,
+            'requirementProfileHash' => $this->requirementProfileHash,
+            'roleTemplateId' => $this->roleTemplateId,
+            'roleTemplateVersion' => $this->roleTemplateVersion,
+            'profileSnapshotRefs' => $this->profileSnapshotRefs,
+            'disclosureSnapshotId' => $this->disclosureSnapshotId,
+            'disclosureGrantRevisions' => $this->disclosureGrantRevisions,
+            'authorityGrants' => $authorityGrants,
+        ]);
+        return hash('sha256', json_encode(
+            $payload,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        ));
+    }
+
     private static function normalizeContextHashValue(mixed $value): mixed
     {
         if (!is_array($value)) return $value;
