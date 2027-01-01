@@ -116,11 +116,11 @@ The trusted identity path is:
 5. PPAM resolves that pair through its own identity mapping to a PPAM actor.
 6. PPAM evaluates project membership, principal participation, operation permissions and representative authority using PPAM-owned policy/data.
 
-The PPAM identity mapping is keyed by the exact `(issuer, subject)` pair and maps to one active PPAM actor. Missing, inactive or ambiguous mappings fail closed.
+The PPAM identity mapping is keyed by the exact `(issuer, subject)` pair and maps to one active PPAM actor. Missing, inactive or ambiguous mappings fail closed. PPAM project administrator grants are separate project-scoped authorization records; they are not principal memberships and cannot be used to act as either negotiation party.
 
 CLM ActorContext proves the authenticated CLM-side identity; it does not grant PPAM permissions. CLM ACL is not reused as a substitute for PPAM authorization. Principal identity is derived from PPAM project/session state, not accepted from the caller as authority.
 
-Representative authority is checked inside PPAM for the exact principal, actor, action, property scope and validity instant. An authority reference supplied by a client is not proof of authority.
+Representative authority is checked inside PPAM for the exact principal, actor, action, property scope and validity instant. An authority reference supplied by a client is not proof of authority. Administrative closure requires an active PPAM_ADMIN grant for the session project and appends SESSION_ADMIN_CLOSE with the administrator actor, reason and PPAM_ADMIN authority marker. It does not imply agreement or draft completion.
 
 For the CI-only proof, identity mappings and permissions may be deterministic test fixtures. They must be explicitly labelled test-only and must not be promoted as production identity or authorization stores.
 
