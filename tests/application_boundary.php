@@ -262,6 +262,24 @@ appThrows(fn() => $app->getRankingRun(
     $candidateIdentity['issuer'], $candidateIdentity['subject'], $directRanking['runId'],
 ), 'FORBIDDEN');
 
+// A previously valid idempotency key must not bypass a later membership
+// revocation. Ranking replay revalidates the current project-principal grant.
+$disablePrincipal = $pdo->prepare(
+    "UPDATE ppam_project_memberships SET status='DISABLED' WHERE project_id=? AND actor_id='project-owner' AND principal_id='project-owner'"
+);
+$disablePrincipal->execute([$role->projectId]);
+$disablePrincipal->closeCursor();
+appThrows(fn() => $app->rankMatchingRuns(
+    $projectIdentity['issuer'], $projectIdentity['subject'],
+    ['matchingRunIds' => [$matching['runId']], 'rankingProfile' => $directRankingProfile],
+    'direct-ranking-001',
+), 'PPAM_IDENTITY_NOT_MAPPED');
+$enablePrincipal = $pdo->prepare(
+    "UPDATE ppam_project_memberships SET status='ACTIVE' WHERE project_id=? AND actor_id='project-owner' AND principal_id='project-owner'"
+);
+$enablePrincipal->execute([$role->projectId]);
+$enablePrincipal->closeCursor();
+
 // An idempotency response is only a lookup key, not an authoritative RankingRun.
 // Corrupting the durable aggregate must make replay fail closed instead of
 // returning the cached JSON from ppam_ranking_runs.
