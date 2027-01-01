@@ -329,22 +329,13 @@ SQL);
 
     public function createMatchingBatch(string $issuer, string $subject, array $payload, string $idempotencyKey): array
     {
-        // Enclose the complete batch lifecycle in a SQLite savepoint. This composes
-        // with an existing unit of work while ensuring the PROCESSING marker,
-        // child MatchingRuns and COMPLETE result roll back together on failure.
-        // SQLite's write lock and unique idempotency key serialize competing inserts.
-        $this->pdo->exec('SAVEPOINT ppam_matching_batch');
-        try {
-            $result = $this->createMatchingBatchWithinTransaction(
+        // The repository owns transaction coordination so nested lifecycle
+        // writes use savepoints even when PDO cannot observe SQL transaction state.
+        return $this->lifecycle->transactional(fn(): array =>
+            $this->createMatchingBatchWithinTransaction(
                 $issuer, $subject, $payload, $idempotencyKey,
-            );
-            $this->pdo->exec('RELEASE SAVEPOINT ppam_matching_batch');
-            return $result;
-        } catch (Throwable $error) {
-            $this->pdo->exec('ROLLBACK TO SAVEPOINT ppam_matching_batch');
-            $this->pdo->exec('RELEASE SAVEPOINT ppam_matching_batch');
-            throw $error;
-        }
+            )
+        );
     }
 
     private function createMatchingBatchWithinTransaction(
