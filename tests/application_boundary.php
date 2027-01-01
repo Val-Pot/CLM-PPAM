@@ -270,6 +270,7 @@ $rankingHashQuery->execute([$directRanking['runId']]);
 $originalRankingHash = $rankingHashQuery->fetchColumn();
 appAssert(is_string($originalRankingHash) && $originalRankingHash !== '',
     'RankingRun fixture must have an immutable content hash.');
+$pdo->exec('DROP TRIGGER IF EXISTS ppam_persisted_ranking_runs_no_update');
 $corruptRankingHash = $pdo->prepare('UPDATE ppam_persisted_ranking_runs SET content_hash=? WHERE run_id=?');
 $corruptRankingHash->execute([str_repeat('0', 64), $directRanking['runId']]);
 try {
@@ -281,6 +282,7 @@ try {
 } finally {
     $restoreRankingHash = $pdo->prepare('UPDATE ppam_persisted_ranking_runs SET content_hash=? WHERE run_id=?');
     $restoreRankingHash->execute([$originalRankingHash, $directRanking['runId']]);
+    $pdo->exec("CREATE TRIGGER ppam_persisted_ranking_runs_no_update BEFORE UPDATE ON ppam_persisted_ranking_runs BEGIN SELECT RAISE(ABORT, 'PPAM lifecycle history is immutable'); END");
 }
 
 $atomicRankingProfile = $directRankingProfile;
