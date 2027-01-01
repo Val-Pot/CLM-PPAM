@@ -45,6 +45,26 @@ $disclosures = new SqliteDisclosureGrantRepository($pdo);
 $identities = new SqliteIdentityRepository($pdo);
 $app = new PPAMApplicationService($pdo, $store, $disclosures, $identities);
 
+/* Identity binding lifecycle: immutable event history plus a fail-closed current projection. */
+$identityLifecyclePdo = new PDO('sqlite::memory:');
+$identityLifecycle = new SqliteIdentityRepository($identityLifecyclePdo);
+$identityLifecycle->bindByOperator('https://identity.lifecycle/', 'subject-1', 'actor-old', $recordedAt = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d\\TH:i:s.u\\Z'), 'operator-1', 'Initial verified binding');
+$identityLifecycle->grantMembership('project-lifecycle', 'actor-old', 'actor-old', 'PROJECT_PRINCIPAL', $recordedAt);
+appAssert($identityLifecycle->resolveMembership('https://identity.lifecycle/', 'subject-1', 'project-lifecycle')->actorId === 'actor-old',
+    'An active identity binding must resolve to its provisioned actor.');
+$identityLifecycle->revokeBinding('https://identity.lifecycle/', 'subject-1', $recordedAt, 'operator-1', 'Credential compromised');
+appThrows(fn() => $identityLifecycle->resolveMembership('https://identity.lifecycle/', 'subject-1', 'project-lifecycle'), 'PPAM_IDENTITY_NOT_MAPPED');
+appThrows(fn() => $identityLifecycle->bindByOperator('https://identity.lifecycle/', 'subject-1', 'actor-old', $recordedAt, 'operator-1', 'Attempted implicit reactivation'),
+    'IDENTITY_BINDING_REQUIRES_EXPLICIT_REBIND');
+appThrows(fn() => $identityLifecycle->rebind('https://identity.lifecycle/', 'subject-1', 'actor-new', $recordedAt, 'operator-1', 'Reassign verified subject', false),
+    'IDENTITY_REBIND_CONFIRMATION_REQUIRED');
+$identityLifecycle->rebind('https://identity.lifecycle/', 'subject-1', 'actor-new', $recordedAt, 'operator-2', 'Verified reassignment approved', true);
+$identityLifecycle->grantMembership('project-lifecycle', 'actor-new', 'actor-new', 'PROJECT_PRINCIPAL', $recordedAt);
+appAssert($identityLifecycle->resolveMembership('https://identity.lifecycle/', 'subject-1', 'project-lifecycle')->actorId === 'actor-new',
+    'Explicitly confirmed rebind must resolve only to the new actor.');
+appAssert((int)$identityLifecyclePdo->query("SELECT COUNT(*) FROM ppam_identity_binding_events WHERE issuer='https://identity.lifecycle/' AND subject='subject-1'")->fetchColumn() === 3,
+    'Binding, revocation and rebind must remain as three immutable audit events.');
+
 $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
 $recordedAt = $now->format('Y-m-d\TH:i:s.u\Z');
 $evaluationInstant = $now->modify('-1 minute')->format('Y-m-d\TH:i:s\Z');
