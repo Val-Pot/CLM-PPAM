@@ -282,6 +282,55 @@ $tests['P3-NEG-019 prior-term continuation cannot cross project principal or rol
     );
 };
 
+$tests['P3-NEG-020 legacy context hash exactly matches the pre-rankingRunId canonical contract'] = static function (): void {
+    $grant = new NegotiationAuthorityGrant(
+        'representative-1',
+        'candidate-1',
+        'power-of-attorney-2026',
+        [NegotiationAction::PROPOSE, NegotiationAction::ACCEPT],
+        ['p-rate', 'p-hours'],
+        '2026-12-01T00:00:00Z',
+        '2027-01-01T00:00:00Z',
+    );
+    [, $session] = newNegotiation(Eligibility::ELIGIBLE, [$grant]);
+    $expected = PPAM\CanonicalJson::hash([
+        'sessionId' => $session->sessionId,
+        'projectId' => $session->projectId,
+        'roleAssignmentId' => $session->roleAssignmentId,
+        'projectPrincipalId' => $session->projectPrincipalId,
+        'candidatePrincipalId' => $session->candidatePrincipalId,
+        'matchingRunId' => $session->matchingRunId,
+        'matchingCreatedAt' => $session->matchingCreatedAt,
+        'evaluationInstant' => $session->evaluationInstant,
+        'matchingInputSnapshotHash' => $session->matchingInputSnapshotHash,
+        'requirementProfileId' => $session->requirementProfileId,
+        'requirementProfileVersion' => $session->requirementProfileVersion,
+        'requirementProfileHash' => $session->requirementProfileHash,
+        'roleTemplateId' => $session->roleTemplateId,
+        'roleTemplateVersion' => $session->roleTemplateVersion,
+        'profileSnapshotRefs' => $session->profileSnapshotRefs,
+        'disclosureSnapshotId' => $session->disclosureSnapshotId,
+        'disclosureGrantRevisions' => $session->disclosureGrantRevisions,
+        'authorityGrants' => $session->authorityGrants,
+    ]);
+    negotiationAssert($session->legacyContextSnapshotHash() === $expected,
+        'Legacy hash must match the exact pre-rankingRunId CanonicalJson hash, including authority grant objects.');
+    $changed = new PPAM\NegotiationSession(
+        $session->sessionId, $session->projectId, $session->roleAssignmentId,
+        $session->projectPrincipalId, $session->candidatePrincipalId,
+        $session->matchingRunId, $session->matchingCreatedAt, $session->evaluationInstant,
+        $session->matchingInputSnapshotHash, $session->requirementProfileId,
+        $session->requirementProfileVersion, $session->requirementProfileHash,
+        $session->roleTemplateId, $session->roleTemplateVersion,
+        $session->profileSnapshotRefs, $session->disclosureSnapshotId,
+        $session->disclosureGrantRevisions, $session->requirements,
+        $session->matchingResult, $session->roleAssignment, $session->authorityGrants,
+        $session->priorSessionId, [], 'ranking-run-new',
+    );
+    negotiationAssert($changed->legacyContextSnapshotHash() === $expected,
+        'Legacy hash excludes only the subsequently introduced rankingRunId.');
+};
+
 $passed = 0;
 $failed = 0;
 foreach ($tests as $name => $test) {

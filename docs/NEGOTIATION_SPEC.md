@@ -52,6 +52,7 @@ Supported commands/events:
 - SESSION_COMPLETE
 - SESSION_CANCEL
 - SESSION_CLOSE
+- SESSION_ADMIN_CLOSE (application-boundary administrative action)
 
 Every event records a sequential event number/ID, idempotency key and command hash, session/property IDs, proposal revision and value where applicable, canonical value hash, actor, represented principal, authority reference, server-assigned timestamp, reason, superseded/answered event reference, expected property revision, and before/after states.
 
@@ -111,7 +112,7 @@ SESSION_COMPLETE is allowed only when:
 3. the completing actor is one of the two principals or has explicit session-scoped authority;
 4. the completion event is appended with the current expected session revision.
 
-A session may instead be cancelled or closed with unresolved properties. CANCEL and CLOSE require a reason and never imply a complete agreement or draft.
+A session may instead be cancelled or closed with unresolved properties. CANCEL and CLOSE require a reason and never imply a complete agreement or draft. An active project-scoped PPAM administrator may close an open session through the trusted application boundary. This is recorded as SESSION_ADMIN_CLOSE with the administrator actor and PPAM_ADMIN authority marker, distinct from either principal's SESSION_CLOSE. It cannot alter a completed or already closed session, cannot mark properties AGREED, and cannot create an AgreementDraft.
 
 Matching agreement-readiness is not party consent. Only the exact proposal acceptance events establish AGREED.
 

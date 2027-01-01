@@ -32,6 +32,7 @@ enum NegotiationAction: string
     case COMPLETE = 'SESSION_COMPLETE';
     case CANCEL = 'SESSION_CANCEL';
     case CLOSE = 'SESSION_CLOSE';
+    case ADMIN_CLOSE = 'SESSION_ADMIN_CLOSE';
     case DRAFT_SCOPE = 'DRAFT_SCOPE';
 }
 
@@ -277,6 +278,37 @@ final readonly class NegotiationSession
         ));
     }
 
+    /**
+     * Hash format used by sessions persisted before RankingRun was pinned.
+     * This is read-only compatibility: all legacy fields are still compared.
+     */
+    public function legacyContextSnapshotHash(): string
+    {
+        // Preserve the exact pre-rankingRunId hash contract. In particular,
+        // authorityGrants were hashed as value objects by CanonicalJson;
+        // mapping them to arrays would produce a different legacy digest.
+        return CanonicalJson::hash([
+            'sessionId' => $this->sessionId,
+            'projectId' => $this->projectId,
+            'roleAssignmentId' => $this->roleAssignmentId,
+            'projectPrincipalId' => $this->projectPrincipalId,
+            'candidatePrincipalId' => $this->candidatePrincipalId,
+            'matchingRunId' => $this->matchingRunId,
+            'matchingCreatedAt' => $this->matchingCreatedAt,
+            'evaluationInstant' => $this->evaluationInstant,
+            'matchingInputSnapshotHash' => $this->matchingInputSnapshotHash,
+            'requirementProfileId' => $this->requirementProfileId,
+            'requirementProfileVersion' => $this->requirementProfileVersion,
+            'requirementProfileHash' => $this->requirementProfileHash,
+            'roleTemplateId' => $this->roleTemplateId,
+            'roleTemplateVersion' => $this->roleTemplateVersion,
+            'profileSnapshotRefs' => $this->profileSnapshotRefs,
+            'disclosureSnapshotId' => $this->disclosureSnapshotId,
+            'disclosureGrantRevisions' => $this->disclosureGrantRevisions,
+            'authorityGrants' => $this->authorityGrants,
+        ]);
+    }
+
     private static function normalizeContextHashValue(mixed $value): mixed
     {
         if (!is_array($value)) return $value;
@@ -305,7 +337,7 @@ final class NegotiationProjector
                 $status = match ($event->type) {
                     NegotiationAction::COMPLETE => NegotiationSessionStatus::COMPLETE,
                     NegotiationAction::CANCEL => NegotiationSessionStatus::CANCELLED,
-                    NegotiationAction::CLOSE => NegotiationSessionStatus::CLOSED,
+                    NegotiationAction::CLOSE, NegotiationAction::ADMIN_CLOSE => NegotiationSessionStatus::CLOSED,
                     default => throw new DomainException('Property event is missing its property ID.'),
                 };
                 continue;
@@ -534,6 +566,32 @@ final class NegotiationEngine
     {
         if (trim($reason) === '') throw new DomainException('A closure reason is required.');
         return $this->sessionCommand($session, NegotiationAction::CLOSE, $actorId, $principalId, $expectedSessionRevision, $idempotencyKey, trim($reason));
+    }
+
+    /**
+     * Administrative closure is a distinct audited action. The application
+     * boundary must authenticate an active PPAM project administrator before
+     * calling this method; the administrator does not impersonate either party.
+     */
+    public function closeByAdministrator(NegotiationSession $session, string $adminActorId, int $expectedSessionRevision, string $reason, string $idempotencyKey): NegotiationSession
+    {
+        if (trim($adminActorId) === '' || trim($reason) === '' || trim($idempotencyKey) === '') {
+            throw new DomainException('Administrative closure requires an administrator, reason and idempotency key.');
+        }
+        $payload = ['action' => NegotiationAction::ADMIN_CLOSE, 'sessionId' => $session->sessionId,
+            'adminActorId' => $adminActorId, 'expectedRevision' => $expectedSessionRevision, 'reason' => trim($reason)];
+        $commandHash = self::commandPayloadHash($payload);
+        if ($existing = $this->idempotentReplay($session, $idempotencyKey, $commandHash)) return $existing;
+        $this->assertOpen($session);
+        $replay = $session->replay();
+        if ($expectedSessionRevision !== $replay->sessionRevision) {
+            throw new DomainException('STALE_SESSION_REVISION: reload the session before retrying.');
+        }
+        $now = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'));
+        return $this->append($session, NegotiationAction::ADMIN_CLOSE, null, null, null, null,
+            $adminActorId, $session->projectPrincipalId, 'PPAM_ADMIN', trim($reason), null, null, null,
+            0, $idempotencyKey, $commandHash, $replay->sessionStatus->value,
+            NegotiationSessionStatus::CLOSED->value, $now);
     }
 
     private function propertyCommand(

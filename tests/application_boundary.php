@@ -10,6 +10,7 @@ use PPAM\DisclosureGrant;
 use PPAM\DisclosurePurpose;
 use PPAM\DomainException;
 use PPAM\Eligibility;
+use PPAM\NegotiationAction;
 use PPAM\PropertyAssignment;
 use PPAM\PropertyDefinition;
 use PPAM\ProfileSnapshot;
@@ -44,6 +45,49 @@ $store = new SqliteLifecycleRepository($pdo);
 $disclosures = new SqliteDisclosureGrantRepository($pdo);
 $identities = new SqliteIdentityRepository($pdo);
 $app = new PPAMApplicationService($pdo, $store, $disclosures, $identities);
+
+/* Identity binding lifecycle: immutable event history plus a fail-closed current projection. */
+/* Legacy disabled bindings must remain disabled after the lifecycle projection migration. */
+$legacyIdentityPdo = new PDO('sqlite::memory:');
+$legacyIdentityPdo->exec("CREATE TABLE ppam_identity_bindings (issuer TEXT NOT NULL, subject TEXT NOT NULL, actor_id TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('ACTIVE','DISABLED')), created_at TEXT NOT NULL, PRIMARY KEY(issuer,subject))");
+$legacyIdentityPdo->exec("INSERT INTO ppam_identity_bindings VALUES ('https://legacy.identity/','disabled-subject','disabled-actor','DISABLED','2026-01-01T00:00:00Z')");
+$legacyIdentity = new SqliteIdentityRepository($legacyIdentityPdo);
+$legacyIdentity->grantMembership('legacy-project','disabled-actor','disabled-actor','PROJECT_PRINCIPAL','2026-01-01T00:00:00Z');
+appThrows(fn() => $legacyIdentity->resolveMembership('https://legacy.identity/','disabled-subject','legacy-project'), 'PPAM_IDENTITY_NOT_MAPPED');
+appAssert((string)$legacyIdentityPdo->query("SELECT status FROM ppam_identity_binding_current WHERE issuer='https://legacy.identity/' AND subject='disabled-subject'")->fetchColumn() === 'DISABLED',
+    'Legacy DISABLED identity bindings must not be reactivated by lifecycle migration.');
+appAssert((int)$legacyIdentityPdo->query("SELECT COUNT(*) FROM ppam_identity_binding_events WHERE issuer='https://legacy.identity/' AND subject='disabled-subject'")->fetchColumn() === 2,
+    'Legacy disabled binding migration must record both original binding and preserved revocation.');
+$identityLifecyclePdo = new PDO('sqlite::memory:');
+$identityLifecycle = new SqliteIdentityRepository($identityLifecyclePdo);
+$identityLifecycle->bindByOperator('https://identity.lifecycle/', 'subject-1', 'actor-old', $recordedAt = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d\\TH:i:s.u\\Z'), 'operator-1', 'Initial verified binding');
+$identityLifecycle->grantMembership('project-lifecycle', 'actor-old', 'actor-old', 'PROJECT_PRINCIPAL', $recordedAt);
+$identityLifecycle->grantProjectAdmin('https://identity.lifecycle/', 'subject-1', 'project-lifecycle', 'operator-1', 'Initial project admin grant', $recordedAt);
+appAssert($identityLifecycle->resolveProjectAdmin('https://identity.lifecycle/', 'subject-1', 'project-lifecycle')->actorId === 'actor-old',
+    'An explicitly granted project administrator must resolve separately from principal membership.');
+appAssert($identityLifecycle->resolveMembership('https://identity.lifecycle/', 'subject-1', 'project-lifecycle')->actorId === 'actor-old',
+    'An active identity binding must resolve to its provisioned actor.');
+$identityLifecycle->revokeBinding('https://identity.lifecycle/', 'subject-1', $recordedAt, 'operator-1', 'Credential compromised');
+appThrows(fn() => $identityLifecycle->resolveMembership('https://identity.lifecycle/', 'subject-1', 'project-lifecycle'), 'PPAM_IDENTITY_NOT_MAPPED');
+appThrows(fn() => $identityLifecycle->resolveProjectAdmin('https://identity.lifecycle/', 'subject-1', 'project-lifecycle'), 'FORBIDDEN');
+appAssert((string)$identityLifecyclePdo->query("SELECT status FROM ppam_project_admin_current WHERE project_id='project-lifecycle' AND actor_id='actor-old'")->fetchColumn() === 'DISABLED',
+    'Identity revocation must revoke all project administrator grants for the actor.');
+appThrows(fn() => $identityLifecycle->bindByOperator('https://identity.lifecycle/', 'subject-1', 'actor-old', $recordedAt, 'operator-1', 'Attempted implicit reactivation'),
+    'IDENTITY_BINDING_REQUIRES_EXPLICIT_REBIND');
+appThrows(fn() => $identityLifecycle->rebind('https://identity.lifecycle/', 'subject-1', 'actor-new', $recordedAt, 'operator-1', 'Reassign verified subject', false),
+    'IDENTITY_REBIND_CONFIRMATION_REQUIRED');
+$identityLifecycle->rebind('https://identity.lifecycle/', 'subject-1', 'actor-new', $recordedAt, 'operator-2', 'Verified reassignment approved', true);
+$identityLifecycle->grantMembership('project-lifecycle', 'actor-new', 'actor-new', 'PROJECT_PRINCIPAL', $recordedAt);
+appAssert($identityLifecycle->resolveMembership('https://identity.lifecycle/', 'subject-1', 'project-lifecycle')->actorId === 'actor-new',
+    'Explicitly confirmed rebind must resolve only to the new actor.');
+appThrows(fn() => $identityLifecycle->resolveProjectAdmin('https://identity.lifecycle/', 'subject-1', 'project-lifecycle'), 'FORBIDDEN');
+$identityLifecycle->grantProjectAdmin('https://identity.lifecycle/', 'subject-1', 'project-lifecycle', 'operator-2', 'Explicit new administrator grant after rebind', $recordedAt);
+appAssert($identityLifecycle->resolveProjectAdmin('https://identity.lifecycle/', 'subject-1', 'project-lifecycle')->actorId === 'actor-new',
+    'Administrative rights after identity rebind require a separate explicit grant.');
+appAssert((int)$identityLifecyclePdo->query("SELECT COUNT(*) FROM ppam_project_admin_events WHERE project_id='project-lifecycle'")->fetchColumn() === 3,
+    'Initial admin grant, automatic revocation and explicit regrant must be append-only audit events.');
+appAssert((int)$identityLifecyclePdo->query("SELECT COUNT(*) FROM ppam_identity_binding_events WHERE issuer='https://identity.lifecycle/' AND subject='subject-1'")->fetchColumn() === 3,
+    'Binding, revocation and rebind must remain as three immutable audit events.');
 
 $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
 $recordedAt = $now->format('Y-m-d\TH:i:s.u\Z');
@@ -181,6 +225,48 @@ $batchPayload = [
     'requirementProfileVersion' => 1,
     'evaluationInstant' => $evaluationInstant,
 ];
+// A batch is one atomic unit: a later candidate failure must roll back
+// the PROCESSING marker and any earlier MatchingRun created in this attempt.
+$matchingRowsBeforeFailedBatch = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn();
+$batchRowsBeforeFailedBatch = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn();
+appThrows(fn() => $app->createMatchingBatch(
+    $projectIdentity['issuer'], $projectIdentity['subject'],
+    [
+        'roleAssignmentIds' => [$role->roleAssignmentId, 'missing-role-assignment-for-atomicity'],
+        'requirementProfileId' => $requirements->profileId,
+        'requirementProfileVersion' => 1,
+        'evaluationInstant' => $evaluationInstant,
+    ],
+    'failed-batch-atomicity-001',
+), 'Role assignment not found.');
+appAssert((int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn() === $matchingRowsBeforeFailedBatch
+    && (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn() === $batchRowsBeforeFailedBatch,
+    'A failed batch must leave no PROCESSING marker or partial MatchingRuns.');
+
+// A batch cannot span projects, even if the caller could hold
+// independent project-principal memberships. Reject before writing a marker
+// or any child MatchingRun.
+$crossProjectRole = new RoleAssignment(
+    'role-application-cross-project', 'project-application-2',
+    'candidate-application-cross-project', 'role-engineer', 1,
+);
+$store->saveRoleAssignment($crossProjectRole);
+$matchingRowsBeforeCrossProjectBatch = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn();
+$batchRowsBeforeCrossProjectBatch = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn();
+appThrows(fn() => $app->createMatchingBatch(
+    $projectIdentity['issuer'], $projectIdentity['subject'],
+    [
+        'roleAssignmentIds' => [$role->roleAssignmentId, $crossProjectRole->roleAssignmentId],
+        'requirementProfileId' => $requirements->profileId,
+        'requirementProfileVersion' => 1,
+        'evaluationInstant' => $evaluationInstant,
+    ],
+    'cross-project-batch-001',
+), 'RANKING_PROJECT_SCOPE_MISMATCH');
+appAssert((int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn() === $matchingRowsBeforeCrossProjectBatch
+    && (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn() === $batchRowsBeforeCrossProjectBatch,
+    'Cross-project batch rejection must happen before any persistence.');
+
 $legacyBatch = $app->createMatchingBatch(
     $projectIdentity['issuer'], $projectIdentity['subject'], $batchPayload, 'legacy-batch-response-001',
 );
@@ -213,6 +299,22 @@ appAssert($legacyBatchReplay['batchId'] === $legacyBatch['batchId']
     && !array_key_exists('properties', $legacyBatchReplay['matchingRuns'][0])
     && (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn() === $matchingRowsBeforeBatchReplay,
     'Legacy stored batch responses must replay as compact summaries without creating duplicate runs.');
+
+// Batch replay is also subject to current project membership, not just the
+// identity that originally created the idempotency record.
+$disableBatchPrincipal = $pdo->prepare(
+    "UPDATE ppam_project_memberships SET status='DISABLED' WHERE project_id=? AND actor_id='project-owner' AND principal_id='project-owner'"
+);
+$disableBatchPrincipal->execute([$role->projectId]);
+$disableBatchPrincipal->closeCursor();
+appThrows(fn() => $app->createMatchingBatch(
+    $projectIdentity['issuer'], $projectIdentity['subject'], $batchPayload, 'legacy-batch-response-001',
+), 'PPAM_IDENTITY_NOT_MAPPED');
+$enableBatchPrincipal = $pdo->prepare(
+    "UPDATE ppam_project_memberships SET status='ACTIVE' WHERE project_id=? AND actor_id='project-owner' AND principal_id='project-owner'"
+);
+$enableBatchPrincipal->execute([$role->projectId]);
+$enableBatchPrincipal->closeCursor();
 
 appThrows(fn() => $app->createMatchingRun(
     $projectIdentity['issuer'], $projectIdentity['subject'],
@@ -261,6 +363,70 @@ appAssert($directRankingRead['runId'] === $directRanking['runId']
 appThrows(fn() => $app->getRankingRun(
     $candidateIdentity['issuer'], $candidateIdentity['subject'], $directRanking['runId'],
 ), 'FORBIDDEN');
+
+// A previously valid idempotency key must not bypass a later membership
+// revocation. Ranking replay revalidates the current project-principal grant.
+$disablePrincipal = $pdo->prepare(
+    "UPDATE ppam_project_memberships SET status='DISABLED' WHERE project_id=? AND actor_id='project-owner' AND principal_id='project-owner'"
+);
+$disablePrincipal->execute([$role->projectId]);
+$disablePrincipal->closeCursor();
+appThrows(fn() => $app->rankMatchingRuns(
+    $projectIdentity['issuer'], $projectIdentity['subject'],
+    ['matchingRunIds' => [$matching['runId']], 'rankingProfile' => $directRankingProfile],
+    'direct-ranking-001',
+), 'PPAM_IDENTITY_NOT_MAPPED');
+$enablePrincipal = $pdo->prepare(
+    "UPDATE ppam_project_memberships SET status='ACTIVE' WHERE project_id=? AND actor_id='project-owner' AND principal_id='project-owner'"
+);
+$enablePrincipal->execute([$role->projectId]);
+$enablePrincipal->closeCursor();
+
+// An idempotency response is only a lookup key, not an authoritative RankingRun.
+// Corrupting the durable aggregate must make replay fail closed instead of
+// returning the cached JSON from ppam_ranking_runs.
+$rankingHashQuery = $pdo->prepare('SELECT content_hash FROM ppam_persisted_ranking_runs WHERE run_id=?');
+$rankingHashQuery->execute([$directRanking['runId']]);
+$originalRankingHash = $rankingHashQuery->fetchColumn();
+$rankingHashQuery->closeCursor();
+appAssert(is_string($originalRankingHash) && $originalRankingHash !== '',
+    'RankingRun fixture must have an immutable content hash.');
+$pdo->exec('DROP TRIGGER IF EXISTS ppam_persisted_ranking_runs_no_update');
+$corruptRankingHash = $pdo->prepare('UPDATE ppam_persisted_ranking_runs SET content_hash=? WHERE run_id=?');
+$corruptRankingHash->execute([str_repeat('0', 64), $directRanking['runId']]);
+$corruptRankingHash->closeCursor();
+try {
+    appThrows(fn() => $app->rankMatchingRuns(
+        $projectIdentity['issuer'], $projectIdentity['subject'],
+        ['matchingRunIds' => [$matching['runId']], 'rankingProfile' => $directRankingProfile],
+        'direct-ranking-001',
+    ), 'RankingRun not found or its immutable content hash is invalid.');
+} finally {
+    $restoreRankingHash = $pdo->prepare('UPDATE ppam_persisted_ranking_runs SET content_hash=? WHERE run_id=?');
+    $restoreRankingHash->execute([$originalRankingHash, $directRanking['runId']]);
+    $restoreRankingHash->closeCursor();
+    $pdo->exec("CREATE TRIGGER ppam_persisted_ranking_runs_no_update BEFORE UPDATE ON ppam_persisted_ranking_runs BEGIN SELECT RAISE(ABORT, 'PPAM lifecycle history is immutable'); END");
+}
+
+$atomicRankingProfile = $directRankingProfile;
+$atomicRankingProfile['profileId'] = 'atomic-ranking-profile-rollback';
+$atomicPayload = ['matchingRunIds' => [$matching['runId']], 'rankingProfile' => $atomicRankingProfile];
+$atomicRunId = 'ranking-' . substr(hash('sha256', $projectIdentity['issuer'] . "\\0" . $projectIdentity['subject'] . "\\0atomic-ranking-failure"), 0, 32);
+$pdo->exec("CREATE TRIGGER ppam_test_fail_ranking_response BEFORE INSERT ON ppam_ranking_runs BEGIN SELECT RAISE(ABORT, 'forced response persistence failure'); END");
+try {
+    appThrows(fn() => $app->rankMatchingRuns(
+        $projectIdentity['issuer'], $projectIdentity['subject'], $atomicPayload, 'atomic-ranking-failure',
+    ), 'PPAM lifecycle persistence conflict.');
+    $profileCount = (int) $pdo->query("SELECT COUNT(*) FROM ppam_ranking_profiles WHERE profile_id='atomic-ranking-profile-rollback'")->fetchColumn();
+    $runCount = $pdo->prepare('SELECT COUNT(*) FROM ppam_persisted_ranking_runs WHERE run_id=?');
+    $runCount->execute([$atomicRunId]);
+    $persistedRunCount = (int) $runCount->fetchColumn();
+    $runCount->closeCursor();
+    appAssert($profileCount === 0 && $persistedRunCount === 0,
+        'RankingProfile and RankingRun must roll back when idempotency response persistence fails.');
+} finally {
+    $pdo->exec('DROP TRIGGER IF EXISTS ppam_test_fail_ranking_response');
+}
 
 $unrankedMatching = $app->createMatchingRun($projectIdentity['issuer'], $projectIdentity['subject'], [
     'roleAssignmentId' => $role2->roleAssignmentId,
@@ -348,8 +514,10 @@ $legacyKeyUpdate = $pdo->prepare("UPDATE ppam_negotiation_events
         payload_json=json_set(payload_json,'$.idempotencyKey','legacy-offer')
     WHERE session_id=? AND sequence=1");
 $legacyKeyUpdate->execute([$legacySessionId]);
+$legacyKeyUpdate->closeCursor();
 $deleteCurrentResponse = $pdo->prepare("DELETE FROM ppam_application_idempotency WHERE issuer=? AND subject=? AND operation='negotiations.propose' AND idempotency_key='legacy-offer'");
 $deleteCurrentResponse->execute([$candidateIdentity['issuer'], $candidateIdentity['subject']]);
+$deleteCurrentResponse->closeCursor();
 $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'], 'withdraw',
     ['sessionId' => $legacySessionId, 'propertyId' => 'p-rate', 'expectedPropertyRevision' => 1], 'legacy-withdraw');
 $legacyReplay = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'],
@@ -447,11 +615,35 @@ try {
         appAssert(is_array($decoded), 'PPAM HTTP response must be valid JSON.');
         appAssert(($decoded['request_id'] ?? null) === $requestId, 'PPAM HTTP response must preserve request correlation.');
         if ($status < 200 || $status >= 300) {
-            throw new RuntimeException('PPAM HTTP ' . $route . ' failed: ' . ($decoded['error']['code'] ?? 'unknown'));
+            $serverLog = is_file($httpLogPath) ? (string) file_get_contents($httpLogPath) : '';
+            throw new RuntimeException('PPAM HTTP ' . $route . ' failed: ' . ($decoded['error']['code'] ?? 'unknown')
+                . '; server log: ' . substr($serverLog, -12000));
         }
         appAssert(($decoded['ok'] ?? false) === true, 'PPAM HTTP operation must return ok=true.');
         return $decoded['data'];
     };
+
+    // The documented 2 MiB transport limit must allow requests larger than
+    // the former 64 KiB cap, while rejecting bodies beyond the hard ceiling.
+    $largeIdentity = $projectIdentity;
+    $largeIdentity['issuer'] = 'https://oversized-issuer.example/' . str_repeat('x', 70 * 1024);
+    try {
+        $httpCall('matching/get', ['runId' => $matching['runId']], '', $largeIdentity);
+        throw new RuntimeException('A large but sub-limit signed request should reach identity resolution.');
+    } catch (RuntimeException $error) {
+        appAssert(str_contains($error->getMessage(), 'FORBIDDEN'),
+            'A request above 64 KiB but below 2 MiB must pass body-size validation and reach identity resolution.');
+    }
+    try {
+        $httpCall('matching/get', [
+            'runId' => 'oversized-body-probe',
+            'padding' => str_repeat('x', 2 * 1024 * 1024),
+        ], '', $projectIdentity);
+        throw new RuntimeException('A request larger than 2 MiB must be rejected.');
+    } catch (RuntimeException $error) {
+        appAssert(str_contains($error->getMessage(), 'INVALID_REQUEST'),
+            'A request above the 2 MiB hard body limit must return INVALID_REQUEST.');
+    }
 
     $httpBatch = $httpCall('matching/batch', [
         'roleAssignmentIds' => [$role->roleAssignmentId, $role2->roleAssignmentId],
@@ -608,6 +800,68 @@ try {
     ], '', $candidateIdentity);
     appAssert(($httpDraftReload['contentHash'] ?? null) === ($httpDraft['contentHash'] ?? null),
         'HTTP draft read must return the same immutable persisted artifact.');
+
+    // A separately provisioned PPAM project administrator may close an open
+    // session without impersonating either negotiation principal.
+    $adminIdentity = ['issuer' => 'https://id.example/', 'subject' => 'ppam-admin-subject'];
+    $adminActorId = 'ppam-admin-actor';
+    $adminPdo = new PDO('sqlite:' . $httpDbPath);
+    $adminProvisioner = new SqliteIdentityRepository($adminPdo);
+    $httpLifecycle = new SqliteLifecycleRepository($adminPdo);
+    $adminProvisioner->bindByOperator($adminIdentity['issuer'], $adminIdentity['subject'], $adminActorId,
+        $recordedAt, 'bootstrap-operator', 'Provision project administrator identity');
+    $adminProvisioner->grantProjectAdmin($adminIdentity['issuer'], $adminIdentity['subject'], $role->projectId,
+        'bootstrap-operator', 'Grant PPAM project administration', $recordedAt);
+    $adminSession = $httpCall('negotiations/start', [
+        'rankingRunId' => $httpRanking['runId'], 'matchingRunId' => $httpMatching['runId'],
+    ], 'http-admin-close-start-001', $projectIdentity);
+    appAssert($adminSession['status'] === 'OPEN' && $adminSession['revision'] === 0,
+        'Administrative closure fixture must start with a fresh open session.');
+    try {
+        $httpCall('negotiations/admin-close', [
+            'sessionId' => $adminSession['sessionId'], 'expectedSessionRevision' => 0,
+            'reason' => 'Unauthorized attempt',
+        ], 'http-admin-close-denied-001', $candidateIdentity);
+        throw new RuntimeException('A participant without PPAM admin grant must not administratively close a session.');
+    } catch (RuntimeException $error) {
+        appAssert(str_contains($error->getMessage(), 'FORBIDDEN'),
+            'Non-admin identity must be denied administrative closure.');
+    }
+    $adminClosed = $httpCall('negotiations/admin-close', [
+        'sessionId' => $adminSession['sessionId'], 'expectedSessionRevision' => 0,
+        'reason' => 'Project participation access was revoked; close outstanding negotiation.',
+    ], 'http-admin-close-001', $adminIdentity);
+    appAssert($adminClosed['status'] === 'CLOSED' && $adminClosed['revision'] === 1,
+        'PPAM administrator must close an open session using a distinct administrative event.');
+    $adminSessionReload = $httpCall('negotiations/get', ['sessionId' => $adminSession['sessionId']], '', $projectIdentity);
+    appAssert($adminSessionReload['status'] === 'CLOSED' && $adminSessionReload['eventCount'] === 1,
+        'Administrative closure must persist and be visible in the immutable session event stream.');
+    $adminSessionStored = $httpLifecycle->loadNegotiationSession($adminSession['sessionId']);
+    $adminEvent = $adminSessionStored->events[0];
+    appAssert($adminEvent->type === NegotiationAction::ADMIN_CLOSE
+        && $adminEvent->actorId === $adminActorId
+        && $adminEvent->principalId === $adminSession['projectPrincipalId'] /* represented principal is recorded separately from admin actor */
+        && $adminEvent->authorityReference === 'PPAM_ADMIN'
+        && $adminEvent->reason === 'Project participation access was revoked; close outstanding negotiation.',
+        'Administrative closure event must retain administrator actor, admin authority marker and reason.');
+    $adminCloseReplay = $httpCall('negotiations/admin-close', [
+        'sessionId' => $adminSession['sessionId'], 'expectedSessionRevision' => 0,
+        'reason' => 'Project participation access was revoked; close outstanding negotiation.',
+    ], 'http-admin-close-001', $adminIdentity);
+    appAssert($adminCloseReplay === $adminClosed,
+        'Administrative close retry must replay the original response.');
+    $adminProvisioner->revokeProjectAdmin($adminIdentity['issuer'], $adminIdentity['subject'], $role->projectId,
+        'bootstrap-operator', 'Administrator assignment ended', $recordedAt);
+    try {
+        $httpCall('negotiations/admin-close', [
+            'sessionId' => $adminSession['sessionId'], 'expectedSessionRevision' => 0,
+            'reason' => 'Retry after admin revocation',
+        ], 'http-admin-close-after-revoke-001', $adminIdentity);
+        throw new RuntimeException('Revoked PPAM administrator must not retain administrative access.');
+    } catch (RuntimeException $error) {
+        appAssert(str_contains($error->getMessage(), 'FORBIDDEN'),
+            'Revoked PPAM administrator must be denied even on a repeated command.');
+    }
 } finally {
     proc_terminate($server);
     proc_close($server);

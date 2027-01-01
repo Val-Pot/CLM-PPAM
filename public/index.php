@@ -22,8 +22,12 @@ function ppam_response(int $status, array $body): never
 function ppam_public_error(Throwable $error, string $requestId): never
 {
     $message = $error instanceof DomainException ? $error->getMessage() : '';
+    if (!$error instanceof DomainException) {
+        error_log('PPAM internal failure [' . $requestId . ']: ' . get_class($error) . ': ' . $error->getMessage());
+    }
     $status = match (true) {
         $message === 'INVALID_REQUEST' => 400,
+        $message === 'RESPONSE_TOO_LARGE' => 413,
         in_array($message, ['SERVICE_UNAUTHENTICATED'], true) => 401,
         in_array($message, ['FORBIDDEN', 'PPAM_IDENTITY_NOT_MAPPED'], true) => 403,
         $message === 'NOT_FOUND' || str_ends_with($message, 'not found.') => 404,
@@ -32,6 +36,7 @@ function ppam_public_error(Throwable $error, string $requestId): never
     };
     $code = match ($status) {
         400 => 'INVALID_REQUEST',
+        413 => 'RESPONSE_TOO_LARGE',
         401 => 'SERVICE_UNAUTHENTICATED',
         403 => 'FORBIDDEN',
         404 => 'NOT_FOUND',
@@ -41,6 +46,7 @@ function ppam_public_error(Throwable $error, string $requestId): never
     };
     $publicMessage = match ($code) {
         'INVALID_REQUEST' => 'The request envelope or operation payload is invalid.',
+        'RESPONSE_TOO_LARGE' => 'The ranking result exceeds the supported response limit.',
         'SERVICE_UNAUTHENTICATED' => 'The calling service is not authenticated.',
         'FORBIDDEN' => 'The authenticated identity is not authorized for this PPAM operation.',
         'NOT_FOUND' => 'The requested PPAM resource was not found.',
@@ -80,8 +86,17 @@ try {
     if (!is_string($requestId) || preg_match('/^[A-Za-z0-9._:-]{8,128}$/D', $requestId) !== 1) {
         throw new DomainException('INVALID_REQUEST');
     }
-    $raw = file_get_contents('php://input');
-    if (!is_string($raw) || strlen($raw) > 65536) throw new DomainException('INVALID_REQUEST');
+    // A full 100-candidate / 100-rule ranking request can exceed 1 MiB.
+    // Bound both the declared and actual body size before JSON decoding.
+    $maxRequestBytes = 2 * 1024 * 1024;
+    $declaredLength = $_SERVER['CONTENT_LENGTH'] ?? null;
+    if (is_string($declaredLength)
+        && ctype_digit($declaredLength)
+        && (int) $declaredLength > $maxRequestBytes) {
+        throw new DomainException('INVALID_REQUEST');
+    }
+    $raw = file_get_contents('php://input', false, null, 0, $maxRequestBytes + 1);
+    if (!is_string($raw) || strlen($raw) > $maxRequestBytes) throw new DomainException('INVALID_REQUEST');
     // The shared service token authenticates the caller; this HMAC binds the
     // caller-verified CLM identity assertion to the exact request bytes.
     $identitySecret = getenv('PPAM_IDENTITY_HMAC_SECRET') ?: '';
@@ -145,7 +160,7 @@ try {
             $identity['issuer'], $identity['subject'], $payload, $idempotencyKey,
         ),
         '/internal/v1/ranking/run' => $application->rankMatchingRuns(
-            $identity['issuer'], $identity['subject'], $payload, $idempotencyKey,
+            $identity['issuer'], $identity['subject'], $payload, $idempotencyKey, $requestId,
         ),
         '/internal/v1/matching/get' => (function () use ($application, $identity, $payload): array {
             ppam_assert_keys($payload, ['runId']);
@@ -153,10 +168,10 @@ try {
             $identity['issuer'], $identity['subject'], ppam_required_string($payload, 'runId'),
             );
         })(),
-        '/internal/v1/ranking/get' => (function () use ($application, $identity, $payload): array {
+        '/internal/v1/ranking/get' => (function () use ($application, $identity, $payload, $requestId): array {
             ppam_assert_keys($payload, ['runId']);
             return $application->getRankingRun(
-                $identity['issuer'], $identity['subject'], ppam_required_string($payload, 'runId'),
+                $identity['issuer'], $identity['subject'], ppam_required_string($payload, 'runId'), $requestId,
             );
         })(),
         '/internal/v1/negotiations/start' => $application->startNegotiation(
@@ -170,6 +185,9 @@ try {
         '/internal/v1/negotiations/complete' => $application->negotiationCommand(
             $identity['issuer'], $identity['subject'],
             basename($route), $payload, $idempotencyKey,
+        ),
+        '/internal/v1/negotiations/admin-close' => $application->adminCloseNegotiation(
+            $identity['issuer'], $identity['subject'], $payload, $idempotencyKey,
         ),
         '/internal/v1/negotiations/get' => (function () use ($application, $identity, $payload): array {
             ppam_assert_keys($payload, ['sessionId']);

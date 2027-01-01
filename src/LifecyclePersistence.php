@@ -264,6 +264,9 @@ final class LifecycleJsonCodec
  */
 final class SqliteLifecycleRepository
 {
+    private int $transactionSequence = 0;
+    private int $transactionDepth = 0;
+
     public function __construct(private readonly PDO $pdo)
     {
         if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
@@ -374,17 +377,40 @@ SQL);
         }
     }
 
+    /**
+     * Run a compound lifecycle operation atomically. Nested repository writes
+     * share this unit of work through savepoints; transaction depth is tracked
+     * explicitly because PDO SQLite does not report SQL SAVEPOINT/BEGIN IMMEDIATE
+     * transactions consistently through inTransaction().
+     */
+    public function transactional(callable $operation): mixed
+    {
+        return $this->transaction($operation);
+    }
+
     private function transaction(callable $operation): mixed
     {
-        $this->pdo->exec('BEGIN IMMEDIATE');
+        $nested = $this->transactionDepth > 0 || $this->pdo->inTransaction();
+        $savepoint = 'ppam_lifecycle_' . (++$this->transactionSequence);
+        $this->pdo->exec($nested ? 'SAVEPOINT ' . $savepoint : 'BEGIN IMMEDIATE');
+        $this->transactionDepth++;
         try {
             $result = $operation();
-            $this->pdo->exec('COMMIT');
+            $this->pdo->exec($nested ? 'RELEASE SAVEPOINT ' . $savepoint : 'COMMIT');
             return $result;
         } catch (Throwable $error) {
-            try { $this->pdo->exec('ROLLBACK'); } catch (Throwable) {}
+            try {
+                if ($nested) {
+                    $this->pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint);
+                    $this->pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
+                } else {
+                    $this->pdo->exec('ROLLBACK');
+                }
+            } catch (Throwable) {}
             if ($error instanceof PDOException) throw new DomainException('PPAM lifecycle persistence conflict.');
             throw $error;
+        } finally {
+            $this->transactionDepth--;
         }
     }
 
@@ -494,6 +520,11 @@ SQL);
 
     public function saveRankingProfile(RankingProfile $profile): void
     {
+        $this->transaction(fn() => $this->saveRankingProfileInTransaction($profile));
+    }
+
+    private function saveRankingProfileInTransaction(RankingProfile $profile): void
+    {
         $payload = [
             'profileId' => $profile->profileId,
             'version' => $profile->version,
@@ -511,7 +542,7 @@ SQL);
         ];
         $json = CanonicalJson::encode($payload);
         $hash = hash('sha256', $json);
-        $this->transaction(function () use ($profile, $json, $hash): void {
+        
             $q = $this->pdo->prepare('SELECT content_hash FROM ppam_ranking_profiles WHERE profile_id=? AND version=?');
             $q->execute([$profile->profileId, $profile->version]);
             $existing = $q->fetchColumn();
@@ -521,7 +552,6 @@ SQL);
             }
             $this->pdo->prepare('INSERT INTO ppam_ranking_profiles(profile_id,version,payload_json,content_hash) VALUES(?,?,?,?)')
                 ->execute([$profile->profileId, $profile->version, $json, $hash]);
-        });
     }
 
     public function loadRankingProfile(string $profileId, int $version): RankingProfile
@@ -551,42 +581,65 @@ SQL);
         int $rankingProfileVersion,
         array $candidateRunIds,
     ): RankingRunResult {
-        return $this->transaction(function () use (
+        return $this->transaction(fn() => $this->rankAndPersistInTransaction(
             $engine, $runId, $createdAt, $rankingProfileId, $rankingProfileVersion, $candidateRunIds,
-        ): RankingRunResult {
-            if ($runId === '' || $candidateRunIds === []) {
-                throw new DomainException('Ranking run identity and persisted candidate mapping are required.');
+        ));
+    }
+
+    private function rankAndPersistInTransaction(
+        RankingEngine $engine, string $runId, string $createdAt,
+        string $rankingProfileId, int $rankingProfileVersion, array $candidateRunIds,
+    ): RankingRunResult {
+        if ($runId === '' || $candidateRunIds === []) {
+            throw new DomainException('Ranking run identity and persisted candidate mapping are required.');
+        }
+        $profile = $this->loadRankingProfile($rankingProfileId, $rankingProfileVersion);
+        $candidateResults = [];
+        foreach ($candidateRunIds as $participantKey => $matchingRunId) {
+            $participantId = is_int($participantKey) ? (string) $participantKey : $participantKey;
+            if (!is_string($participantId) || trim($participantId) === '' || !is_string($matchingRunId) || $matchingRunId === '') {
+                throw new DomainException('Ranking candidate mapping must contain non-empty participant and MatchingRun IDs.');
             }
-            $profile = $this->loadRankingProfile($rankingProfileId, $rankingProfileVersion);
-            $candidateResults = [];
-            foreach ($candidateRunIds as $participantKey => $matchingRunId) {
-                $participantId = is_int($participantKey) ? (string) $participantKey : $participantKey;
-                if (!is_string($participantId) || trim($participantId) === '' || !is_string($matchingRunId) || $matchingRunId === '') {
-                    throw new DomainException('Ranking candidate mapping must contain non-empty participant and MatchingRun IDs.');
-                }
-                $matching = $this->loadMatchingRun($matchingRunId);
-                if (($matching->inputRefs['participantId'] ?? null) !== $participantId) {
-                    throw new DomainException('Persisted MatchingRun participant does not match the trusted ranking candidate mapping.');
-                }
-                $candidateResults[$participantId] = $matching;
+            $matching = $this->loadMatchingRun($matchingRunId);
+            if (($matching->inputRefs['participantId'] ?? null) !== $participantId) {
+                throw new DomainException('Persisted MatchingRun participant does not match the trusted ranking candidate mapping.');
             }
-            try {
-                $result = $engine->rankPilot($runId, $createdAt, $profile, $candidateResults);
-            } catch (Throwable $error) {
-                throw $error;
-            }
-            $json = LifecycleJsonCodec::encode($result);
-            $hash = hash('sha256', $json);
-            $existingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_persisted_ranking_runs WHERE run_id=?');
-            $existingQuery->execute([$runId]);
-            $existing = $existingQuery->fetchColumn();
-            if (is_string($existing)) {
-                if (!hash_equals($existing, $hash)) throw new DomainException('RankingRun ID already exists with different immutable content.');
-                return LifecycleJsonCodec::rankingRun($json);
-            }
-            $this->pdo->prepare('INSERT INTO ppam_persisted_ranking_runs(run_id,ranking_profile_id,ranking_profile_version,payload_json,content_hash) VALUES(?,?,?,?,?)')
-                ->execute([$runId, $rankingProfileId, $rankingProfileVersion, $json, $hash]);
-            return $result;
+            $candidateResults[$participantId] = $matching;
+        }
+        try {
+            $result = $engine->rankPilot($runId, $createdAt, $profile, $candidateResults);
+        } catch (Throwable $error) {
+            throw $error;
+        }
+        $json = LifecycleJsonCodec::encode($result);
+        $hash = hash('sha256', $json);
+        $existingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_persisted_ranking_runs WHERE run_id=?');
+        $existingQuery->execute([$runId]);
+        $existing = $existingQuery->fetchColumn();
+        if (is_string($existing)) {
+            if (!hash_equals($existing, $hash)) throw new DomainException('RankingRun ID already exists with different immutable content.');
+            return LifecycleJsonCodec::rankingRun($json);
+        }
+        $this->pdo->prepare('INSERT INTO ppam_persisted_ranking_runs(run_id,ranking_profile_id,ranking_profile_version,payload_json,content_hash) VALUES(?,?,?,?,?)')
+            ->execute([$runId, $rankingProfileId, $rankingProfileVersion, $json, $hash]);
+        return $result;
+    }
+
+    /** Persist profile, ranking run and idempotency response under one SQLite write lock. */
+    public function rankAndPersistWithProfileAndThen(
+        RankingProfile $profile, RankingEngine $engine, string $runId, string $createdAt,
+        array $candidateRunIds, callable $beforePersist, callable $afterPersist,
+    ): mixed {
+        return $this->transaction(function () use (
+            $profile, $engine, $runId, $createdAt, $candidateRunIds, $beforePersist, $afterPersist,
+        ): mixed {
+            $replay = $beforePersist();
+            if ($replay !== null) return $replay;
+            $this->saveRankingProfileInTransaction($profile);
+            $ranked = $this->rankAndPersistInTransaction(
+                $engine, $runId, $createdAt, $profile->profileId, $profile->version, $candidateRunIds,
+            );
+            return $afterPersist($ranked);
         });
     }
 
@@ -768,8 +821,11 @@ SQL);
             if (!is_array($row)) throw new DomainException('Negotiation session not found.');
             $current = (int) $row['revision'];
             $context = $this->contextOnly($session);
+            $storedContextHash = (string) $row['context_hash'];
             $currentContextHash = $context->contextSnapshotHash();
-            if (!hash_equals((string) $row['context_hash'], $currentContextHash)) {
+            $legacyContextHash = $context->legacyContextSnapshotHash();
+            if (!hash_equals($storedContextHash, $currentContextHash)
+                && !hash_equals($storedContextHash, $legacyContextHash)) {
                 throw new DomainException('Negotiation session context is immutable.');
             }
             if ($current !== $expectedRevision) {
