@@ -199,6 +199,30 @@ appAssert((int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchCol
     && (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn() === $batchRowsBeforeFailedBatch,
     'A failed batch must leave no PROCESSING marker or partial MatchingRuns.');
 
+// A batch cannot span projects, even if the caller could hold
+// independent project-principal memberships. Reject before writing a marker
+// or any child MatchingRun.
+$crossProjectRole = new RoleAssignment(
+    'role-application-cross-project', 'project-application-2',
+    'candidate-application-cross-project', 'role-engineer', 1,
+);
+$store->saveRoleAssignment($crossProjectRole);
+$matchingRowsBeforeCrossProjectBatch = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn();
+$batchRowsBeforeCrossProjectBatch = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn();
+appThrows(fn() => $app->createMatchingBatch(
+    $projectIdentity['issuer'], $projectIdentity['subject'],
+    [
+        'roleAssignmentIds' => [$role->roleAssignmentId, $crossProjectRole->roleAssignmentId],
+        'requirementProfileId' => $requirements->profileId,
+        'requirementProfileVersion' => 1,
+        'evaluationInstant' => $evaluationInstant,
+    ],
+    'cross-project-batch-001',
+), 'RANKING_PROJECT_SCOPE_MISMATCH');
+appAssert((int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn() === $matchingRowsBeforeCrossProjectBatch
+    && (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn() === $batchRowsBeforeCrossProjectBatch,
+    'Cross-project batch rejection must happen before any persistence.');
+
 $legacyBatch = $app->createMatchingBatch(
     $projectIdentity['issuer'], $projectIdentity['subject'], $batchPayload, 'legacy-batch-response-001',
 );
