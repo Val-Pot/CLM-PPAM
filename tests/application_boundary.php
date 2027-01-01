@@ -46,6 +46,17 @@ $identities = new SqliteIdentityRepository($pdo);
 $app = new PPAMApplicationService($pdo, $store, $disclosures, $identities);
 
 /* Identity binding lifecycle: immutable event history plus a fail-closed current projection. */
+/* Legacy disabled bindings must remain disabled after the lifecycle projection migration. */
+$legacyIdentityPdo = new PDO('sqlite::memory:');
+$legacyIdentityPdo->exec("CREATE TABLE ppam_identity_bindings (issuer TEXT NOT NULL, subject TEXT NOT NULL, actor_id TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('ACTIVE','DISABLED')), created_at TEXT NOT NULL, PRIMARY KEY(issuer,subject))");
+$legacyIdentityPdo->exec("INSERT INTO ppam_identity_bindings VALUES ('https://legacy.identity/','disabled-subject','disabled-actor','DISABLED','2026-01-01T00:00:00Z')");
+$legacyIdentity = new SqliteIdentityRepository($legacyIdentityPdo);
+$legacyIdentity->grantMembership('legacy-project','disabled-actor','disabled-actor','PROJECT_PRINCIPAL','2026-01-01T00:00:00Z');
+appThrows(fn() => $legacyIdentity->resolveMembership('https://legacy.identity/','disabled-subject','legacy-project'), 'PPAM_IDENTITY_NOT_MAPPED');
+appAssert((string)$legacyIdentityPdo->query("SELECT status FROM ppam_identity_binding_current WHERE issuer='https://legacy.identity/' AND subject='disabled-subject'")->fetchColumn() === 'DISABLED',
+    'Legacy DISABLED identity bindings must not be reactivated by lifecycle migration.');
+appAssert((int)$legacyIdentityPdo->query("SELECT COUNT(*) FROM ppam_identity_binding_events WHERE issuer='https://legacy.identity/' AND subject='disabled-subject'")->fetchColumn() === 2,
+    'Legacy disabled binding migration must record both original binding and preserved revocation.');
 $identityLifecyclePdo = new PDO('sqlite::memory:');
 $identityLifecycle = new SqliteIdentityRepository($identityLifecyclePdo);
 $identityLifecycle->bindByOperator('https://identity.lifecycle/', 'subject-1', 'actor-old', $recordedAt = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d\\TH:i:s.u\\Z'), 'operator-1', 'Initial verified binding');
