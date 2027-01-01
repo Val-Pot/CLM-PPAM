@@ -156,7 +156,18 @@ SQL);
             $q=$this->pdo->prepare('SELECT actor_id,binding_id,status FROM ppam_identity_binding_current WHERE issuer=? AND subject=?');
             $q->execute([$issuer,$subject]); $row=$q->fetch(PDO::FETCH_ASSOC);
             if(!is_array($row)||$row['status']!=='ACTIVE') throw new DomainException('IDENTITY_BINDING_NOT_ACTIVE');
-            $this->event((string)$row['binding_id'],$issuer,$subject,(string)$row['actor_id'],'REVOKED',$operatorId,$reason,$recordedAt);
+            $actorId=(string)$row['actor_id'];
+            $this->event((string)$row['binding_id'],$issuer,$subject,$actorId,'REVOKED',$operatorId,$reason,$recordedAt);
+            // Revoking the external identity also revokes every project-admin
+            // grant for that actor. A later identity rebind must never restore
+            // administrative privileges implicitly.
+            $admins=$this->pdo->prepare("SELECT project_id,grant_id FROM ppam_project_admin_current WHERE actor_id=? AND status='ACTIVE'");
+            $admins->execute([$actorId]);
+            foreach($admins->fetchAll(PDO::FETCH_ASSOC) as $admin) {
+                $this->adminEvent((string)$admin['grant_id'],(string)$admin['project_id'],$actorId,'REVOKED',$operatorId,
+                    'Identity binding revoked: '.$reason,$recordedAt);
+            }
+            $this->pdo->prepare("UPDATE ppam_project_admin_current SET status='DISABLED' WHERE actor_id=? AND status='ACTIVE'")->execute([$actorId]);
             $this->pdo->prepare("UPDATE ppam_identity_binding_current SET status='DISABLED' WHERE issuer=? AND subject=?")->execute([$issuer,$subject]);
             $this->pdo->commit();
         } catch(Throwable $e){if($this->pdo->inTransaction())$this->pdo->rollBack();throw $e;}
@@ -209,10 +220,14 @@ SQL);
             $current=$this->pdo->prepare("SELECT status FROM ppam_project_admin_current WHERE project_id=? AND actor_id=?");
             $current->execute([$projectId,$actorId]); $existing=$current->fetchColumn();
             if($existing==='ACTIVE') throw new DomainException('PPAM_ADMIN_ALREADY_ACTIVE');
-            if($existing==='DISABLED') throw new DomainException('PPAM_ADMIN_REGRANT_REQUIRES_NEW_GRANT');
             $grantId='ppam-admin-'.bin2hex(random_bytes(12));
-            $this->pdo->prepare("INSERT INTO ppam_project_admin_current(project_id,actor_id,grant_id,status,created_at) VALUES(?,?,?,'ACTIVE',?)")
-                ->execute([$projectId,$actorId,$grantId,$recordedAt]);
+            if($existing==='DISABLED') {
+                $this->pdo->prepare("UPDATE ppam_project_admin_current SET grant_id=?,status='ACTIVE',created_at=? WHERE project_id=? AND actor_id=? AND status='DISABLED'")
+                    ->execute([$grantId,$recordedAt,$projectId,$actorId]);
+            } else {
+                $this->pdo->prepare("INSERT INTO ppam_project_admin_current(project_id,actor_id,grant_id,status,created_at) VALUES(?,?,?,'ACTIVE',?)")
+                    ->execute([$projectId,$actorId,$grantId,$recordedAt]);
+            }
             $this->adminEvent($grantId,$projectId,$actorId,'GRANTED',$operatorId,$reason,$recordedAt);
         });
     }
@@ -256,7 +271,10 @@ SQL);
             $operation();
             $this->pdo->exec($nested?'RELEASE SAVEPOINT '.$savepoint:'COMMIT');
         } catch(Throwable $error) {
-            try { $this->pdo->exec($nested?'ROLLBACK TO SAVEPOINT '.$savepoint:'ROLLBACK'); } catch(Throwable) {}
+            try {
+                if($nested) { $this->pdo->exec('ROLLBACK TO SAVEPOINT '.$savepoint); $this->pdo->exec('RELEASE SAVEPOINT '.$savepoint); }
+                else { $this->pdo->exec('ROLLBACK'); }
+            } catch(Throwable) {}
             throw $error;
         } finally { $this->identityTransactionDepth=max(0,$this->identityTransactionDepth-1); }
     }
