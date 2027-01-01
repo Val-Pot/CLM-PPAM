@@ -506,7 +506,7 @@ try {
     $largeIdentity = $projectIdentity;
     $largeIdentity['issuer'] = 'https://oversized-issuer.example/' . str_repeat('x', 70 * 1024);
     try {
-        $httpCall('matching/get', ['runId' => 'missing-large-body-probe'], '', $largeIdentity);
+        $httpCall('matching/get', ['runId' => $matching['runId']], '', $largeIdentity);
         throw new RuntimeException('A large but sub-limit signed request should reach identity resolution.');
     } catch (RuntimeException $error) {
         appAssert(str_contains($error->getMessage(), 'FORBIDDEN'),
