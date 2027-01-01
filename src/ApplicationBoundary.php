@@ -79,16 +79,21 @@ BEGIN SELECT RAISE(ABORT, 'legacy identity bindings are immutable'); END;
 SQL);
         // One-time compatibility migration: existing immutable bindings become
         // the initial current projection and receive an auditable BOUND event.
-        $rows = $pdo->query("SELECT issuer,subject,actor_id,created_at FROM ppam_identity_bindings")->fetchAll(PDO::FETCH_ASSOC);
+        $rows = $pdo->query("SELECT issuer,subject,actor_id,status,created_at FROM ppam_identity_bindings")->fetchAll(PDO::FETCH_ASSOC);
         foreach ($rows as $row) {
             $q=$pdo->prepare('SELECT 1 FROM ppam_identity_binding_current WHERE issuer=? AND subject=?');
             $q->execute([$row['issuer'],$row['subject']]);
             if ($q->fetchColumn()) continue;
-            $id='binding-'.substr(hash('sha256',$row['issuer']."\0".$row['subject']."\0".$row['actor_id']),0,28);
-            $pdo->prepare("INSERT INTO ppam_identity_binding_current VALUES(?,?,?,?, 'ACTIVE',?)")
-                ->execute([$row['issuer'],$row['subject'],$row['actor_id'],$id,$row['created_at']]);
+            $status = $row['status'] === 'DISABLED' ? 'DISABLED' : 'ACTIVE';
+            $id='binding-'.substr(hash('sha256',$row['issuer']."\\0".$row['subject']."\\0".$row['actor_id']),0,28);
+            $pdo->prepare("INSERT INTO ppam_identity_binding_current VALUES(?,?,?,?,?,?)")
+                ->execute([$row['issuer'],$row['subject'],$row['actor_id'],$id,$status,$row['created_at']]);
             $pdo->prepare("INSERT OR IGNORE INTO ppam_identity_binding_events VALUES(?,?,?,?,?,'BOUND','legacy-migration','Imported existing immutable binding',?,NULL)")
                 ->execute(['event-'.$id,$id,$row['issuer'],$row['subject'],$row['actor_id'],$row['created_at']]);
+            if ($status === 'DISABLED') {
+                $pdo->prepare("INSERT OR IGNORE INTO ppam_identity_binding_events VALUES(?,?,?,?,?,'REVOKED','legacy-migration','Preserved disabled state from legacy binding',?,NULL)")
+                    ->execute(['event-revoked-'.$id,$id,$row['issuer'],$row['subject'],$row['actor_id'],$row['created_at']]);
+            }
         }
     }
 
