@@ -795,8 +795,11 @@ SQL);
             if (!is_array($row)) throw new DomainException('Negotiation session not found.');
             $current = (int) $row['revision'];
             $context = $this->contextOnly($session);
+            $storedContextHash = (string) $row['context_hash'];
             $currentContextHash = $context->contextSnapshotHash();
-            if (!hash_equals((string) $row['context_hash'], $currentContextHash)) {
+            $legacyContextHash = $context->legacyContextSnapshotHash();
+            if (!hash_equals($storedContextHash, $currentContextHash)
+                && !hash_equals($storedContextHash, $legacyContextHash)) {
                 throw new DomainException('Negotiation session context is immutable.');
             }
             if ($current !== $expectedRevision) {
