@@ -357,6 +357,7 @@ SQL);
         if (is_array($existing) && $existing['status'] === 'COMPLETE') {
             $decoded = json_decode((string) $existing['result_json'], true, 64, JSON_THROW_ON_ERROR);
             if (!is_array($decoded)) throw new RuntimeException('Persisted matching batch is invalid.');
+            $this->assertMatchingBatchProjectPrincipal($issuer, $subject, $decoded);
             return $this->normalizeMatchingBatchResponse($decoded);
         }
 
@@ -381,7 +382,8 @@ SQL);
                 if ($existing['status'] === 'COMPLETE') {
                     $decoded = json_decode((string) $existing['result_json'], true, 64, JSON_THROW_ON_ERROR);
                     if (!is_array($decoded)) throw new RuntimeException('Persisted matching batch is invalid.');
-                    return $this->normalizeMatchingBatchResponse($decoded);
+                    $this->assertMatchingBatchProjectPrincipal($issuer, $subject, $decoded);
+            return $this->normalizeMatchingBatchResponse($decoded);
                 }
                 $createdAt = (string) $existing['created_at'];
             }
@@ -435,6 +437,29 @@ SQL);
             );
         }
         return $result;
+    }
+
+    private function assertMatchingBatchProjectPrincipal(string $issuer, string $subject, array $result): void
+    {
+        $runs = $result['matchingRuns'] ?? null;
+        if (!is_array($runs) || !array_is_list($runs) || $runs === []) {
+            throw new RuntimeException('Persisted matching batch is invalid.');
+        }
+        $projectId = null;
+        foreach ($runs as $summary) {
+            if (!is_array($summary) || !is_string($summary['runId'] ?? null)) {
+                throw new RuntimeException('Persisted matching batch is invalid.');
+            }
+            $matching = $this->lifecycle->loadMatchingRun($summary['runId']);
+            $roleId = $matching->inputRefs['roleAssignmentId'] ?? '';
+            if (!is_string($roleId) || $roleId === '') throw new DomainException('INVALID_REQUEST');
+            $role = $this->lifecycle->loadRoleAssignment($roleId);
+            if ($projectId !== null && $projectId !== $role->projectId) {
+                throw new DomainException('RANKING_PROJECT_SCOPE_MISMATCH');
+            }
+            $projectId = $role->projectId;
+            $this->assertProjectPrincipal($issuer, $subject, $role);
+        }
     }
 
     private function matchingSummary(MatchingResult $matching): array
