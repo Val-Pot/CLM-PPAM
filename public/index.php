@@ -27,6 +27,7 @@ function ppam_public_error(Throwable $error, string $requestId): never
     }
     $status = match (true) {
         $message === 'INVALID_REQUEST' => 400,
+        $message === 'RESPONSE_TOO_LARGE' => 413,
         in_array($message, ['SERVICE_UNAUTHENTICATED'], true) => 401,
         in_array($message, ['FORBIDDEN', 'PPAM_IDENTITY_NOT_MAPPED'], true) => 403,
         $message === 'NOT_FOUND' || str_ends_with($message, 'not found.') => 404,
@@ -35,6 +36,7 @@ function ppam_public_error(Throwable $error, string $requestId): never
     };
     $code = match ($status) {
         400 => 'INVALID_REQUEST',
+        413 => 'RESPONSE_TOO_LARGE',
         401 => 'SERVICE_UNAUTHENTICATED',
         403 => 'FORBIDDEN',
         404 => 'NOT_FOUND',
@@ -44,6 +46,7 @@ function ppam_public_error(Throwable $error, string $requestId): never
     };
     $publicMessage = match ($code) {
         'INVALID_REQUEST' => 'The request envelope or operation payload is invalid.',
+        'RESPONSE_TOO_LARGE' => 'The ranking result exceeds the supported response limit.',
         'SERVICE_UNAUTHENTICATED' => 'The calling service is not authenticated.',
         'FORBIDDEN' => 'The authenticated identity is not authorized for this PPAM operation.',
         'NOT_FOUND' => 'The requested PPAM resource was not found.',
@@ -157,7 +160,7 @@ try {
             $identity['issuer'], $identity['subject'], $payload, $idempotencyKey,
         ),
         '/internal/v1/ranking/run' => $application->rankMatchingRuns(
-            $identity['issuer'], $identity['subject'], $payload, $idempotencyKey,
+            $identity['issuer'], $identity['subject'], $payload, $idempotencyKey, $requestId,
         ),
         '/internal/v1/matching/get' => (function () use ($application, $identity, $payload): array {
             ppam_assert_keys($payload, ['runId']);
@@ -168,7 +171,7 @@ try {
         '/internal/v1/ranking/get' => (function () use ($application, $identity, $payload): array {
             ppam_assert_keys($payload, ['runId']);
             return $application->getRankingRun(
-                $identity['issuer'], $identity['subject'], ppam_required_string($payload, 'runId'),
+                $identity['issuer'], $identity['subject'], ppam_required_string($payload, 'runId'), $requestId,
             );
         })(),
         '/internal/v1/negotiations/start' => $application->startNegotiation(
