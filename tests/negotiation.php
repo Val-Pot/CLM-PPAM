@@ -293,7 +293,7 @@ $tests['P3-NEG-020 legacy context hash exactly matches the pre-rankingRunId cano
         '2027-01-01T00:00:00Z',
     );
     [, $session] = newNegotiation(Eligibility::ELIGIBLE, [$grant]);
-    $expected = PPAM\\CanonicalJson::hash([
+    $expected = PPAM\CanonicalJson::hash([
         'sessionId' => $session->sessionId,
         'projectId' => $session->projectId,
         'roleAssignmentId' => $session->roleAssignmentId,
@@ -315,7 +315,7 @@ $tests['P3-NEG-020 legacy context hash exactly matches the pre-rankingRunId cano
     ]);
     negotiationAssert($session->legacyContextSnapshotHash() === $expected,
         'Legacy hash must match the exact pre-rankingRunId CanonicalJson hash, including authority grant objects.');
-    $changed = new PPAM\\NegotiationSession(
+    $changed = new PPAM\NegotiationSession(
         $session->sessionId, $session->projectId, $session->roleAssignmentId,
         $session->projectPrincipalId, $session->candidatePrincipalId,
         $session->matchingRunId, $session->matchingCreatedAt, $session->evaluationInstant,
