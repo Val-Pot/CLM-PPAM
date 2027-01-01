@@ -1069,6 +1069,29 @@ SQL);
         );
     }
 
+    public function adminCloseNegotiation(string $issuer,string $subject,array $payload,string $idempotencyKey): array
+    {
+        self::assertKeys($payload,['sessionId','expectedSessionRevision','reason']);
+        if(trim($idempotencyKey)===''||strlen($idempotencyKey)>200) throw new DomainException('INVALID_REQUEST');
+        $sessionId=self::requiredString($payload,'sessionId');
+        $reason=self::requiredString($payload,'reason');
+        $expectedRevision=self::requiredInt($payload,'expectedSessionRevision');
+        $session=$this->lifecycle->loadNegotiationSession($sessionId);
+        $admin=$this->identities->resolveProjectAdmin($issuer,$subject,$session->projectId);
+        $operation='negotiations.admin-close';
+        if($replay=$this->idempotentReplay($issuer,$subject,$operation,$idempotencyKey,$payload)) return $replay;
+        $before=$session->replay()->sessionRevision;
+        $next=$this->negotiation->closeByAdministrator($session,$admin->actorId,$expectedRevision,$reason,
+            hash('sha256',$issuer."\\0".$subject."\\0admin-close\\0".$idempotencyKey));
+        if(count($next->events)!==$before+1) throw new DomainException('STATE_CONFLICT');
+        return $this->lifecycle->appendNegotiationSessionAndThen(
+            $next,$before,
+            fn(): ?array=>$this->idempotentReplay($issuer,$subject,$operation,$idempotencyKey,$payload),
+            fn(NegotiationSession $persisted): array=>$this->rememberIdempotentResponse(
+                $issuer,$subject,$operation,$idempotencyKey,$payload,$this->sessionSummary($persisted)),
+        );
+    }
+
     public function getNegotiation(string $issuer, string $subject, string $sessionId): array
     {
         $session = $this->lifecycle->loadNegotiationSession($sessionId);
