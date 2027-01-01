@@ -47,7 +47,7 @@ jobs:
       - name: Run acceptance tests
         env:
           PPAM_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: php tests/run.php && php tests/negotiation.php && php tests/composer.php && php tests/agent_scenarios.php && php tests/application_boundary.php && php tests/http_boundary.php && php tests/review_checks.php
+        run: php tests/run.php && php tests/negotiation.php && php tests/composer.php && php tests/agent_scenarios.php && php tests/application_boundary.php && php tests/review7_response_budget.php && php tests/http_boundary.php && php tests/review_checks.php
       - name: Verify fourth-review legacy SET upgrade replay
         run: |
           mkdir -p "$RUNNER_TEMP/ppam-legacy"
