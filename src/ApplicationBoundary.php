@@ -685,7 +685,34 @@ SQL);
         }
     }
 
-    public function rankMatchingRuns(string $issuer, string $subject, array $payload, string $idempotencyKey): array
+    private const MAX_RANKING_RESPONSE_BYTES = 4_194_304;
+
+    /**
+     * Check the complete successful HTTP envelope before a ranking transaction
+     * commits. Direct application callers use the maximum legal request-id
+     * length so the check remains conservative outside the HTTP entry point.
+     */
+    private static function assertRankingResponseFits(array $result, string $requestId): void
+    {
+        $effectiveRequestId = $requestId !== '' ? $requestId : str_repeat('x', 128);
+        $encoded = json_encode([
+            'schema_version' => '1',
+            'request_id' => $effectiveRequestId,
+            'ok' => true,
+            'data' => $result,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if (strlen($encoded) > self::MAX_RANKING_RESPONSE_BYTES) {
+            throw new DomainException('RESPONSE_TOO_LARGE');
+        }
+    }
+
+    public function rankMatchingRuns(
+        string $issuer,
+        string $subject,
+        array $payload,
+        string $idempotencyKey,
+        string $requestId = '',
+    ): array
     {
         self::assertKeys($payload, ['matchingRunIds', 'rankingProfile']);
         $runIds = $payload['matchingRunIds'] ?? null;
@@ -719,7 +746,9 @@ SQL);
             // Idempotency is not an authorization grant. Re-check current
             // project-principal membership before returning a replayed result.
             $this->assertRankingRunProjectPrincipal($issuer, $subject, $persistedRanking);
-            return $persistedRanking->jsonSerialize();
+            $replayedResult = $persistedRanking->jsonSerialize();
+            self::assertRankingResponseFits($replayedResult, $requestId);
+            return $replayedResult;
         }
         self::assertKeys($profileData, [
             'profileId', 'version', 'requirementProfileId',
@@ -788,7 +817,7 @@ SQL);
             $runId,
             $createdAt,
             $candidateRunIds,
-            function () use ($lookup, $issuer, $subject, $idempotencyKey, $inputHash): ?array {
+            function () use ($lookup, $issuer, $subject, $idempotencyKey, $inputHash, $requestId): ?array {
                 $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
                 $existing = $lookup->fetch(PDO::FETCH_ASSOC);
                 if (!is_array($existing)) return null;
@@ -800,12 +829,15 @@ SQL);
                 if (!is_array($decoded) || !is_string($persistedRunId) || ($decoded['runId'] ?? null) !== $persistedRunId) {
                     throw new RuntimeException('Persisted ranking idempotency record is invalid.');
                 }
-                return $this->lifecycle->loadRankingRun($persistedRunId)->jsonSerialize();
+                $replayedResult = $this->lifecycle->loadRankingRun($persistedRunId)->jsonSerialize();
+                self::assertRankingResponseFits($replayedResult, $requestId);
+                return $replayedResult;
             },
             function (RankingRunResult $ranked) use (
-                $runId, $issuer, $subject, $idempotencyKey, $inputHash, $createdAt,
+                $runId, $issuer, $subject, $idempotencyKey, $inputHash, $createdAt, $requestId,
             ): array {
                 $result = $ranked->jsonSerialize();
+                self::assertRankingResponseFits($result, $requestId);
                 $insert = $this->pdo->prepare(
                     'INSERT INTO ppam_ranking_runs (run_id, issuer, subject, idempotency_key, input_hash, result_json, created_at) VALUES (:run_id, :issuer, :subject, :key, :input_hash, :result_json, :created_at)'
                 );
@@ -823,11 +855,17 @@ SQL);
         );
     }
 
-    public function getRankingRun(string $issuer, string $subject, string $runId): array
-    {
+    public function getRankingRun(
+        string $issuer,
+        string $subject,
+        string $runId,
+        string $requestId = '',
+    ): array {
         $ranking = $this->lifecycle->loadRankingRun($runId);
         $this->assertRankingRunProjectPrincipal($issuer, $subject, $ranking);
-        return $ranking->jsonSerialize();
+        $result = $ranking->jsonSerialize();
+        self::assertRankingResponseFits($result, $requestId);
+        return $result;
     }
 
     public function getMatchingRun(string $issuer, string $subject, string $runId): array
