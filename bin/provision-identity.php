@@ -24,10 +24,16 @@ try {
  } elseif($mode==='revoke') {
   [,,$issuer,$subject,$operatorId,$reason]=$argv;
   $repository->revokeBinding($issuer,$subject,$at,$operatorId,$reason);
- } else {
+ } elseif($mode==='rebind') {
   [,,$issuer,$subject,$actorId,$operatorId,$reason,$confirm]=$argv;
-  if($confirm!=='--confirm'){fwrite(STDERR,"Explicit --confirm is required for identity reassignment.\n");exit(2);}
+  if($confirm!=='--confirm'){fwrite(STDERR,"Explicit --confirm is required for identity reassignment.\\n");exit(2);}
   $repository->rebind($issuer,$subject,$actorId,$at,$operatorId,$reason,true);
+ } elseif($mode==='grant-admin') {
+  [,,$issuer,$subject,$projectId,$operatorId,$reason]=$argv;
+  $repository->grantProjectAdmin($issuer,$subject,$projectId,$operatorId,$reason,$at);
+ } else {
+  [,,$issuer,$subject,$projectId,$operatorId,$reason]=$argv;
+  $repository->revokeProjectAdmin($issuer,$subject,$projectId,$operatorId,$reason,$at);
  }
  fwrite(STDOUT,"PPAM identity lifecycle operation completed.\n");
 } catch(Throwable $error) {
