@@ -34,90 +34,144 @@ final class SqliteIdentityRepository
         $pdo->exec('PRAGMA busy_timeout = 5000');
         $pdo->exec(<<<'SQL'
 CREATE TABLE IF NOT EXISTS ppam_identity_bindings (
-    issuer TEXT NOT NULL,
-    subject TEXT NOT NULL,
-    actor_id TEXT NOT NULL,
-    status TEXT NOT NULL CHECK(status IN ('ACTIVE','DISABLED')),
-    created_at TEXT NOT NULL,
+    issuer TEXT NOT NULL, subject TEXT NOT NULL, actor_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('ACTIVE','DISABLED')), created_at TEXT NOT NULL,
     PRIMARY KEY(issuer, subject)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ppam_identity_binding_actor_unique
 ON ppam_identity_bindings(issuer, actor_id) WHERE status = 'ACTIVE';
+CREATE TABLE IF NOT EXISTS ppam_identity_binding_current (
+    issuer TEXT NOT NULL, subject TEXT NOT NULL, actor_id TEXT NOT NULL,
+    binding_id TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('ACTIVE','DISABLED')),
+    created_at TEXT NOT NULL, PRIMARY KEY(issuer, subject)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ppam_identity_current_actor_unique
+ON ppam_identity_binding_current(issuer, actor_id) WHERE status='ACTIVE';
+CREATE TABLE IF NOT EXISTS ppam_identity_binding_events (
+    event_id TEXT PRIMARY KEY, binding_id TEXT NOT NULL, issuer TEXT NOT NULL,
+    subject TEXT NOT NULL, actor_id TEXT NOT NULL,
+    event_type TEXT NOT NULL CHECK(event_type IN ('BOUND','REVOKED','REBOUND')),
+    operator_id TEXT NOT NULL, reason TEXT NOT NULL, recorded_at TEXT NOT NULL,
+    supersedes_binding_id TEXT
+);
+CREATE INDEX IF NOT EXISTS ppam_identity_binding_events_lookup
+ON ppam_identity_binding_events(issuer, subject, recorded_at, event_id);
+CREATE TRIGGER IF NOT EXISTS ppam_identity_binding_events_no_update
+BEFORE UPDATE ON ppam_identity_binding_events
+BEGIN SELECT RAISE(ABORT, 'identity binding events are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS ppam_identity_binding_events_no_delete
+BEFORE DELETE ON ppam_identity_binding_events
+BEGIN SELECT RAISE(ABORT, 'identity binding events are immutable'); END;
 CREATE TABLE IF NOT EXISTS ppam_project_memberships (
-    project_id TEXT NOT NULL,
-    actor_id TEXT NOT NULL,
-    principal_id TEXT NOT NULL,
+    project_id TEXT NOT NULL, actor_id TEXT NOT NULL, principal_id TEXT NOT NULL,
     membership_role TEXT NOT NULL CHECK(membership_role IN ('PROJECT_PRINCIPAL','PARTICIPANT')),
-    status TEXT NOT NULL CHECK(status IN ('ACTIVE','DISABLED')),
-    created_at TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('ACTIVE','DISABLED')), created_at TEXT NOT NULL,
     PRIMARY KEY(project_id, actor_id, principal_id)
 );
 CREATE INDEX IF NOT EXISTS ppam_project_membership_lookup
 ON ppam_project_memberships(project_id, actor_id, status);
 CREATE TRIGGER IF NOT EXISTS ppam_identity_bindings_no_update
 BEFORE UPDATE ON ppam_identity_bindings
-BEGIN SELECT RAISE(ABORT, 'identity bindings are immutable; append a new lifecycle record'); END;
+BEGIN SELECT RAISE(ABORT, 'legacy identity bindings are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS ppam_identity_bindings_no_delete
 BEFORE DELETE ON ppam_identity_bindings
-BEGIN SELECT RAISE(ABORT, 'identity bindings are immutable'); END;
+BEGIN SELECT RAISE(ABORT, 'legacy identity bindings are immutable'); END;
 SQL);
+        // One-time compatibility migration: existing immutable bindings become
+        // the initial current projection and receive an auditable BOUND event.
+        $rows = $pdo->query("SELECT issuer,subject,actor_id,created_at FROM ppam_identity_bindings")->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $row) {
+            $q=$pdo->prepare('SELECT 1 FROM ppam_identity_binding_current WHERE issuer=? AND subject=?');
+            $q->execute([$row['issuer'],$row['subject']]);
+            if ($q->fetchColumn()) continue;
+            $id='binding-'.substr(hash('sha256',$row['issuer']."\0".$row['subject']."\0".$row['actor_id']),0,28);
+            $pdo->prepare("INSERT INTO ppam_identity_binding_current VALUES(?,?,?,?, 'ACTIVE',?)")
+                ->execute([$row['issuer'],$row['subject'],$row['actor_id'],$id,$row['created_at']]);
+            $pdo->prepare("INSERT OR IGNORE INTO ppam_identity_binding_events VALUES(?,?,?,?,?,'BOUND','legacy-migration','Imported existing immutable binding',?,NULL)")
+                ->execute(['event-'.$id,$id,$row['issuer'],$row['subject'],$row['actor_id'],$row['created_at']]);
+        }
     }
 
-    /** Operator-only provisioning API. Never expose this method through HTTP. */
-    public function bind(string $issuer, string $subject, string $actorId, string $recordedAt): void
+    private function event(string $bindingId,string $issuer,string $subject,string $actorId,string $type,string $operatorId,string $reason,string $at,?string $supersedes=null): void
     {
-        if (trim($issuer) === '' || trim($subject) === '' || trim($actorId) === '') {
-            throw new DomainException('Invalid PPAM identity binding.');
-        }
-        new DateTimeImmutable($recordedAt);
-        $q = $this->pdo->prepare('SELECT actor_id FROM ppam_identity_bindings WHERE issuer=? AND subject=?');
-        $q->execute([$issuer, $subject]);
-        $existing = $q->fetchColumn();
-        if (is_string($existing)) {
-            if (!hash_equals($existing, $actorId)) throw new DomainException('Identity binding conflict.');
-            return;
-        }
-        $this->pdo->prepare("INSERT INTO ppam_identity_bindings(issuer,subject,actor_id,status,created_at) VALUES(?,?,?,'ACTIVE',?)")
-            ->execute([$issuer, $subject, $actorId, $recordedAt]);
+        $id='identity-event-'.bin2hex(random_bytes(12));
+        $this->pdo->prepare('INSERT INTO ppam_identity_binding_events(event_id,binding_id,issuer,subject,actor_id,event_type,operator_id,reason,recorded_at,supersedes_binding_id) VALUES(?,?,?,?,?,?,?,?,?,?)')
+            ->execute([$id,$bindingId,$issuer,$subject,$actorId,$type,$operatorId,$reason,$at,$supersedes]);
     }
 
-    /** Operator-only provisioning API. A principal is scoped to one project membership. */
-    public function grantMembership(
-        string $projectId,
-        string $actorId,
-        string $principalId,
-        string $membershipRole,
-        string $recordedAt,
-    ): void {
-        if ($projectId === '' || $actorId === '' || $principalId === ''
-            || !in_array($membershipRole, ['PROJECT_PRINCIPAL', 'PARTICIPANT'], true)) {
-            throw new DomainException('Invalid PPAM project membership.');
-        }
-        new DateTimeImmutable($recordedAt);
-        $this->pdo->prepare("INSERT INTO ppam_project_memberships(project_id,actor_id,principal_id,membership_role,status,created_at) VALUES(?,?,?,?, 'ACTIVE',?)")
-            ->execute([$projectId, $actorId, $principalId, $membershipRole, $recordedAt]);
-    }
-
-    public function resolveMembership(string $issuer, string $subject, string $projectId): PPAMActorMembership
+    /** Initial operator provisioning. Existing identical active bindings are idempotent. */
+    public function bind(string $issuer,string $subject,string $actorId,string $recordedAt): void
     {
-        $q = $this->pdo->prepare(<<<'SQL'
-SELECT b.actor_id, m.principal_id, m.project_id, m.membership_role
-FROM ppam_identity_bindings b
-JOIN ppam_project_memberships m ON m.actor_id=b.actor_id
-WHERE b.issuer=? AND b.subject=? AND b.status='ACTIVE'
-  AND m.project_id=? AND m.status='ACTIVE'
-ORDER BY m.principal_id, m.membership_role
-SQL);
-        $q->execute([$issuer, $subject, $projectId]);
-        $rows = $q->fetchAll(PDO::FETCH_ASSOC);
-        if (count($rows) !== 1) throw new DomainException('PPAM_IDENTITY_NOT_MAPPED');
-        $row = $rows[0];
-        return new PPAMActorMembership(
-            (string) $row['actor_id'],
-            (string) $row['principal_id'],
-            (string) $row['project_id'],
-            (string) $row['membership_role'],
-        );
+        $this->bindByOperator($issuer,$subject,$actorId,$recordedAt,'system-provisioner','Initial operator provisioning');
+    }
+
+    public function bindByOperator(string $issuer,string $subject,string $actorId,string $recordedAt,string $operatorId,string $reason): void
+    {
+        if (trim($issuer)===''||trim($subject)===''||trim($actorId)===''||trim($operatorId)===''||trim($reason)==='') throw new DomainException('Invalid PPAM identity binding.');
+        new DateTimeImmutable($recordedAt);
+        $q=$this->pdo->prepare('SELECT actor_id,status FROM ppam_identity_binding_current WHERE issuer=? AND subject=?');
+        $q->execute([$issuer,$subject]); $row=$q->fetch(PDO::FETCH_ASSOC);
+        if (is_array($row)) {
+            if ($row['status']==='ACTIVE' && hash_equals((string)$row['actor_id'],$actorId)) return;
+            throw new DomainException('IDENTITY_BINDING_REQUIRES_EXPLICIT_REBIND');
+        }
+        $bindingId='binding-'.bin2hex(random_bytes(12));
+        $this->pdo->beginTransaction();
+        try {
+            $this->pdo->prepare("INSERT INTO ppam_identity_binding_current VALUES(?,?,?,?, 'ACTIVE',?)")->execute([$issuer,$subject,$actorId,$bindingId,$recordedAt]);
+            $this->event($bindingId,$issuer,$subject,$actorId,'BOUND',$operatorId,$reason,$recordedAt);
+            $this->pdo->commit();
+        } catch (Throwable $e) { if($this->pdo->inTransaction())$this->pdo->rollBack(); throw $e; }
+    }
+
+    public function revokeBinding(string $issuer,string $subject,string $recordedAt,string $operatorId,string $reason): void
+    {
+        if(trim($issuer)===''||trim($subject)===''||trim($operatorId)===''||trim($reason)==='') throw new DomainException('Invalid identity revocation.');
+        new DateTimeImmutable($recordedAt);
+        $this->pdo->beginTransaction();
+        try {
+            $q=$this->pdo->prepare('SELECT actor_id,binding_id,status FROM ppam_identity_binding_current WHERE issuer=? AND subject=?');
+            $q->execute([$issuer,$subject]); $row=$q->fetch(PDO::FETCH_ASSOC);
+            if(!is_array($row)||$row['status']!=='ACTIVE') throw new DomainException('IDENTITY_BINDING_NOT_ACTIVE');
+            $this->event((string)$row['binding_id'],$issuer,$subject,(string)$row['actor_id'],'REVOKED',$operatorId,$reason,$recordedAt);
+            $this->pdo->prepare("UPDATE ppam_identity_binding_current SET status='DISABLED' WHERE issuer=? AND subject=?")->execute([$issuer,$subject]);
+            $this->pdo->commit();
+        } catch(Throwable $e){if($this->pdo->inTransaction())$this->pdo->rollBack();throw $e;}
+    }
+
+    /** Rebinding always creates a new binding identity and requires explicit operator confirmation. */
+    public function rebind(string $issuer,string $subject,string $newActorId,string $recordedAt,string $operatorId,string $reason,bool $confirmed): void
+    {
+        if(!$confirmed) throw new DomainException('IDENTITY_REBIND_CONFIRMATION_REQUIRED');
+        if(trim($issuer)===''||trim($subject)===''||trim($newActorId)===''||trim($operatorId)===''||trim($reason)==='') throw new DomainException('Invalid identity rebind.');
+        new DateTimeImmutable($recordedAt);
+        $this->pdo->beginTransaction();
+        try {
+            $q=$this->pdo->prepare('SELECT actor_id,binding_id,status FROM ppam_identity_binding_current WHERE issuer=? AND subject=?');
+            $q->execute([$issuer,$subject]); $old=$q->fetch(PDO::FETCH_ASSOC);
+            if(!is_array($old)||$old['status']!=='DISABLED') throw new DomainException('IDENTITY_BINDING_MUST_BE_REVOKED_BEFORE_REBIND');
+            $newId='binding-'.bin2hex(random_bytes(12));
+            $this->pdo->prepare("UPDATE ppam_identity_binding_current SET actor_id=?,binding_id=?,status='ACTIVE',created_at=? WHERE issuer=? AND subject=?")
+                ->execute([$newActorId,$newId,$recordedAt,$issuer,$subject]);
+            $this->event($newId,$issuer,$subject,$newActorId,'REBOUND',$operatorId,$reason,$recordedAt,(string)$old['binding_id']);
+            $this->pdo->commit();
+        } catch(Throwable $e){if($this->pdo->inTransaction())$this->pdo->rollBack();throw $e;}
+    }
+
+    public function grantMembership(string $projectId,string $actorId,string $principalId,string $membershipRole,string $recordedAt): void
+    {
+        if($projectId===''||$actorId===''||$principalId===''||!in_array($membershipRole,['PROJECT_PRINCIPAL','PARTICIPANT'],true)) throw new DomainException('Invalid PPAM project membership.');
+        new DateTimeImmutable($recordedAt);
+        $this->pdo->prepare("INSERT INTO ppam_project_memberships(project_id,actor_id,principal_id,membership_role,status,created_at) VALUES(?,?,?,?, 'ACTIVE',?)")->execute([$projectId,$actorId,$principalId,$membershipRole,$recordedAt]);
+    }
+
+    public function resolveMembership(string $issuer,string $subject,string $projectId): PPAMActorMembership
+    {
+        $q=$this->pdo->prepare("SELECT c.actor_id,m.principal_id,m.project_id,m.membership_role FROM ppam_identity_binding_current c JOIN ppam_project_memberships m ON m.actor_id=c.actor_id WHERE c.issuer=? AND c.subject=? AND c.status='ACTIVE' AND m.project_id=? AND m.status='ACTIVE' ORDER BY m.principal_id,m.membership_role");
+        $q->execute([$issuer,$subject,$projectId]); $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        if(count($rows)!==1) throw new DomainException('PPAM_IDENTITY_NOT_MAPPED');
+        $r=$rows[0];
+        return new PPAMActorMembership((string)$r['actor_id'],(string)$r['principal_id'],(string)$r['project_id'],(string)$r['membership_role']);
     }
 }
 
