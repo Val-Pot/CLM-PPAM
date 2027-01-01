@@ -62,10 +62,16 @@ $identityLifecyclePdo = new PDO('sqlite::memory:');
 $identityLifecycle = new SqliteIdentityRepository($identityLifecyclePdo);
 $identityLifecycle->bindByOperator('https://identity.lifecycle/', 'subject-1', 'actor-old', $recordedAt = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d\\TH:i:s.u\\Z'), 'operator-1', 'Initial verified binding');
 $identityLifecycle->grantMembership('project-lifecycle', 'actor-old', 'actor-old', 'PROJECT_PRINCIPAL', $recordedAt);
+$identityLifecycle->grantProjectAdmin('https://identity.lifecycle/', 'subject-1', 'project-lifecycle', 'operator-1', 'Initial project admin grant', $recordedAt);
+appAssert($identityLifecycle->resolveProjectAdmin('https://identity.lifecycle/', 'subject-1', 'project-lifecycle')->actorId === 'actor-old',
+    'An explicitly granted project administrator must resolve separately from principal membership.');
 appAssert($identityLifecycle->resolveMembership('https://identity.lifecycle/', 'subject-1', 'project-lifecycle')->actorId === 'actor-old',
     'An active identity binding must resolve to its provisioned actor.');
 $identityLifecycle->revokeBinding('https://identity.lifecycle/', 'subject-1', $recordedAt, 'operator-1', 'Credential compromised');
 appThrows(fn() => $identityLifecycle->resolveMembership('https://identity.lifecycle/', 'subject-1', 'project-lifecycle'), 'PPAM_IDENTITY_NOT_MAPPED');
+appThrows(fn() => $identityLifecycle->resolveProjectAdmin('https://identity.lifecycle/', 'subject-1', 'project-lifecycle'), 'FORBIDDEN');
+appAssert((string)$identityLifecyclePdo->query("SELECT status FROM ppam_project_admin_current WHERE project_id='project-lifecycle' AND actor_id='actor-old'")->fetchColumn() === 'DISABLED',
+    'Identity revocation must revoke all project administrator grants for the actor.');
 appThrows(fn() => $identityLifecycle->bindByOperator('https://identity.lifecycle/', 'subject-1', 'actor-old', $recordedAt, 'operator-1', 'Attempted implicit reactivation'),
     'IDENTITY_BINDING_REQUIRES_EXPLICIT_REBIND');
 appThrows(fn() => $identityLifecycle->rebind('https://identity.lifecycle/', 'subject-1', 'actor-new', $recordedAt, 'operator-1', 'Reassign verified subject', false),
@@ -74,6 +80,12 @@ $identityLifecycle->rebind('https://identity.lifecycle/', 'subject-1', 'actor-ne
 $identityLifecycle->grantMembership('project-lifecycle', 'actor-new', 'actor-new', 'PROJECT_PRINCIPAL', $recordedAt);
 appAssert($identityLifecycle->resolveMembership('https://identity.lifecycle/', 'subject-1', 'project-lifecycle')->actorId === 'actor-new',
     'Explicitly confirmed rebind must resolve only to the new actor.');
+appThrows(fn() => $identityLifecycle->resolveProjectAdmin('https://identity.lifecycle/', 'subject-1', 'project-lifecycle'), 'FORBIDDEN');
+$identityLifecycle->grantProjectAdmin('https://identity.lifecycle/', 'subject-1', 'project-lifecycle', 'operator-2', 'Explicit new administrator grant after rebind', $recordedAt);
+appAssert($identityLifecycle->resolveProjectAdmin('https://identity.lifecycle/', 'subject-1', 'project-lifecycle')->actorId === 'actor-new',
+    'Administrative rights after identity rebind require a separate explicit grant.');
+appAssert((int)$identityLifecyclePdo->query("SELECT COUNT(*) FROM ppam_project_admin_events WHERE project_id='project-lifecycle'")->fetchColumn() === 3,
+    'Initial admin grant, automatic revocation and explicit regrant must be append-only audit events.');
 appAssert((int)$identityLifecyclePdo->query("SELECT COUNT(*) FROM ppam_identity_binding_events WHERE issuer='https://identity.lifecycle/' AND subject='subject-1'")->fetchColumn() === 3,
     'Binding, revocation and rebind must remain as three immutable audit events.');
 
