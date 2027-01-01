@@ -268,11 +268,13 @@ appThrows(fn() => $app->getRankingRun(
 $rankingHashQuery = $pdo->prepare('SELECT content_hash FROM ppam_persisted_ranking_runs WHERE run_id=?');
 $rankingHashQuery->execute([$directRanking['runId']]);
 $originalRankingHash = $rankingHashQuery->fetchColumn();
+$rankingHashQuery->closeCursor();
 appAssert(is_string($originalRankingHash) && $originalRankingHash !== '',
     'RankingRun fixture must have an immutable content hash.');
 $pdo->exec('DROP TRIGGER IF EXISTS ppam_persisted_ranking_runs_no_update');
 $corruptRankingHash = $pdo->prepare('UPDATE ppam_persisted_ranking_runs SET content_hash=? WHERE run_id=?');
 $corruptRankingHash->execute([str_repeat('0', 64), $directRanking['runId']]);
+$corruptRankingHash->closeCursor();
 try {
     appThrows(fn() => $app->rankMatchingRuns(
         $projectIdentity['issuer'], $projectIdentity['subject'],
@@ -282,6 +284,7 @@ try {
 } finally {
     $restoreRankingHash = $pdo->prepare('UPDATE ppam_persisted_ranking_runs SET content_hash=? WHERE run_id=?');
     $restoreRankingHash->execute([$originalRankingHash, $directRanking['runId']]);
+    $restoreRankingHash->closeCursor();
     $pdo->exec("CREATE TRIGGER ppam_persisted_ranking_runs_no_update BEFORE UPDATE ON ppam_persisted_ranking_runs BEGIN SELECT RAISE(ABORT, 'PPAM lifecycle history is immutable'); END");
 }
 
@@ -391,8 +394,10 @@ $legacyKeyUpdate = $pdo->prepare("UPDATE ppam_negotiation_events
         payload_json=json_set(payload_json,'$.idempotencyKey','legacy-offer')
     WHERE session_id=? AND sequence=1");
 $legacyKeyUpdate->execute([$legacySessionId]);
+$legacyKeyUpdate->closeCursor();
 $deleteCurrentResponse = $pdo->prepare("DELETE FROM ppam_application_idempotency WHERE issuer=? AND subject=? AND operation='negotiations.propose' AND idempotency_key='legacy-offer'");
 $deleteCurrentResponse->execute([$candidateIdentity['issuer'], $candidateIdentity['subject']]);
+$deleteCurrentResponse->closeCursor();
 $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'], 'withdraw',
     ['sessionId' => $legacySessionId, 'propertyId' => 'p-rate', 'expectedPropertyRevision' => 1], 'legacy-withdraw');
 $legacyReplay = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'],
