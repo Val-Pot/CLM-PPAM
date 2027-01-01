@@ -1,6 +1,6 @@
 # P6 — Integration with the existing CLM Universal MCP
 
-**Status:** Private API contract, PPAM-owned SQLite lifecycle persistence, negotiation-start disclosure revalidation, and CI-only MCP bridge implemented. Production HTTP route, provider-backed identity mapping, ranking-run persistence/orchestration and production readiness remain pending.  
+**Status:** Private API contract, PPAM-owned SQLite lifecycle persistence, durable RankingRun persistence and replay validation, bounded private HTTP application boundary, negotiation-start disclosure revalidation, and CI-only MCP bridge implemented. Provider-backed identity mapping, production MCP bridge/runtime deployment, production authorization storage, load/concurrency qualification and production readiness remain pending.  
 **Scope:** Connect PPAM as a domain module through the existing CLM MCP runtime.  
 **Non-goal:** Create a second MCP server, duplicate MCP transport/authentication, or let PPAM write CLM economic records.
 
@@ -100,7 +100,7 @@ The contract must have these properties:
 9. No caller-controlled clock, authorization grant, evidence decision, matching result, or draft inclusion decision.
 10. No direct database access by the bridge.
 
-The current P5 harness is not this boundary: it uses synthetic fixtures, in-memory objects and a fixed test clock. It must not be promoted or relabelled as a production application service. The PPAM-owned SQLite pilot now persists profile snapshots, requirement versions, role assignments, MatchingRuns, negotiation session contexts/events and draft artifacts. `SqliteLifecycleRepository::startAndPersistSession()` couples current disclosure revalidation with session creation in one `BEGIN IMMEDIATE` transaction when the disclosure repository and lifecycle repository share the same PDO. The four-process PHP acceptance test proves recovery across actual process exits. The CI-only HTTP adapter also injects the same disclosure guard but still uses synthetic session-backed state; no production HTTP route or provider-backed identity resolver invokes the lifecycle repository yet.
+The current P5 harness remains a separate in-process contract test and is not promoted as the application boundary. The PPAM-owned SQLite pilot persists profile snapshots, requirement versions, role assignments, MatchingRuns, RankingRuns, negotiation session contexts/events and draft artifacts. Ranking idempotency replay reloads the authoritative immutable RankingRun and validates its persisted content hash instead of trusting only the cached response JSON. `SqliteLifecycleRepository::startAndPersistSession()` couples current disclosure revalidation with session creation in one `BEGIN IMMEDIATE` transaction when both repositories share the same PDO. The four-process PHP acceptance test proves recovery across actual process exits. The private PHP HTTP application boundary now invokes persisted matching, ranking, negotiation and draft operations, verifies a service bearer plus HMAC-bound identity assertion, rejects unknown DTO fields and enforces a 2 MiB request-body ceiling. This is a private application service boundary, not a provider-backed identity resolver or production MCP deployment.
 
 ## 5. Internal Python-to-PHP API contract
 
@@ -206,8 +206,9 @@ This MCP E2E itself remains a CI proof only. The PHP adapter uses a synthetic Ma
 | PPAM disclosure grant history | SQLite append-only grant/revocation repository implemented |
 | Negotiation-start disclosure revalidation | Mandatory domain guard; atomic with durable session creation through startAndPersistSession() when both repositories share one PDO |
 | PPAM profile/requirement/role/MatchingRun/session/event/draft persistence | SQLite lifecycle repository implemented; four independent PHP processes prove profile → matching → negotiation → draft recovery |
-| RankingRun persistence and production-scale concurrency | Not implemented; production gate remains |
-| Python-to-PHP bridge | CI-only private HTTP bridge implemented in companion PR #10; production service/runtime and full operation DTOs remain pending |
+| RankingRun persistence and replay integrity | Implemented in the SQLite pilot with immutable content-hash validation; production-scale concurrency/load qualification remains |
+| PHP private HTTP application boundary | Implemented with service bearer authentication, HMAC-bound verified-identity assertion, strict operation DTOs, idempotency and bounded request body; provider-backed identity mapping and production hosting remain pending |
+| Python-to-PHP MCP bridge | CI-only private HTTP bridge implemented in companion PR #10; production MCP service/runtime and full operation DTO review remain pending |
 | PPAM tools registered in CLM CI MCP runtime | Fixed CI-only tools implemented in companion CLM PR #97; production registry remains empty |
 | PPAM production MCP exposure | Prohibited until explicit approval; production allow-list unchanged |
 
