@@ -343,7 +343,7 @@ SQL);
             );
             $this->pdo->exec('COMMIT');
             return $result;
-        } catch (\\Throwable $error) {
+        } catch (\Throwable $error) {
             if ($this->pdo->inTransaction()) $this->pdo->exec('ROLLBACK');
             throw $error;
         }
