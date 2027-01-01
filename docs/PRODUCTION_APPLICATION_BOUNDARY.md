@@ -80,6 +80,19 @@ ordinary \`bind()\`. Binding events (BOUND, REVOKED, REBOUND) are immutable and
 record the operator, reason, time and superseded binding reference. Current
 binding state is a projection used for authorization, not the audit record.
 
+Operator commands for project administration:
+
+```sh
+PPAM_DB_PATH=/path/to/ppam.sqlite php bin/provision-identity.php grant-admin <issuer> <subject> <project-id> <operator-id> "<reason>"
+PPAM_DB_PATH=/path/to/ppam.sqlite php bin/provision-identity.php revoke-admin <issuer> <subject> <project-id> <operator-id> "<reason>"
+```
+
+An identity revocation automatically revokes every active project-admin grant
+for the mapped actor in the same SQLite transaction. Rebinding that external
+identity to an actor does not restore any administrator grant; a new explicit
+`grant-admin` operation is required. A revoked grant can be explicitly
+regranted, which creates a new grant ID and another immutable GRANTED event.
+
 There is no public HTTP route for identity or administrator provisioning. Project administration is a separate PPAM-owned grant, not a negotiation principal membership. An administrator is scoped to one PPAM project and must have an active identity binding. Operator CLI operations `grant-admin` and `revoke-admin` require an operator identifier and reason; grant/revoke history is append-only. A revoked administrator loses access immediately. Regranting requires a new explicit operator action.
 
 `POST /internal/v1/negotiations/admin-close` accepts `sessionId`, `expectedSessionRevision`, and a non-empty `reason`. It is authorized only by an active project-scoped PPAM administrator. It appends the distinct `SESSION_ADMIN_CLOSE` event with the administrator actor, `PPAM_ADMIN` authority marker, server timestamp, reason, command hash and expected revision. It does not impersonate either negotiation principal and does not mark any property AGREED or produce an AgreementDraft. The operation is idempotent and uses the same atomic append-and-idempotency transaction as other negotiation commands. Administrators cannot alter completed or already closed sessions.
