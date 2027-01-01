@@ -274,7 +274,9 @@ try {
     $profileCount = (int) $pdo->query("SELECT COUNT(*) FROM ppam_ranking_profiles WHERE profile_id='atomic-ranking-profile-rollback'")->fetchColumn();
     $runCount = $pdo->prepare('SELECT COUNT(*) FROM ppam_persisted_ranking_runs WHERE run_id=?');
     $runCount->execute([$atomicRunId]);
-    appAssert($profileCount === 0 && (int) $runCount->fetchColumn() === 0,
+    $persistedRunCount = (int) $runCount->fetchColumn();
+    $runCount->closeCursor();
+    appAssert($profileCount === 0 && $persistedRunCount === 0,
         'RankingProfile and RankingRun must roll back when idempotency response persistence fails.');
 } finally {
     $pdo->exec('DROP TRIGGER IF EXISTS ppam_test_fail_ranking_response');
