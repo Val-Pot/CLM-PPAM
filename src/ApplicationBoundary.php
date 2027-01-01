@@ -329,23 +329,20 @@ SQL);
 
     public function createMatchingBatch(string $issuer, string $subject, array $payload, string $idempotencyKey): array
     {
-        // Serialize the complete batch lifecycle in SQLite. The PROCESSING
-        // marker, all child MatchingRuns, and the COMPLETE result commit as
-        // one unit; a crash or exception rolls back the marker and child rows.
-        // BEGIN IMMEDIATE also makes concurrent retries wait before reading the
-        // idempotency record, avoiding duplicate work and stranded PROCESSING.
-        if ($this->pdo->inTransaction()) {
-            throw new RuntimeException('Matching batch cannot run inside an existing transaction.');
-        }
-        $this->pdo->exec('BEGIN IMMEDIATE');
+        // Enclose the complete batch lifecycle in a SQLite savepoint. This composes
+        // with an existing unit of work while ensuring the PROCESSING marker,
+        // child MatchingRuns and COMPLETE result roll back together on failure.
+        // SQLite's write lock and unique idempotency key serialize competing inserts.
+        $this->pdo->exec('SAVEPOINT ppam_matching_batch');
         try {
             $result = $this->createMatchingBatchWithinTransaction(
                 $issuer, $subject, $payload, $idempotencyKey,
             );
-            $this->pdo->exec('COMMIT');
+            $this->pdo->exec('RELEASE SAVEPOINT ppam_matching_batch');
             return $result;
         } catch (Throwable $error) {
-            if ($this->pdo->inTransaction()) $this->pdo->exec('ROLLBACK');
+            $this->pdo->exec('ROLLBACK TO SAVEPOINT ppam_matching_batch');
+            $this->pdo->exec('RELEASE SAVEPOINT ppam_matching_batch');
             throw $error;
         }
     }
