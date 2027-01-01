@@ -328,6 +328,30 @@ SQL);
 
     public function createMatchingBatch(string $issuer, string $subject, array $payload, string $idempotencyKey): array
     {
+        // Serialize the complete batch lifecycle in SQLite. The PROCESSING
+        // marker, all child MatchingRuns, and the COMPLETE result commit as
+        // one unit; a crash or exception rolls back the marker and child rows.
+        // BEGIN IMMEDIATE also makes concurrent retries wait before reading the
+        // idempotency record, avoiding duplicate work and stranded PROCESSING.
+        if ($this->pdo->inTransaction()) {
+            throw new RuntimeException('Matching batch cannot run inside an existing transaction.');
+        }
+        $this->pdo->exec('BEGIN IMMEDIATE');
+        try {
+            $result = $this->createMatchingBatchWithinTransaction(
+                $issuer, $subject, $payload, $idempotencyKey,
+            );
+            $this->pdo->exec('COMMIT');
+            return $result;
+        } catch (\\Throwable $error) {
+            if ($this->pdo->inTransaction()) $this->pdo->exec('ROLLBACK');
+            throw $error;
+        }
+    }
+
+    private function createMatchingBatchWithinTransaction(
+        string $issuer, string $subject, array $payload, string $idempotencyKey,
+    ): array {
         self::assertKeys($payload, [
             'roleAssignmentIds', 'requirementProfileId',
             'requirementProfileVersion', 'evaluationInstant',
