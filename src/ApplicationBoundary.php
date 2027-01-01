@@ -357,6 +357,20 @@ SQL);
         $evaluationInstant = self::requiredString($payload, 'evaluationInstant');
         self::assertEvaluationInstant($evaluationInstant);
 
+        // A MatchingBatch is a single project-scoped operation. Validate every
+        // persisted role assignment before creating the PROCESSING marker so a
+        // caller with memberships in multiple projects cannot create a batch
+        // that succeeds initially but becomes unreplayable under the replay
+        // scope invariant.
+        $batchProjectId = null;
+        foreach ($roleIds as $roleId) {
+            $role = $this->lifecycle->loadRoleAssignment($roleId);
+            if ($batchProjectId !== null && $batchProjectId !== $role->projectId) {
+                throw new DomainException('RANKING_PROJECT_SCOPE_MISMATCH');
+            }
+            $batchProjectId = $role->projectId;
+        }
+
         $inputHash = self::idempotencyPayloadHash($payload);
         $batchId = 'matching-batch-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 28);
         $lookup = $this->pdo->prepare(
