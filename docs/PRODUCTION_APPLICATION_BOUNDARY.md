@@ -51,7 +51,7 @@ All routes are POST with JSON content type and a versioned envelope:
 - \`/internal/v1/drafts/compose\`
 - \`/internal/v1/drafts/get\`
 
-Every mutating operation requires an idempotency key. The matching and
+Every mutating operation requires an idempotency key. Request bodies are limited to 2 MiB; declared and actual lengths are checked before JSON decoding. The matching and
 negotiation engines resolve profiles, disclosure, authority and current
 persisted state on the PPAM side. Client input contains only business command
 data and expected revisions; it cannot submit a MatchingRun, projection,
