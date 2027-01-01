@@ -88,6 +88,7 @@ All operations use POST so that filters and command DTOs have one bounded, valid
 | `POST /profiles/resolve` | Query | Resolve a published profile snapshot at an explicit evaluation instant |
 | `POST /disclosure/resolve` | Query | Resolve current PPAM-owned grant revisions and return only the authorized property projection |
 | `POST /matching/run` | Command | Create a trusted MatchingRun from server-resolved inputs |
+| `POST /matching/batch` | Command | Create a bounded batch of trusted MatchingRuns from server-resolved inputs |
 | `POST /matching/get` | Query | Read a bounded MatchingResult |
 | `POST /ranking/get` | Query | Read a persisted RankingRun; project-principal only |
 | `POST /ranking/run` | Command | Rank a validated candidate batch |
