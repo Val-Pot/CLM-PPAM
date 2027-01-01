@@ -453,6 +453,27 @@ SQL);
         ];
     }
 
+    private function assertRankingRunProjectPrincipal(string $issuer, string $subject, RankingRunResult $ranking): void
+    {
+        $projectId = null;
+        foreach ($ranking->candidates as $candidate) {
+            $matching = $this->lifecycle->loadMatchingRun($candidate->matchingRunId);
+            $roleId = $matching->inputRefs['roleAssignmentId'] ?? '';
+            if (!is_string($roleId) || $roleId === '') throw new DomainException('INVALID_REQUEST');
+            $role = $this->lifecycle->loadRoleAssignment($roleId);
+            if ($projectId !== null && $projectId !== $role->projectId) {
+                throw new DomainException('RANKING_PROJECT_SCOPE_MISMATCH');
+            }
+            $projectId = $role->projectId;
+        }
+        if ($projectId === null) throw new DomainException('NOT_FOUND');
+        $membership = $this->identities->resolveMembership($issuer, $subject, $projectId);
+        if ($membership->membershipRole !== 'PROJECT_PRINCIPAL'
+            || $membership->actorId !== $membership->principalId) {
+            throw new DomainException('FORBIDDEN');
+        }
+    }
+
     public function rankMatchingRuns(string $issuer, string $subject, array $payload, string $idempotencyKey): array
     {
         self::assertKeys($payload, ['matchingRunIds', 'rankingProfile']);
@@ -483,7 +504,11 @@ SQL);
             if (!is_array($decoded) || !is_string($persistedRunId) || ($decoded['runId'] ?? null) !== $persistedRunId) {
                 throw new RuntimeException('Persisted ranking idempotency record is invalid.');
             }
-            return $this->lifecycle->loadRankingRun($persistedRunId)->jsonSerialize();
+            $persistedRanking = $this->lifecycle->loadRankingRun($persistedRunId);
+            // Idempotency is not an authorization grant. Re-check current
+            // project-principal membership before returning a replayed result.
+            $this->assertRankingRunProjectPrincipal($issuer, $subject, $persistedRanking);
+            return $persistedRanking->jsonSerialize();
         }
         self::assertKeys($profileData, [
             'profileId', 'version', 'requirementProfileId',
@@ -590,23 +615,7 @@ SQL);
     public function getRankingRun(string $issuer, string $subject, string $runId): array
     {
         $ranking = $this->lifecycle->loadRankingRun($runId);
-        $projectId = null;
-        foreach ($ranking->candidates as $candidate) {
-            $matching = $this->lifecycle->loadMatchingRun($candidate->matchingRunId);
-            $roleId = $matching->inputRefs['roleAssignmentId'] ?? '';
-            if (!is_string($roleId) || $roleId === '') throw new DomainException('INVALID_REQUEST');
-            $role = $this->lifecycle->loadRoleAssignment($roleId);
-            if ($projectId !== null && $projectId !== $role->projectId) {
-                throw new DomainException('RANKING_PROJECT_SCOPE_MISMATCH');
-            }
-            $projectId = $role->projectId;
-        }
-        if ($projectId === null) throw new DomainException('NOT_FOUND');
-        $membership = $this->identities->resolveMembership($issuer, $subject, $projectId);
-        if ($membership->membershipRole !== 'PROJECT_PRINCIPAL'
-            || $membership->actorId !== $membership->principalId) {
-            throw new DomainException('FORBIDDEN');
-        }
+        $this->assertRankingRunProjectPrincipal($issuer, $subject, $ranking);
         return $ranking->jsonSerialize();
     }
 
