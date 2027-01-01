@@ -262,6 +262,27 @@ appThrows(fn() => $app->getRankingRun(
     $candidateIdentity['issuer'], $candidateIdentity['subject'], $directRanking['runId'],
 ), 'FORBIDDEN');
 
+// An idempotency response is only a lookup key, not an authoritative RankingRun.
+// Corrupting the durable aggregate must make replay fail closed instead of
+// returning the cached JSON from ppam_ranking_runs.
+$rankingHashQuery = $pdo->prepare('SELECT content_hash FROM ppam_persisted_ranking_runs WHERE run_id=?');
+$rankingHashQuery->execute([$directRanking['runId']]);
+$originalRankingHash = $rankingHashQuery->fetchColumn();
+appAssert(is_string($originalRankingHash) && $originalRankingHash !== '',
+    'RankingRun fixture must have an immutable content hash.');
+$corruptRankingHash = $pdo->prepare('UPDATE ppam_persisted_ranking_runs SET content_hash=? WHERE run_id=?');
+$corruptRankingHash->execute([str_repeat('0', 64), $directRanking['runId']]);
+try {
+    appThrows(fn() => $app->rankMatchingRuns(
+        $projectIdentity['issuer'], $projectIdentity['subject'],
+        ['matchingRunIds' => [$matching['runId']], 'rankingProfile' => $directRankingProfile],
+        'direct-ranking-001',
+    ), 'RankingRun not found or its immutable content hash is invalid.');
+} finally {
+    $restoreRankingHash = $pdo->prepare('UPDATE ppam_persisted_ranking_runs SET content_hash=? WHERE run_id=?');
+    $restoreRankingHash->execute([$originalRankingHash, $directRanking['runId']]);
+}
+
 $atomicRankingProfile = $directRankingProfile;
 $atomicRankingProfile['profileId'] = 'atomic-ranking-profile-rollback';
 $atomicPayload = ['matchingRunIds' => [$matching['runId']], 'rankingProfile' => $atomicRankingProfile];
