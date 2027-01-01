@@ -494,6 +494,28 @@ try {
         return $decoded['data'];
     };
 
+    // The documented 2 MiB transport limit must allow requests larger than
+    // the former 64 KiB cap, while rejecting bodies beyond the hard ceiling.
+    $largeIdentity = $projectIdentity;
+    $largeIdentity['issuer'] = 'https://oversized-issuer.example/' . str_repeat('x', 70 * 1024);
+    try {
+        $httpCall('matching/get', ['runId' => 'missing-large-body-probe'], '', $largeIdentity);
+        throw new RuntimeException('A large but sub-limit signed request should reach identity resolution.');
+    } catch (RuntimeException $error) {
+        appAssert(str_contains($error->getMessage(), 'FORBIDDEN'),
+            'A request above 64 KiB but below 2 MiB must pass body-size validation and reach identity resolution.');
+    }
+    try {
+        $httpCall('matching/get', [
+            'runId' => 'oversized-body-probe',
+            'padding' => str_repeat('x', 2 * 1024 * 1024),
+        ], '', $projectIdentity);
+        throw new RuntimeException('A request larger than 2 MiB must be rejected.');
+    } catch (RuntimeException $error) {
+        appAssert(str_contains($error->getMessage(), 'INVALID_REQUEST'),
+            'A request above the 2 MiB hard body limit must return INVALID_REQUEST.');
+    }
+
     $httpBatch = $httpCall('matching/batch', [
         'roleAssignmentIds' => [$role->roleAssignmentId, $role2->roleAssignmentId],
         'requirementProfileId' => $requirements->profileId,
