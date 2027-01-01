@@ -587,7 +587,7 @@ final class NegotiationEngine
         if ($expectedSessionRevision !== $replay->sessionRevision) {
             throw new DomainException('STALE_SESSION_REVISION: reload the session before retrying.');
         }
-        $now = $this->clock->now()->setTimezone(new DateTimeZone('UTC'));
+        $now = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'));
         return $this->append($session, NegotiationAction::ADMIN_CLOSE, null, null, null, null,
             $adminActorId, $session->projectPrincipalId, 'PPAM_ADMIN', trim($reason), null, null, null,
             0, $idempotencyKey, $commandHash, $replay->sessionStatus->value,
