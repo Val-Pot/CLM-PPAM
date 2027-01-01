@@ -10,6 +10,7 @@ use PPAM\DisclosureGrant;
 use PPAM\DisclosurePurpose;
 use PPAM\DomainException;
 use PPAM\Eligibility;
+use PPAM\NegotiationAction;
 use PPAM\PropertyAssignment;
 use PPAM\PropertyDefinition;
 use PPAM\ProfileSnapshot;
@@ -822,7 +823,7 @@ try {
     $adminEvent = $adminSessionStored->events[0];
     appAssert($adminEvent->type === NegotiationAction::ADMIN_CLOSE
         && $adminEvent->actorId === $adminActorId
-        && $adminEvent->principalId === $role->participantId /* admin actor is not substituted for either party */
+        && $adminEvent->principalId === $adminSession['projectPrincipalId'] /* represented principal is recorded separately from admin actor */
         && $adminEvent->authorityReference === 'PPAM_ADMIN'
         && $adminEvent->reason === 'Project participation access was revoked; close outstanding negotiation.',
         'Administrative closure event must retain administrator actor, admin authority marker and reason.');
