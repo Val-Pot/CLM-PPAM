@@ -68,6 +68,24 @@ CREATE TABLE IF NOT EXISTS ppam_project_memberships (
     status TEXT NOT NULL CHECK(status IN ('ACTIVE','DISABLED')), created_at TEXT NOT NULL,
     PRIMARY KEY(project_id, actor_id, principal_id)
 );
+CREATE TABLE IF NOT EXISTS ppam_project_admin_current (
+    project_id TEXT NOT NULL, actor_id TEXT NOT NULL, grant_id TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL CHECK(status IN ('ACTIVE','DISABLED')), created_at TEXT NOT NULL,
+    PRIMARY KEY(project_id,actor_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ppam_project_admin_active_unique
+ON ppam_project_admin_current(project_id,actor_id) WHERE status='ACTIVE';
+CREATE TABLE IF NOT EXISTS ppam_project_admin_events (
+    event_id TEXT PRIMARY KEY, grant_id TEXT NOT NULL, project_id TEXT NOT NULL,
+    actor_id TEXT NOT NULL, event_type TEXT NOT NULL CHECK(event_type IN ('GRANTED','REVOKED')),
+    operator_id TEXT NOT NULL, reason TEXT NOT NULL, recorded_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS ppam_project_admin_events_no_update
+BEFORE UPDATE ON ppam_project_admin_events
+BEGIN SELECT RAISE(ABORT, 'project admin events are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS ppam_project_admin_events_no_delete
+BEFORE DELETE ON ppam_project_admin_events
+BEGIN SELECT RAISE(ABORT, 'project admin events are immutable'); END;
 CREATE INDEX IF NOT EXISTS ppam_project_membership_lookup
 ON ppam_project_memberships(project_id, actor_id, status);
 CREATE TRIGGER IF NOT EXISTS ppam_identity_bindings_no_update
@@ -177,6 +195,70 @@ SQL);
         if(count($rows)!==1) throw new DomainException('PPAM_IDENTITY_NOT_MAPPED');
         $r=$rows[0];
         return new PPAMActorMembership((string)$r['actor_id'],(string)$r['principal_id'],(string)$r['project_id'],(string)$r['membership_role']);
+    }
+
+    public function grantProjectAdmin(string $issuer,string $subject,string $projectId,string $operatorId,string $reason,string $recordedAt): void
+    {
+        foreach ([$issuer,$subject,$projectId,$operatorId,$reason] as $value) if(trim($value)==='') throw new DomainException('Invalid PPAM administrator grant.');
+        new DateTimeImmutable($recordedAt);
+        $this->transactionalIdentity(function() use($issuer,$subject,$projectId,$operatorId,$reason,$recordedAt): void {
+            $q=$this->pdo->prepare("SELECT actor_id,status FROM ppam_identity_binding_current WHERE issuer=? AND subject=?");
+            $q->execute([$issuer,$subject]); $binding=$q->fetch(PDO::FETCH_ASSOC);
+            if(!is_array($binding)||$binding['status']!=='ACTIVE') throw new DomainException('PPAM_IDENTITY_NOT_MAPPED');
+            $actorId=(string)$binding['actor_id'];
+            $current=$this->pdo->prepare("SELECT status FROM ppam_project_admin_current WHERE project_id=? AND actor_id=?");
+            $current->execute([$projectId,$actorId]); $existing=$current->fetchColumn();
+            if($existing==='ACTIVE') throw new DomainException('PPAM_ADMIN_ALREADY_ACTIVE');
+            if($existing==='DISABLED') throw new DomainException('PPAM_ADMIN_REGRANT_REQUIRES_NEW_GRANT');
+            $grantId='ppam-admin-'.bin2hex(random_bytes(12));
+            $this->pdo->prepare("INSERT INTO ppam_project_admin_current(project_id,actor_id,grant_id,status,created_at) VALUES(?,?,?,'ACTIVE',?)")
+                ->execute([$projectId,$actorId,$grantId,$recordedAt]);
+            $this->adminEvent($grantId,$projectId,$actorId,'GRANTED',$operatorId,$reason,$recordedAt);
+        });
+    }
+
+    public function revokeProjectAdmin(string $issuer,string $subject,string $projectId,string $operatorId,string $reason,string $recordedAt): void
+    {
+        foreach ([$issuer,$subject,$projectId,$operatorId,$reason] as $value) if(trim($value)==='') throw new DomainException('Invalid PPAM administrator revocation.');
+        new DateTimeImmutable($recordedAt);
+        $this->transactionalIdentity(function() use($issuer,$subject,$projectId,$operatorId,$reason,$recordedAt): void {
+            $q=$this->pdo->prepare("SELECT actor_id,status,grant_id FROM ppam_project_admin_current WHERE project_id=? AND actor_id=(SELECT actor_id FROM ppam_identity_binding_current WHERE issuer=? AND subject=? AND status='ACTIVE')");
+            $q->execute([$projectId,$issuer,$subject]); $row=$q->fetch(PDO::FETCH_ASSOC);
+            if(!is_array($row)||$row['status']!=='ACTIVE') throw new DomainException('PPAM_ADMIN_NOT_ACTIVE');
+            $this->adminEvent((string)$row['grant_id'],$projectId,(string)$row['actor_id'],'REVOKED',$operatorId,$reason,$recordedAt);
+            $this->pdo->prepare("UPDATE ppam_project_admin_current SET status='DISABLED' WHERE project_id=? AND actor_id=? AND status='ACTIVE'")
+                ->execute([$projectId,$row['actor_id']]);
+        });
+    }
+
+    public function resolveProjectAdmin(string $issuer,string $subject,string $projectId): PPAMActorMembership
+    {
+        $q=$this->pdo->prepare("SELECT c.actor_id,a.project_id FROM ppam_identity_binding_current c JOIN ppam_project_admin_current a ON a.actor_id=c.actor_id WHERE c.issuer=? AND c.subject=? AND c.status='ACTIVE' AND a.project_id=? AND a.status='ACTIVE'");
+        $q->execute([$issuer,$subject,$projectId]); $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        if(count($rows)!==1) throw new DomainException('FORBIDDEN');
+        $row=$rows[0];
+        return new PPAMActorMembership((string)$row['actor_id'],(string)$row['actor_id'],(string)$row['project_id'],'PPAM_ADMIN');
+    }
+
+    private function adminEvent(string $grantId,string $projectId,string $actorId,string $type,string $operatorId,string $reason,string $at): void
+    {
+        $this->pdo->prepare('INSERT INTO ppam_project_admin_events(event_id,grant_id,project_id,actor_id,event_type,operator_id,reason,recorded_at) VALUES(?,?,?,?,?,?,?,?)')
+            ->execute(['ppam-admin-event-'.bin2hex(random_bytes(12)),$grantId,$projectId,$actorId,$type,$operatorId,$reason,$at]);
+    }
+
+    private int $identityTransactionDepth=0;
+    private function transactionalIdentity(callable $operation): void
+    {
+        $nested=$this->identityTransactionDepth>0||$this->pdo->inTransaction();
+        $savepoint='ppam_identity_admin_'.(++$this->identityTransactionDepth);
+        $this->pdo->exec($nested?'SAVEPOINT '.$savepoint:'BEGIN IMMEDIATE');
+        try {
+            $operation();
+            $this->pdo->exec($nested?'RELEASE SAVEPOINT '.$savepoint:'COMMIT');
+        } catch(Throwable $error) {
+            try { $this->pdo->exec($nested?'ROLLBACK TO SAVEPOINT '.$savepoint:'ROLLBACK'); } catch(Throwable) {}
+            throw $error;
+        } finally { $this->identityTransactionDepth=max(0,$this->identityTransactionDepth-1); }
     }
 }
 
