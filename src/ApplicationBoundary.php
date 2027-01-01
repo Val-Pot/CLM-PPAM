@@ -470,7 +470,7 @@ SQL);
         // a conflicting reuse must fail without repeating domain computation.
         $inputHash = self::idempotencyPayloadHash($payload);
         $lookup = $this->pdo->prepare(
-            'SELECT input_hash, result_json FROM ppam_ranking_runs WHERE issuer = :issuer AND subject = :subject AND idempotency_key = :key'
+            'SELECT run_id, input_hash, result_json FROM ppam_ranking_runs WHERE issuer = :issuer AND subject = :subject AND idempotency_key = :key'
         );
         $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
         $existing = $lookup->fetch(PDO::FETCH_ASSOC);
@@ -479,8 +479,11 @@ SQL);
                 throw new DomainException('IDEMPOTENCY_CONFLICT');
             }
             $decoded = json_decode((string) $existing['result_json'], true, 64, JSON_THROW_ON_ERROR);
-            if (!is_array($decoded)) throw new RuntimeException('Persisted ranking result is invalid.');
-            return $decoded;
+            $persistedRunId = $existing['run_id'] ?? null;
+            if (!is_array($decoded) || !is_string($persistedRunId) || ($decoded['runId'] ?? null) !== $persistedRunId) {
+                throw new RuntimeException('Persisted ranking idempotency record is invalid.');
+            }
+            return $this->lifecycle->loadRankingRun($persistedRunId)->jsonSerialize();
         }
         self::assertKeys($profileData, [
             'profileId', 'version', 'requirementProfileId',
@@ -557,8 +560,11 @@ SQL);
                     throw new DomainException('IDEMPOTENCY_CONFLICT');
                 }
                 $decoded = json_decode((string) $existing['result_json'], true, 64, JSON_THROW_ON_ERROR);
-                if (!is_array($decoded)) throw new RuntimeException('Persisted ranking result is invalid.');
-                return $decoded;
+                $persistedRunId = $existing['run_id'] ?? null;
+                if (!is_array($decoded) || !is_string($persistedRunId) || ($decoded['runId'] ?? null) !== $persistedRunId) {
+                    throw new RuntimeException('Persisted ranking idempotency record is invalid.');
+                }
+                return $this->lifecycle->loadRankingRun($persistedRunId)->jsonSerialize();
             },
             function (RankingRunResult $ranked) use (
                 $runId, $issuer, $subject, $idempotencyKey, $inputHash, $createdAt,
