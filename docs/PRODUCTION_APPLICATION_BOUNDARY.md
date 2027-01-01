@@ -62,11 +62,26 @@ session event, actor or principal identity.
 
 ## Provisioning
 
-Provisioning is an operator/deployment task using
-\`SqliteIdentityRepository::bind()\` and \`grantMembership()\` from a controlled
-administrative script. Those methods must not be exposed as HTTP endpoints.
-The current pilot uses direct principal memberships only; representative
-authority is not provisioned by this adapter.
+Provisioning is an operator/deployment task. Identity bindings are resolved from
+an append-only event history and a current-state projection. The operator CLI
+supports initial binding, revocation and explicitly confirmed rebinding:
+
+- \`php bin/provision-identity.php bind ...\` creates an initial binding and project membership.
+- \`php bin/provision-identity.php revoke <issuer> <subject> <operator-id> <reason>\` revokes the active binding.
+- \`php bin/provision-identity.php rebind <issuer> <subject> <new-actor-id> <operator-id> <reason> --confirm\` creates a new binding identity after revocation.
+
+Revocation immediately prevents identity resolution for new requests. Existing
+sessions and historical records are not rewritten; subsequent session commands
+still require an active identity binding and membership. Rebinding is never an
+implicit reactivation: it requires a prior revocation, an explicit confirmation,
+an operator identity and a reason. A different actor cannot be assigned through
+ordinary \`bind()\`. Binding events (BOUND, REVOKED, REBOUND) are immutable and
+record the operator, reason, time and superseded binding reference. Current
+binding state is a projection used for authorization, not the audit record.
+
+There is no public HTTP route for these operations. The current pilot uses
+direct principal memberships only; representative authority is not provisioned
+by this adapter.
 
 ## Known production deployment requirements
 
