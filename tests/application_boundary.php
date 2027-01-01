@@ -785,6 +785,65 @@ try {
     ], '', $candidateIdentity);
     appAssert(($httpDraftReload['contentHash'] ?? null) === ($httpDraft['contentHash'] ?? null),
         'HTTP draft read must return the same immutable persisted artifact.');
+
+    // A separately provisioned PPAM project administrator may close an open
+    // session without impersonating either negotiation principal.
+    $adminIdentity = ['issuer' => 'https://id.example/', 'subject' => 'ppam-admin-subject'];
+    $adminActorId = 'ppam-admin-actor';
+    $identities->bindByOperator($adminIdentity['issuer'], $adminIdentity['subject'], $adminActorId,
+        $recordedAt, 'bootstrap-operator', 'Provision project administrator identity');
+    $identities->grantProjectAdmin($adminIdentity['issuer'], $adminIdentity['subject'], $role->projectId,
+        'bootstrap-operator', 'Grant PPAM project administration', $recordedAt);
+    $adminSession = $httpCall('negotiations/start', [
+        'rankingRunId' => $httpRanking['runId'], 'matchingRunId' => $httpMatching['runId'],
+    ], 'http-admin-close-start-001', $projectIdentity);
+    appAssert($adminSession['status'] === 'OPEN' && $adminSession['revision'] === 0,
+        'Administrative closure fixture must start with a fresh open session.');
+    try {
+        $httpCall('negotiations/admin-close', [
+            'sessionId' => $adminSession['sessionId'], 'expectedSessionRevision' => 0,
+            'reason' => 'Unauthorized attempt',
+        ], 'http-admin-close-denied-001', $candidateIdentity);
+        throw new RuntimeException('A participant without PPAM admin grant must not administratively close a session.');
+    } catch (RuntimeException $error) {
+        appAssert(str_contains($error->getMessage(), 'FORBIDDEN'),
+            'Non-admin identity must be denied administrative closure.');
+    }
+    $adminClosed = $httpCall('negotiations/admin-close', [
+        'sessionId' => $adminSession['sessionId'], 'expectedSessionRevision' => 0,
+        'reason' => 'Project participation access was revoked; close outstanding negotiation.',
+    ], 'http-admin-close-001', $adminIdentity);
+    appAssert($adminClosed['status'] === 'CLOSED' && $adminClosed['revision'] === 1,
+        'PPAM administrator must close an open session using a distinct administrative event.');
+    $adminSessionReload = $httpCall('negotiations/get', ['sessionId' => $adminSession['sessionId']], '', $projectIdentity);
+    appAssert($adminSessionReload['status'] === 'CLOSED' && $adminSessionReload['eventCount'] === 1,
+        'Administrative closure must persist and be visible in the immutable session event stream.');
+    $adminSessionStored = $lifecycle->loadNegotiationSession($adminSession['sessionId']);
+    $adminEvent = $adminSessionStored->events[0];
+    appAssert($adminEvent->type === NegotiationAction::ADMIN_CLOSE
+        && $adminEvent->actorId === $adminActorId
+        && $adminEvent->principalId === $role->participantId /* admin actor is not substituted for either party */
+        && $adminEvent->authorityReference === 'PPAM_ADMIN'
+        && $adminEvent->reason === 'Project participation access was revoked; close outstanding negotiation.',
+        'Administrative closure event must retain administrator actor, admin authority marker and reason.');
+    $adminCloseReplay = $httpCall('negotiations/admin-close', [
+        'sessionId' => $adminSession['sessionId'], 'expectedSessionRevision' => 0,
+        'reason' => 'Project participation access was revoked; close outstanding negotiation.',
+    ], 'http-admin-close-001', $adminIdentity);
+    appAssert($adminCloseReplay === $adminClosed,
+        'Administrative close retry must replay the original response.');
+    $identities->revokeProjectAdmin($adminIdentity['issuer'], $adminIdentity['subject'], $role->projectId,
+        'bootstrap-operator', 'Administrator assignment ended', $recordedAt);
+    try {
+        $httpCall('negotiations/admin-close', [
+            'sessionId' => $adminSession['sessionId'], 'expectedSessionRevision' => 0,
+            'reason' => 'Retry after admin revocation',
+        ], 'http-admin-close-after-revoke-001', $adminIdentity);
+        throw new RuntimeException('Revoked PPAM administrator must not retain administrative access.');
+    } catch (RuntimeException $error) {
+        appAssert(str_contains($error->getMessage(), 'FORBIDDEN'),
+            'Revoked PPAM administrator must be denied even on a repeated command.');
+    }
 } finally {
     proc_terminate($server);
     proc_close($server);
