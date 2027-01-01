@@ -805,7 +805,9 @@ try {
     // session without impersonating either negotiation principal.
     $adminIdentity = ['issuer' => 'https://id.example/', 'subject' => 'ppam-admin-subject'];
     $adminActorId = 'ppam-admin-actor';
-    $adminProvisioner = new SqliteIdentityRepository(new PDO('sqlite:' . $httpDbPath));
+    $adminPdo = new PDO('sqlite:' . $httpDbPath);
+    $adminProvisioner = new SqliteIdentityRepository($adminPdo);
+    $httpLifecycle = new SqliteLifecycleRepository($adminPdo);
     $adminProvisioner->bindByOperator($adminIdentity['issuer'], $adminIdentity['subject'], $adminActorId,
         $recordedAt, 'bootstrap-operator', 'Provision project administrator identity');
     $adminProvisioner->grantProjectAdmin($adminIdentity['issuer'], $adminIdentity['subject'], $role->projectId,
@@ -834,7 +836,7 @@ try {
     $adminSessionReload = $httpCall('negotiations/get', ['sessionId' => $adminSession['sessionId']], '', $projectIdentity);
     appAssert($adminSessionReload['status'] === 'CLOSED' && $adminSessionReload['eventCount'] === 1,
         'Administrative closure must persist and be visible in the immutable session event stream.');
-    $adminSessionStored = $lifecycle->loadNegotiationSession($adminSession['sessionId']);
+    $adminSessionStored = $httpLifecycle->loadNegotiationSession($adminSession['sessionId']);
     $adminEvent = $adminSessionStored->events[0];
     appAssert($adminEvent->type === NegotiationAction::ADMIN_CLOSE
         && $adminEvent->actorId === $adminActorId
