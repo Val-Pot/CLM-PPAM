@@ -194,7 +194,7 @@ appThrows(fn() => $app->createMatchingBatch(
         'evaluationInstant' => $evaluationInstant,
     ],
     'failed-batch-atomicity-001',
-), 'NOT_FOUND');
+), 'Role assignment not found.');
 appAssert((int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn() === $matchingRowsBeforeFailedBatch
     && (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn() === $batchRowsBeforeFailedBatch,
     'A failed batch must leave no PROCESSING marker or partial MatchingRuns.');
