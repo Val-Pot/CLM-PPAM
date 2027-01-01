@@ -180,6 +180,9 @@ try {
             $identity['issuer'], $identity['subject'],
             basename($route), $payload, $idempotencyKey,
         ),
+        '/internal/v1/negotiations/admin-close' => $application->adminCloseNegotiation(
+            $identity['issuer'], $identity['subject'], $payload, $idempotencyKey,
+        ),
         '/internal/v1/negotiations/get' => (function () use ($application, $identity, $payload): array {
             ppam_assert_keys($payload, ['sessionId']);
             return $application->getNegotiation(
