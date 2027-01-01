@@ -615,7 +615,9 @@ try {
         appAssert(is_array($decoded), 'PPAM HTTP response must be valid JSON.');
         appAssert(($decoded['request_id'] ?? null) === $requestId, 'PPAM HTTP response must preserve request correlation.');
         if ($status < 200 || $status >= 300) {
-            throw new RuntimeException('PPAM HTTP ' . $route . ' failed: ' . ($decoded['error']['code'] ?? 'unknown'));
+            $serverLog = is_file($httpLogPath) ? (string) file_get_contents($httpLogPath) : '';
+            throw new RuntimeException('PPAM HTTP ' . $route . ' failed: ' . ($decoded['error']['code'] ?? 'unknown')
+                . '; server log: ' . substr($serverLog, -12000));
         }
         appAssert(($decoded['ok'] ?? false) === true, 'PPAM HTTP operation must return ok=true.');
         return $decoded['data'];
