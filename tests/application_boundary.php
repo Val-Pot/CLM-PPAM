@@ -214,6 +214,22 @@ appAssert($legacyBatchReplay['batchId'] === $legacyBatch['batchId']
     && (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn() === $matchingRowsBeforeBatchReplay,
     'Legacy stored batch responses must replay as compact summaries without creating duplicate runs.');
 
+// Batch replay is also subject to current project membership, not just the
+// identity that originally created the idempotency record.
+$disableBatchPrincipal = $pdo->prepare(
+    "UPDATE ppam_project_memberships SET status='DISABLED' WHERE project_id=? AND actor_id='project-owner' AND principal_id='project-owner'"
+);
+$disableBatchPrincipal->execute([$role->projectId]);
+$disableBatchPrincipal->closeCursor();
+appThrows(fn() => $app->createMatchingBatch(
+    $projectIdentity['issuer'], $projectIdentity['subject'], $batchPayload, 'legacy-batch-response-001',
+), 'PPAM_IDENTITY_NOT_MAPPED');
+$enableBatchPrincipal = $pdo->prepare(
+    "UPDATE ppam_project_memberships SET status='ACTIVE' WHERE project_id=? AND actor_id='project-owner' AND principal_id='project-owner'"
+);
+$enableBatchPrincipal->execute([$role->projectId]);
+$enableBatchPrincipal->closeCursor();
+
 appThrows(fn() => $app->createMatchingRun(
     $projectIdentity['issuer'], $projectIdentity['subject'],
     [
