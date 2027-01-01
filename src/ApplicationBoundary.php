@@ -6,6 +6,7 @@ namespace PPAM;
 use PDO;
 use DateTimeImmutable;
 use DateTimeZone;
+use Throwable;
 
 /**
  * PPAM-owned binding of a verified external identity to a PPAM actor.
@@ -343,7 +344,7 @@ SQL);
             );
             $this->pdo->exec('COMMIT');
             return $result;
-        } catch (\Throwable $error) {
+        } catch (Throwable $error) {
             if ($this->pdo->inTransaction()) $this->pdo->exec('ROLLBACK');
             throw $error;
         }
