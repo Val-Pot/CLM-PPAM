@@ -39,7 +39,10 @@ so disclosure revalidation and session creation retain their atomic boundary.
 All routes are POST with JSON content type and a versioned envelope:
 
 - \`/internal/v1/matching/run\`
+- \`/internal/v1/matching/batch\`
 - \`/internal/v1/matching/get\`
+- \`/internal/v1/ranking/run\`
+- \`/internal/v1/ranking/get\`
 - \`/internal/v1/negotiations/start\`
 - \`/internal/v1/negotiations/get\`
 - \`/internal/v1/negotiations/propose\`
