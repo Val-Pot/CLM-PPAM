@@ -80,8 +80,17 @@ try {
     if (!is_string($requestId) || preg_match('/^[A-Za-z0-9._:-]{8,128}$/D', $requestId) !== 1) {
         throw new DomainException('INVALID_REQUEST');
     }
-    $raw = file_get_contents('php://input');
-    if (!is_string($raw) || strlen($raw) > 65536) throw new DomainException('INVALID_REQUEST');
+    // A full 100-candidate / 100-rule ranking request can exceed 1 MiB.
+    // Bound both the declared and actual body size before JSON decoding.
+    $maxRequestBytes = 2 * 1024 * 1024;
+    $declaredLength = $_SERVER['CONTENT_LENGTH'] ?? null;
+    if (is_string($declaredLength)
+        && ctype_digit($declaredLength)
+        && (int) $declaredLength > $maxRequestBytes) {
+        throw new DomainException('INVALID_REQUEST');
+    }
+    $raw = file_get_contents('php://input', false, null, 0, $maxRequestBytes + 1);
+    if (!is_string($raw) || strlen($raw) > $maxRequestBytes) throw new DomainException('INVALID_REQUEST');
     // The shared service token authenticates the caller; this HMAC binds the
     // caller-verified CLM identity assertion to the exact request bytes.
     $identitySecret = getenv('PPAM_IDENTITY_HMAC_SECRET') ?: '';
