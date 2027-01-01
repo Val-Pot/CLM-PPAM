@@ -539,37 +539,46 @@ SQL);
 
         $runId = 'ranking-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
         $createdAt = $results[array_key_first($results)]->createdAt;
-        $this->lifecycle->saveRankingProfile($profile);
         $candidateRunIds = [];
         foreach ($results as $participantId => $matching) {
             $candidateRunIds[$participantId] = $matching->runId;
         }
-        $ranked = $this->lifecycle->rankAndPersist(
-            new RankingEngine(), $runId, $createdAt, $profile->profileId, $profile->version, $candidateRunIds,
+        return $this->lifecycle->rankAndPersistWithProfileAndThen(
+            $profile,
+            new RankingEngine(),
+            $runId,
+            $createdAt,
+            $candidateRunIds,
+            function () use ($lookup, $issuer, $subject, $idempotencyKey, $inputHash): ?array {
+                $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
+                $existing = $lookup->fetch(PDO::FETCH_ASSOC);
+                if (!is_array($existing)) return null;
+                if (!hash_equals((string) $existing['input_hash'], $inputHash)) {
+                    throw new DomainException('IDEMPOTENCY_CONFLICT');
+                }
+                $decoded = json_decode((string) $existing['result_json'], true, 64, JSON_THROW_ON_ERROR);
+                if (!is_array($decoded)) throw new RuntimeException('Persisted ranking result is invalid.');
+                return $decoded;
+            },
+            function (RankingRunResult $ranked) use (
+                $runId, $issuer, $subject, $idempotencyKey, $inputHash, $createdAt,
+            ): array {
+                $result = $ranked->jsonSerialize();
+                $insert = $this->pdo->prepare(
+                    'INSERT INTO ppam_ranking_runs (run_id, issuer, subject, idempotency_key, input_hash, result_json, created_at) VALUES (:run_id, :issuer, :subject, :key, :input_hash, :result_json, :created_at)'
+                );
+                $insert->execute([
+                    'run_id' => $runId,
+                    'issuer' => $issuer,
+                    'subject' => $subject,
+                    'key' => $idempotencyKey,
+                    'input_hash' => $inputHash,
+                    'result_json' => json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                    'created_at' => $createdAt,
+                ]);
+                return $result;
+            },
         );
-        $result = $ranked->jsonSerialize();
-        $insert = $this->pdo->prepare(
-            'INSERT INTO ppam_ranking_runs (run_id, issuer, subject, idempotency_key, input_hash, result_json, created_at) VALUES (:run_id, :issuer, :subject, :key, :input_hash, :result_json, :created_at)'
-        );
-        try {
-            $insert->execute([
-                'run_id' => $runId,
-                'issuer' => $issuer,
-                'subject' => $subject,
-                'key' => $idempotencyKey,
-                'input_hash' => $inputHash,
-                'result_json' => json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
-                'created_at' => $createdAt,
-            ]);
-        } catch (\PDOException $error) {
-            $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
-            $existing = $lookup->fetch(PDO::FETCH_ASSOC);
-            if (!is_array($existing) || !hash_equals((string) $existing['input_hash'], $inputHash)) {
-                throw new DomainException('IDEMPOTENCY_CONFLICT');
-            }
-            return json_decode((string) $existing['result_json'], true, 64, JSON_THROW_ON_ERROR);
-        }
-        return $result;
     }
 
     public function getRankingRun(string $issuer, string $subject, string $runId): array
