@@ -264,6 +264,8 @@ final class LifecycleJsonCodec
  */
 final class SqliteLifecycleRepository
 {
+    private int $transactionSequence = 0;
+
     public function __construct(private readonly PDO $pdo)
     {
         if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
@@ -376,13 +378,26 @@ SQL);
 
     private function transaction(callable $operation): mixed
     {
-        $this->pdo->exec('BEGIN IMMEDIATE');
+        // Lifecycle writes can be composed inside a higher-level application
+        // transaction (for example, an atomic MatchingBatch). Use a savepoint
+        // when a transaction is already active instead of issuing a nested
+        // BEGIN IMMEDIATE, which SQLite rejects.
+        $nested = $this->pdo->inTransaction();
+        $savepoint = 'ppam_lifecycle_' . (++$this->transactionSequence);
+        $this->pdo->exec($nested ? 'SAVEPOINT ' . $savepoint : 'BEGIN IMMEDIATE');
         try {
             $result = $operation();
-            $this->pdo->exec('COMMIT');
+            $this->pdo->exec($nested ? 'RELEASE SAVEPOINT ' . $savepoint : 'COMMIT');
             return $result;
         } catch (Throwable $error) {
-            try { $this->pdo->exec('ROLLBACK'); } catch (Throwable) {}
+            try {
+                if ($nested) {
+                    $this->pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint);
+                    $this->pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
+                } else {
+                    $this->pdo->exec('ROLLBACK');
+                }
+            } catch (Throwable) {}
             if ($error instanceof PDOException) throw new DomainException('PPAM lifecycle persistence conflict.');
             throw $error;
         }
