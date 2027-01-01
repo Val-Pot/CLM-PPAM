@@ -803,9 +803,10 @@ try {
     // session without impersonating either negotiation principal.
     $adminIdentity = ['issuer' => 'https://id.example/', 'subject' => 'ppam-admin-subject'];
     $adminActorId = 'ppam-admin-actor';
-    $identities->bindByOperator($adminIdentity['issuer'], $adminIdentity['subject'], $adminActorId,
+    $adminProvisioner = new SqliteIdentityRepository(new PDO('sqlite:' . $httpDbPath));
+    $adminProvisioner->bindByOperator($adminIdentity['issuer'], $adminIdentity['subject'], $adminActorId,
         $recordedAt, 'bootstrap-operator', 'Provision project administrator identity');
-    $identities->grantProjectAdmin($adminIdentity['issuer'], $adminIdentity['subject'], $role->projectId,
+    $adminProvisioner->grantProjectAdmin($adminIdentity['issuer'], $adminIdentity['subject'], $role->projectId,
         'bootstrap-operator', 'Grant PPAM project administration', $recordedAt);
     $adminSession = $httpCall('negotiations/start', [
         'rankingRunId' => $httpRanking['runId'], 'matchingRunId' => $httpMatching['runId'],
@@ -845,7 +846,7 @@ try {
     ], 'http-admin-close-001', $adminIdentity);
     appAssert($adminCloseReplay === $adminClosed,
         'Administrative close retry must replay the original response.');
-    $identities->revokeProjectAdmin($adminIdentity['issuer'], $adminIdentity['subject'], $role->projectId,
+    $adminProvisioner->revokeProjectAdmin($adminIdentity['issuer'], $adminIdentity['subject'], $role->projectId,
         'bootstrap-operator', 'Administrator assignment ended', $recordedAt);
     try {
         $httpCall('negotiations/admin-close', [
