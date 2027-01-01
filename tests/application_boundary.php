@@ -181,6 +181,24 @@ $batchPayload = [
     'requirementProfileVersion' => 1,
     'evaluationInstant' => $evaluationInstant,
 ];
+// A batch is one atomic unit: a later candidate failure must roll back
+// the PROCESSING marker and any earlier MatchingRun created in this attempt.
+$matchingRowsBeforeFailedBatch = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn();
+$batchRowsBeforeFailedBatch = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn();
+appThrows(fn() => $app->createMatchingBatch(
+    $projectIdentity['issuer'], $projectIdentity['subject'],
+    [
+        'roleAssignmentIds' => [$role->roleAssignmentId, 'missing-role-assignment-for-atomicity'],
+        'requirementProfileId' => $requirements->profileId,
+        'requirementProfileVersion' => 1,
+        'evaluationInstant' => $evaluationInstant,
+    ],
+    'failed-batch-atomicity-001',
+), 'NOT_FOUND');
+appAssert((int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn() === $matchingRowsBeforeFailedBatch
+    && (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn() === $batchRowsBeforeFailedBatch,
+    'A failed batch must leave no PROCESSING marker or partial MatchingRuns.');
+
 $legacyBatch = $app->createMatchingBatch(
     $projectIdentity['issuer'], $projectIdentity['subject'], $batchPayload, 'legacy-batch-response-001',
 );
