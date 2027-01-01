@@ -22,6 +22,9 @@ function ppam_response(int $status, array $body): never
 function ppam_public_error(Throwable $error, string $requestId): never
 {
     $message = $error instanceof DomainException ? $error->getMessage() : '';
+    if (!$error instanceof DomainException) {
+        error_log('PPAM internal failure [' . $requestId . ']: ' . get_class($error) . ': ' . $error->getMessage());
+    }
     $status = match (true) {
         $message === 'INVALID_REQUEST' => 400,
         in_array($message, ['SERVICE_UNAUTHENTICATED'], true) => 401,
