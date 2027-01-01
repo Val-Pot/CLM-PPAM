@@ -262,6 +262,24 @@ appThrows(fn() => $app->getRankingRun(
     $candidateIdentity['issuer'], $candidateIdentity['subject'], $directRanking['runId'],
 ), 'FORBIDDEN');
 
+$atomicRankingProfile = $directRankingProfile;
+$atomicRankingProfile['profileId'] = 'atomic-ranking-profile-rollback';
+$atomicPayload = ['matchingRunIds' => [$matching['runId']], 'rankingProfile' => $atomicRankingProfile];
+$atomicRunId = 'ranking-' . substr(hash('sha256', $projectIdentity['issuer'] . "\\0" . $projectIdentity['subject'] . "\\0atomic-ranking-failure"), 0, 32);
+$pdo->exec("CREATE TRIGGER ppam_test_fail_ranking_response BEFORE INSERT ON ppam_ranking_runs BEGIN SELECT RAISE(ABORT, 'forced response persistence failure'); END");
+try {
+    appThrows(fn() => $app->rankMatchingRuns(
+        $projectIdentity['issuer'], $projectIdentity['subject'], $atomicPayload, 'atomic-ranking-failure',
+    ), 'PPAM lifecycle persistence conflict.');
+    $profileCount = (int) $pdo->query("SELECT COUNT(*) FROM ppam_ranking_profiles WHERE profile_id='atomic-ranking-profile-rollback'")->fetchColumn();
+    $runCount = $pdo->prepare('SELECT COUNT(*) FROM ppam_persisted_ranking_runs WHERE run_id=?');
+    $runCount->execute([$atomicRunId]);
+    appAssert($profileCount === 0 && (int) $runCount->fetchColumn() === 0,
+        'RankingProfile and RankingRun must roll back when idempotency response persistence fails.');
+} finally {
+    $pdo->exec('DROP TRIGGER IF EXISTS ppam_test_fail_ranking_response');
+}
+
 $unrankedMatching = $app->createMatchingRun($projectIdentity['issuer'], $projectIdentity['subject'], [
     'roleAssignmentId' => $role2->roleAssignmentId,
     'requirementProfileId' => $requirements->profileId,
