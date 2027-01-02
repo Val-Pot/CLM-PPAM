@@ -364,9 +364,14 @@ SQL);
         if (!$hasPayloadHash) {
             $this->pdo->exec('DROP TRIGGER IF EXISTS ppam_agreement_drafts_no_update');
             $this->pdo->exec("ALTER TABLE ppam_agreement_drafts ADD COLUMN payload_hash TEXT NOT NULL DEFAULT ''");
-            $legacyDrafts = $this->pdo->query('SELECT draft_id,draft_version,session_id,content_hash,payload_json FROM ppam_agreement_drafts')->fetchAll(PDO::FETCH_ASSOC);
-            $seal = $this->pdo->prepare('UPDATE ppam_agreement_drafts SET payload_hash=? WHERE draft_id=? AND draft_version=?');
-            foreach ($legacyDrafts as $legacy) {
+        }
+        // Re-run safely after an interrupted schema upgrade: only rows without
+        // a seal are backfilled, and any already-sealed row remains untouched.
+        $unsealedDrafts = $this->pdo->query("SELECT draft_id,draft_version,session_id,content_hash,payload_json FROM ppam_agreement_drafts WHERE payload_hash=''")->fetchAll(PDO::FETCH_ASSOC);
+        if ($unsealedDrafts !== []) {
+            $this->pdo->exec('DROP TRIGGER IF EXISTS ppam_agreement_drafts_no_update');
+            $seal = $this->pdo->prepare("UPDATE ppam_agreement_drafts SET payload_hash=? WHERE draft_id=? AND draft_version=? AND payload_hash=''");
+            foreach ($unsealedDrafts as $legacy) {
                 $legacyPayload = json_decode((string) $legacy['payload_json'], true, 128, JSON_THROW_ON_ERROR);
                 if (!is_array($legacyPayload)
                     || ($legacyPayload['draftId'] ?? null) !== $legacy['draft_id']
