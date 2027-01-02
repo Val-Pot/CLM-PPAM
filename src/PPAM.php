@@ -1117,7 +1117,15 @@ final class MatchingEngine
                 'rejectedEligibility' => $property->rejectedEligibility->value,
             ], $sortedRequirements),
         ];
-        $requirementProfileHash = CanonicalJson::hash($requirementProfilePayload);
+        // The payload is already an explicit scalar/array DTO, and the
+        // persisted RequirementProfile codec stores associative keys in
+        // canonical order. Hash its JSON directly rather than reflecting over
+        // domain objects a second time in the matching request.
+        $requirementProfileJson = json_encode(
+            $requirementProfilePayload,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        );
+        $requirementProfileHash = hash('sha256', $requirementProfileJson);
         if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM engine stage: requirement-hash-complete');
         $result = new MatchingResult($input->runId, $input->createdAt, $input->evaluationInstant, $inputHash, $input->matchingRuleSetVersion, $eligibility, $readiness, $results, $auditTrace, [
             'requirementProfile' => ['id' => $input->requirements->profileId, 'version' => $input->requirements->version],
