@@ -633,6 +633,11 @@ final class AgreementDraftComposer
         } elseif (!is_scalar($value) && $value !== null) {
             throw new DomainException('Negotiated value must be a JSON scalar or SET list.');
         }
+        // Match CanonicalJson's established normalization for integral floats.
+        if (is_float($value) && is_finite($value) && floor($value) === $value) {
+            if (abs($value) > 9007199254740991) throw new DomainException('Negotiated integer exceeds the exact JSON integer range.');
+            $value = (int) $value;
+        }
         return hash('sha256', json_encode(
             $value,
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
