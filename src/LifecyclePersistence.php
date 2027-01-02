@@ -674,10 +674,13 @@ SQL);
             $candidateResults[$participantId] = $matching;
         }
         try {
+            error_log('PPAM ranking diagnostic: before-engine-rank');
             $result = $engine->rankPilot($runId, $createdAt, $profile, $candidateResults);
+            error_log('PPAM ranking diagnostic: after-engine-rank');
         } catch (Throwable $error) {
             throw $error;
         }
+        error_log('PPAM ranking diagnostic: before-persist-payload');
         $payload = [
             'runId' => $result->runId,
             'createdAt' => $result->createdAt,
@@ -711,6 +714,7 @@ SQL);
             ], $result->candidates),
         ];
         $json = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+        error_log('PPAM ranking diagnostic: after-persist-json');
         $hash = hash('sha256', $json);
         $existingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_persisted_ranking_runs WHERE run_id=?');
         $existingQuery->execute([$runId]);

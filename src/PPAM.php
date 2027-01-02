@@ -1030,7 +1030,9 @@ final class RankingEngine
             ], $rules)],
             'candidateMatchingResults' => $hashCandidates,
         ];
+        error_log('PPAM ranking diagnostic: before-input-hash');
         $inputHash = CanonicalJson::hash($hashPayload);
+        error_log('PPAM ranking diagnostic: after-input-hash');
         $result = new RankingRunResult($runId, $createdAt, $matchingEvaluationInstant === null ? '' : (new \DateTimeImmutable($candidateResults[array_key_first($candidateResults)]->evaluationInstant))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.u\Z'), $profile->profileId, $profile->version, $profile->requirementProfileId, $profile->requirementProfileVersion, $inputHash, $ordered);
         return $result;
     }
