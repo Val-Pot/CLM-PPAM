@@ -115,7 +115,7 @@ switch ($phase) {
         } catch (DomainException $error) {
             if ($error->getMessage() !== 'Persisted agreement draft integrity check failed.') throw $error;
         }
-        echo "PASS process 4: persisted draft payload tampering is detected and rejected\\n";
+        echo "PASS process 4: persisted draft payload tampering is detected and rejected\n";
 
         // Upgrade a legacy draft table that predates payload_hash.
         $legacyPdo = new PDO('sqlite::memory:');
@@ -126,15 +126,15 @@ switch ($phase) {
         $legacyJson = json_encode(['draftId'=>'legacy-draft','draftVersion'=>1,'sessionId'=>'legacy-session','contentHash'=>$legacyHash,'status'=>'COMPLETE'], JSON_THROW_ON_ERROR);
         $legacyInsert = $legacyPdo->prepare('INSERT INTO ppam_agreement_drafts VALUES(?,?,?,?,?)');
         $legacyInsert->execute(['legacy-draft',1,'legacy-session',$legacyHash,$legacyJson]);
-        $legacyStore = new \\PPAM\\SqliteLifecycleRepository($legacyPdo);
+        $legacyStore = new SqliteLifecycleRepository($legacyPdo);
         $legacyDraft = $legacyStore->loadDraft('legacy-draft', 1);
         if (($legacyDraft['draftId'] ?? null) !== 'legacy-draft') throw new RuntimeException('Legacy draft migration did not preserve the draft.');
         try {
             $legacyPdo->exec("UPDATE ppam_agreement_drafts SET payload_json='{}' WHERE draft_id='legacy-draft'");
             throw new RuntimeException('Migrated legacy draft was not made immutable.');
-        } catch (\\PDOException $error) {
+        } catch (PDOException $error) {
             // Expected: immutable trigger blocks the update.
         }
-        echo "PASS process 4: legacy draft rows are sealed and remain immutable after upgrade\\n";
-        break;        break;
+        echo "PASS process 4: legacy draft rows are sealed and remain immutable after upgrade\n";
+        break;
 }
