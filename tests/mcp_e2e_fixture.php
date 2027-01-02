@@ -82,6 +82,14 @@ $identities->grantMembership('ci-project', 'project-owner', 'project-owner', 'PR
 $identities->bind($issuer, 'candidate', 'candidate', $recordedAt);
 $identities->grantMembership('ci-project', 'candidate', 'candidate', 'PARTICIPANT', $recordedAt);
 
+if ($pdo->inTransaction()) {
+    throw new RuntimeException('PPAM source fixture left an open transaction.');
+}
+$checkpoint = $pdo->query('PRAGMA wal_checkpoint(TRUNCATE)')->fetch(PDO::FETCH_NUM);
+if (!is_array($checkpoint) || (int) $checkpoint[0] !== 0) {
+    throw new RuntimeException('PPAM source fixture could not release its SQLite WAL.');
+}
+
 // Seed only authoritative source snapshots and consent. MatchingRun and
 // RankingRun must be created through the real CLM MCP -> PPAM HTTP path.
 echo 'PPAM_CI_ROLE_ASSIGNMENT_ID=' . $role->roleAssignmentId . PHP_EOL;
