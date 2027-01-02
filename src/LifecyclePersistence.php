@@ -615,7 +615,7 @@ SQL);
             'minimumCoverageBasisPoints' => $profile->minimumCoverageBasisPoints,
         ];
         $diagnostic('payload-built-' . count($payload['rules']));
-        $json = CanonicalJson::encode($payload);
+        $json = CanonicalJson::encodeArray($payload);
         $diagnostic('json-encoded-' . strlen($json));
         $hash = hash('sha256', $json);
         $diagnostic('hash-computed');
