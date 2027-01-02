@@ -14,114 +14,58 @@ permissions:
 jobs:
   mcp-e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout PPAM
         uses: actions/checkout@v4
+        with:
+          path: CLM-PPAM
 
-      - name: Checkout shared CLM MCP host
+      - name: Checkout shared CLM MCP runtime and E2E client
         uses: actions/checkout@v4
         with:
           repository: Val-Pot/CLM
-          ref: 430a3a89c7194e8bdb8fc6834387d60c3890a9b5
-          path: clm
+          ref: c152a758e83b306b2e77392c170b1c84553f3bba
+          path: CLM
           fetch-depth: 0
-
-      - name: Verify pinned shared CLM adapter revision
-        run: git -C clm merge-base --is-ancestor 430a3a89c7194e8bdb8fc6834387d60c3890a9b5 HEAD
 
       - name: Set up PHP 8.2
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
+          extensions: pdo_sqlite, sqlite3
           coverage: none
 
-      - name: Set up Python
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
       - name: Install shared CLM MCP runtime dependencies
-        run: python -m pip install -r clm/requirements-mcp-pilot.txt httpx
+        run: python -m pip install -r CLM/requirements-mcp-pilot.txt httpx
 
       - name: Validate PPAM production application boundary syntax
-        run: php -l public/index.php && php -l src/ApplicationBoundary.php
+        run: php -l CLM-PPAM/public/index.php && php -l CLM-PPAM/src/ApplicationBoundary.php
 
-      - name: Run durable application and signed HTTP E2E
-        run: php tests/application_boundary.php
-
-      - name: Run multi-process SQLite lifecycle persistence
-        run: php tests/lifecycle_persistence.php
-
-      - name: Run production HTTP boundary security checks
-        run: php tests/http_boundary.php
-
-      - name: Run RankingRun persistence contract
-        run: php tests/ranking_persistence.php
-
-      - name: Validate CI fixture and MCP adapter syntax
-        run: php -l tests/mcp_e2e_fixture.php
-
-      - name: Validate shared CLM Python adapter and MCP client test
-        env:
-          PYTHONPATH: clm
-        run: python -m compileall -q clm/tools/mcp_server/ppam_ci_server.py clm/tests/test_ppam_mcp_e2e.py
-
-      - name: Seed durable PPAM SQLite fixture
-        env:
-          PPAM_DB_PATH: /tmp/ppam-durable-e2e.sqlite
+      - name: Run durable PPAM application, signed HTTP and persistence contracts
+        working-directory: CLM-PPAM
         run: |
-          php tests/mcp_e2e_fixture.php "$PPAM_DB_PATH" | tee /tmp/ppam-fixture.env
-          cat /tmp/ppam-fixture.env >> "$GITHUB_ENV"
-          echo "PPAM_DB_PATH=$PPAM_DB_PATH" >> "$GITHUB_ENV"
+          php tests/application_boundary.php
+          php tests/lifecycle_persistence.php
+          php tests/http_boundary.php
+          php tests/ranking_persistence.php
+          php -l tests/mcp_e2e_fixture.php
 
-      - name: Start real PPAM public HTTP application
+      - name: Run full CLM MCP to PPAM private HTTP integration lifecycle
         env:
-          PPAM_DB_PATH: /tmp/ppam-durable-e2e.sqlite
-          PPAM_SERVICE_TOKEN: ci-only-ppam-service-token-with-32-chars
-          PPAM_IDENTITY_HMAC_SECRET: ci-only-ppam-identity-hmac-secret-with-32-chars
-        run: |
-          php -d display_errors=1 -d log_errors=1 -d max_execution_time=15 -S 127.0.0.1:8081 -t public public/index.php > /tmp/ppam-php.log 2>&1 &
-          echo $! > /tmp/ppam-php.pid
-          for attempt in $(seq 1 30); do
-            status=$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8081/healthz || true)
-            if [ "$status" = "200" ]; then exit 0; fi
-            sleep 1
-          done
-          cat /tmp/ppam-php.log
-          exit 1
+          PYTHONPATH: CLM
+          NO_PROXY: 127.0.0.1,localhost
+          no_proxy: 127.0.0.1,localhost
+        run: python CLM/tests/review/check_bridge.py
 
-      - name: Start CI-only PPAM adapter on the shared CLM MCP runtime
+      - name: Validate 100x100 PPAM ranking through the default CLM client
         env:
-          PYTHONPATH: clm
-          PPAM_INTERNAL_URL: http://127.0.0.1:8081
-          PPAM_SERVICE_TOKEN: ci-only-ppam-service-token-with-32-chars
-          PPAM_IDENTITY_HMAC_SECRET: ci-only-ppam-identity-hmac-secret-with-32-chars
-          PPAM_TIMEOUT_SECONDS: "20"
-          PPAM_CONNECT_TIMEOUT_SECONDS: "3"
-          NO_PROXY: "127.0.0.1,localhost"
-          no_proxy: "127.0.0.1,localhost"
-        run: |
-          python -m tools.mcp_server.ppam_ci_server > /tmp/ppam-mcp.log 2>&1 &
-          echo $! > /tmp/ppam-mcp.pid
-          for attempt in $(seq 1 30); do
-            status=$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8765/mcp || true)
-            if [ "$status" != "000" ]; then exit 0; fi
-            sleep 1
-          done
-          cat /tmp/ppam-mcp.log
-          exit 1
-
-      - name: Run real MCP client/server E2E
-        env:
-          PYTHONPATH: clm
-          PPAM_MCP_URL: http://127.0.0.1:8765/mcp
-        run: python clm/tests/test_ppam_mcp_e2e.py
-
-      - name: Show service logs on failure
-        if: failure()
-        run: |
-          echo '--- PHP PPAM ---'
-          cat /tmp/ppam-php.log || true
-          echo '--- CLM MCP ---'
-          cat /tmp/ppam-mcp.log || true
+          PYTHONPATH: CLM
+          NO_PROXY: 127.0.0.1,localhost
+          no_proxy: 127.0.0.1,localhost
+        run: python CLM/tests/review7/check_large_ranking_http.py
