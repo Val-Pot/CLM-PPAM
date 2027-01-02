@@ -620,6 +620,17 @@ $draftV2 = $app->composeDraft($projectIdentity['issuer'], $projectIdentity['subj
     ['sessionId' => $sessionId, 'draftId' => 'application-draft-1', 'draftVersion' => 2], 'draft-compose-2');
 appAssert(($draftV2['status'] ?? null) === 'COMPLETE' && ($draftV2['supplemental'] ?? []) === [],
     'Explicit exclusion must keep the optional property outside the next draft version.');
+$pdo->exec("CREATE TRIGGER ppam_test_fail_inclusion_receipt BEFORE INSERT ON ppam_application_idempotency WHEN NEW.operation='drafts.inclusion.decide' AND NEW.idempotency_key='draft-inclusion-atomic-fail' BEGIN SELECT RAISE(ABORT, 'forced inclusion receipt failure'); END");
+try {
+    appThrows(fn() => $app->decideDraftInclusion($projectIdentity['issuer'], $projectIdentity['subject'],
+        ['sessionId' => $sessionId, 'draftVersion' => 3, 'propertyId' => 'p-language', 'decision' => 'INCLUDE', 'expectedRevision' => 1],
+        'draft-inclusion-atomic-fail'), 'forced inclusion receipt failure');
+    $rolledBackInclusion = $app->getDraftInclusionSnapshot($projectIdentity['issuer'], $projectIdentity['subject'], $sessionId, 3);
+    appAssert($rolledBackInclusion['revision'] === 1 && $rolledBackInclusion['decisions'] === [],
+        'Inclusion snapshot must roll back when its idempotency receipt cannot be persisted.');
+} finally {
+    $pdo->exec('DROP TRIGGER IF EXISTS ppam_test_fail_inclusion_receipt');
+}
 $draftReplay = $app->composeDraft($projectIdentity['issuer'], $projectIdentity['subject'],
     ['sessionId' => $sessionId, 'draftId' => 'application-draft-1', 'draftVersion' => 1], 'draft-compose-1');
 appAssert($draftReplay === $draft, 'A repeated draft compose must replay the original immutable draft response.');

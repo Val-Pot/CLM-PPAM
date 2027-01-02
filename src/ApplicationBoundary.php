@@ -1396,21 +1396,19 @@ SQL);
         $sessionId = self::requiredString($payload, 'sessionId');
         $session = $this->lifecycle->loadNegotiationSession($sessionId);
         $this->sessionMembership($issuer, $subject, $session);
-        if ($replay = $this->idempotentReplay($issuer, $subject, 'drafts.compose', $idempotencyKey, $payload)) return $replay;
-        $draftId = self::requiredString($payload, 'draftId');
-        $version = self::requiredInt($payload, 'draftVersion');
-        if ($version < 1 || trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
-        $snapshot = $this->lifecycle->loadDraftInclusionSnapshot($sessionId, $version);
-        $draft = (new AgreementDraftComposer())->compose(
-            $draftId, $version, $session, $snapshot,
-            new CompositionRuleSet(getenv('PPAM_COMPOSITION_RULESET') ?: 'PPAM-COMPOSITION-1', 1),
-        );
-        return $this->lifecycle->saveDraftAndThen(
-            $draft,
-            fn(): array => $this->rememberIdempotentResponse(
-                $issuer, $subject, 'drafts.compose', $idempotencyKey, $payload, $draft->jsonSerialize(),
-            ),
-        );
+        // Snapshot selection, composition, draft persistence and the receipt
+        // share one BEGIN IMMEDIATE unit; inclusion cannot race with compose.
+        return $this->lifecycle->transactional(function () use ($issuer, $subject, $payload, $idempotencyKey, $sessionId, $session): array {
+            if ($replay = $this->idempotentReplay($issuer, $subject, 'drafts.compose', $idempotencyKey, $payload)) return $replay;
+            $draftId = self::requiredString($payload, 'draftId');
+            $version = self::requiredInt($payload, 'draftVersion');
+            if ($version < 1) throw new DomainException('INVALID_REQUEST');
+            $snapshot = $this->lifecycle->loadDraftInclusionSnapshot($sessionId, $version);
+            $draft = (new AgreementDraftComposer())->compose($draftId, $version, $session, $snapshot,
+                new CompositionRuleSet(getenv('PPAM_COMPOSITION_RULESET') ?: 'PPAM-COMPOSITION-1', 1));
+            return $this->lifecycle->saveDraftAndThen($draft,
+                fn(): array => $this->rememberIdempotentResponse($issuer, $subject, 'drafts.compose', $idempotencyKey, $payload, $draft->jsonSerialize()));
+        });
     }
 
     public function getDraft(string $issuer, string $subject, string $draftId, int $version): array
