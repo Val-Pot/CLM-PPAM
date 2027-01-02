@@ -390,10 +390,15 @@ final class AgreementDraftComposer
                     continue;
                 }
                 self::diagnostic('requirement-before-term-create-' . $propertyId);
+                // Keep negotiated scalar/SET values on the explicit JSON wire path.
+                // The reflective CanonicalJson normalizer can crash PHP 8.2 in the
+                // long-lived HTTP worker even though the value is already validated.
+                $agreedValueJson = self::negotiatedValueJson($state->agreedValue);
+                $agreedValueHash = hash('sha256', $agreedValueJson);
                 $terms[] = new AgreementDraftTerm(
                     $propertyId, $definition->code, $definition->version, $state->agreedValue,
-                    CanonicalJson::encode($state->agreedValue), RequirementLevel::CONTRACTUAL,
-                    $state->agreedProposalRevision, CanonicalJson::hash($state->agreedValue),
+                    $agreedValueJson, RequirementLevel::CONTRACTUAL,
+                    $state->agreedProposalRevision, $agreedValueHash,
                     $agreement['proposal']->sequence, $agreement['proposal']->eventId,
                     $agreement['acceptance']->sequence, $agreement['acceptance']->eventId,
                     $agreement['proposal']->principalId, $agreement['acceptance']->principalId,
@@ -625,7 +630,7 @@ final class AgreementDraftComposer
         return ['proposal' => $proposal, 'acceptance' => $acceptance];
     }
 
-    private static function negotiatedValueHash(mixed $value): string
+    private static function negotiatedValueJson(mixed $value): string
     {
         if (is_array($value)) {
             if (!array_is_list($value)) throw new DomainException('Negotiated SET value must be a JSON list.');
@@ -640,10 +645,15 @@ final class AgreementDraftComposer
             if (abs($value) > 9007199254740991) throw new DomainException('Negotiated integer exceeds the exact JSON integer range.');
             $value = (int) $value;
         }
-        return hash('sha256', json_encode(
+        return json_encode(
             $value,
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
-        ));
+        );
+    }
+
+    private static function negotiatedValueHash(mixed $value): string
+    {
+        return hash('sha256', self::negotiatedValueJson($value));
     }
 
     private static function sameStringSet(array $left, array $right): bool
