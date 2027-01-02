@@ -678,7 +678,39 @@ SQL);
         } catch (Throwable $error) {
             throw $error;
         }
-        $json = LifecycleJsonCodec::encode($result);
+        $payload = [
+            'runId' => $result->runId,
+            'createdAt' => $result->createdAt,
+            'evaluationInstant' => $result->evaluationInstant,
+            'rankingProfileId' => $result->rankingProfileId,
+            'rankingProfileVersion' => $result->rankingProfileVersion,
+            'requirementProfileId' => $result->requirementProfileId,
+            'requirementProfileVersion' => $result->requirementProfileVersion,
+            'inputSnapshotHash' => $result->inputSnapshotHash,
+            'candidates' => array_map(static fn(RankedCandidate $candidate): array => [
+                'participantId' => $candidate->participantId,
+                'matchingRunId' => $candidate->matchingRunId,
+                'matchingInputSnapshotHash' => $candidate->matchingInputSnapshotHash,
+                'matchingRuleSetVersion' => $candidate->matchingRuleSetVersion,
+                'status' => $candidate->status->value,
+                'eligibility' => $candidate->eligibility->value,
+                'rank' => $candidate->rank,
+                'scoreBasisPoints' => $candidate->scoreBasisPoints,
+                'coverageBasisPoints' => $candidate->coverageBasisPoints,
+                'appliedWeight' => $candidate->appliedWeight,
+                'configuredWeight' => $candidate->configuredWeight,
+                'contributions' => array_map(static fn(PropertyScoreContribution $v): array => [
+                    'propertyId' => $v->propertyId,
+                    'propertyCode' => $v->propertyCode,
+                    'outcome' => $v->outcome->value,
+                    'weight' => $v->weight,
+                    'scoreBasisPoints' => $v->scoreBasisPoints,
+                    'included' => $v->included,
+                    'treatment' => $v->treatment,
+                ], $candidate->contributions),
+            ], $result->candidates),
+        ];
+        $json = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
         $hash = hash('sha256', $json);
         $existingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_persisted_ranking_runs WHERE run_id=?');
         $existingQuery->execute([$runId]);
