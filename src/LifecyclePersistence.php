@@ -452,10 +452,14 @@ SQL);
     {
         $nested = $this->transactionDepth > 0 || $this->pdo->inTransaction();
         $savepoint = 'ppam_lifecycle_' . (++$this->transactionSequence);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM persistence: transaction-begin');
         $this->pdo->exec($nested ? 'SAVEPOINT ' . $savepoint : 'BEGIN IMMEDIATE');
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM persistence: transaction-open');
         $this->transactionDepth++;
         try {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM persistence: transaction-operation');
             $result = $operation();
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM persistence: transaction-commit');
             $this->pdo->exec($nested ? 'RELEASE SAVEPOINT ' . $savepoint : 'COMMIT');
             return $result;
         } catch (Throwable $error) {
@@ -902,9 +906,13 @@ SQL);
         return $this->transaction(function () use ($session, $expectedRevision, $beforePersist, $afterPersist): mixed {
             // Recheck the application idempotency record after obtaining the
             // SQLite write lock; an earlier optimistic lookup may have raced.
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM persistence: before-idempotency-check');
             $replay = $beforePersist();
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM persistence: after-idempotency-check');
             if ($replay !== null) return $replay;
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM persistence: before-append');
             $persisted = $this->appendNegotiationSessionInTransaction($session, $expectedRevision);
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM persistence: after-append');
             return $afterPersist($persisted);
         });
     }
@@ -913,16 +921,20 @@ SQL);
         NegotiationSession $session,
         int $expectedRevision,
     ): NegotiationSession {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM persistence: append-select-prepare');
             $q = $this->pdo->prepare('SELECT h.revision,s.context_hash FROM ppam_negotiation_session_heads h JOIN ppam_negotiation_sessions s ON s.session_id=h.session_id WHERE h.session_id=?');
             $q->execute([$session->sessionId]);
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM persistence: append-select-execute');
             $row = $q->fetch(PDO::FETCH_ASSOC);
             $q->closeCursor();
             if (!is_array($row)) throw new DomainException('Negotiation session not found.');
             $current = (int) $row['revision'];
             $context = $this->contextOnly($session);
             $storedContextHash = (string) $row['context_hash'];
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM persistence: before-context-hashes');
             $currentContextHash = $context->contextSnapshotHash();
             $legacyContextHash = $context->legacyContextSnapshotHash();
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM persistence: after-context-hashes');
             if (!hash_equals($storedContextHash, $currentContextHash)
                 && !hash_equals($storedContextHash, $legacyContextHash)) {
                 throw new DomainException('Negotiation session context is immutable.');
@@ -953,7 +965,9 @@ SQL);
                 }
             }
             for ($i = $expectedRevision; $i < count($session->events); $i++) {
+                if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM persistence: before-insert-event-' . $i);
                 $this->insertEvent($session->sessionId, $session->events[$i]);
+                if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM persistence: after-insert-event-' . $i);
             }
             $update = $this->pdo->prepare('UPDATE ppam_negotiation_session_heads SET revision=? WHERE session_id=? AND revision=?');
             $update->execute([count($session->events), $session->sessionId, $expectedRevision]);
