@@ -85,6 +85,7 @@ switch ($phase) {
             new CompositionRuleSet('lifecycle-composition', 1),
         );
         $store->saveDraft($draft);
+        $store->saveDraft($draft); // Exact immutable replay must be idempotent.
         echo "PASS process 3: reloaded session completed and immutable draft persisted\n";
         break;
 
@@ -95,5 +96,15 @@ switch ($phase) {
             throw new RuntimeException('Persisted draft failed read-back validation.');
         }
         echo "PASS process 4: draft and its contractual/qualification sections survived a new PHP process\n";
+        // Simulate out-of-band payload corruption after dropping only the test guard.
+        $pdo->exec('DROP TRIGGER ppam_agreement_drafts_no_update');
+        $pdo->exec("UPDATE ppam_agreement_drafts SET payload_json=REPLACE(payload_json, 'lifecycle-draft-1', 'tampered-draft-1') WHERE draft_id='lifecycle-draft-1' AND draft_version=1");
+        try {
+            $store->loadDraft('lifecycle-draft-1', 1);
+            throw new RuntimeException('Tampered persisted draft was accepted.');
+        } catch (\\PPAM\\DomainException $error) {
+            if ($error->getMessage() !== 'Persisted agreement draft integrity check failed.') throw $error;
+        }
+        echo "PASS process 4: persisted draft payload tampering is detected and rejected\\n";
         break;
 }
