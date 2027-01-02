@@ -450,6 +450,8 @@ SQL);
 
     private function transaction(callable $operation): mixed
     {
+        $diagnostic = static function (string $stage): void {
+        };
         $nested = $this->transactionDepth > 0 || $this->pdo->inTransaction();
         $savepoint = 'ppam_lifecycle_' . (++$this->transactionSequence);
         $this->pdo->exec($nested ? 'SAVEPOINT ' . $savepoint : 'BEGIN IMMEDIATE');
@@ -554,14 +556,9 @@ SQL);
 
     public function saveMatchingRun(MatchingResult $result): void
     {
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: before-encode');
         $json = LifecycleJsonCodec::encodeMatchingResult($result);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: after-encode bytes=' . strlen($json));
         $hash = hash('sha256', $json);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: after-hash');
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: before-transaction');
         $this->transaction(function () use ($result, $json, $hash): void {
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: transaction-enter');
             $q = $this->pdo->prepare('SELECT content_hash FROM ppam_matching_runs WHERE run_id=?');
             $q->execute([$result->runId]);
             $existing = $q->fetchColumn();
@@ -569,10 +566,8 @@ SQL);
                 if (!hash_equals($existing, $hash)) throw new DomainException('MatchingRun ID already exists with different immutable content.');
                 return;
             }
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: before-insert');
             $this->pdo->prepare('INSERT INTO ppam_matching_runs(run_id,created_at,payload_json,content_hash) VALUES(?,?,?,?)')
                 ->execute([$result->runId, $result->createdAt, $json, $hash]);
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: after-insert');
         });
     }
 
@@ -657,6 +652,8 @@ SQL);
         RankingEngine $engine, string $runId, string $createdAt,
         string $rankingProfileId, int $rankingProfileVersion, array $candidateRunIds,
     ): RankingRunResult {
+        $diagnostic = static function (string $stage): void {
+        };
         if ($runId === '' || $candidateRunIds === []) {
             throw new DomainException('Ranking run identity and persisted candidate mapping are required.');
         }
@@ -792,12 +789,10 @@ SQL);
 
     private function assertStoredIdentityAndInputs(RoleAssignment $role, RequirementProfile $requirements, MatchingResult $matching): MatchingResult
     {
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM verify inputs: before-role-query');
         $roleQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_role_assignments WHERE role_assignment_id=?');
         $roleQuery->execute([$role->roleAssignmentId]);
         $roleHash = $roleQuery->fetchColumn();
         $roleQuery->closeCursor();
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM verify inputs: after-role-query');
         if (!is_string($roleHash) || !hash_equals($roleHash, hash('sha256', LifecycleJsonCodec::encode($role)))) {
             throw new DomainException('Negotiation role assignment must be loaded from the PPAM-owned store.');
         }
@@ -805,12 +800,10 @@ SQL);
         // Verify immutable requirement bytes without rehydrating the profile
         // inside the write transaction. The MatchingRun pins its canonical
         // profile hash and NegotiationEngine checks the supplied snapshot.
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM verify inputs: before-requirement-query');
         $requirementQuery = $this->pdo->prepare('SELECT payload_json,content_hash FROM ppam_requirement_profiles WHERE profile_id=? AND version=?');
         $requirementQuery->execute([$requirements->profileId, $requirements->version]);
         $requirementRow = $requirementQuery->fetch(PDO::FETCH_ASSOC);
         $requirementQuery->closeCursor();
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM verify inputs: after-requirement-query');
         if (!is_array($requirementRow)
             || !is_string($requirementRow['payload_json'] ?? null)
             || !is_string($requirementRow['content_hash'] ?? null)
@@ -821,14 +814,11 @@ SQL);
         // Rehydrate the authoritative MatchingRun from immutable storage and
         // use that object for session creation. Avoid re-encoding a caller
         // object in the HTTP worker.
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM verify inputs: before-matching-reload');
         $storedMatching = $this->loadMatchingRun($matching->runId);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM verify inputs: after-matching-reload');
         if (!hash_equals($storedMatching->inputSnapshotHash, $matching->inputSnapshotHash)) {
             throw new DomainException('Negotiation MatchingRun must be loaded from the PPAM-owned store.');
         }
 
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM verify inputs: before-profile-refs');
         $profileRefs = $storedMatching->inputRefs['profileSnapshots'] ?? null;
         if (!is_array($profileRefs)) throw new DomainException('MatchingRun profile snapshot references are missing.');
         foreach ($profileRefs as $ref) {
@@ -879,20 +869,12 @@ SQL);
             $engine, $sessionId, $projectPrincipalId, $role, $requirements, $matching,
             $beforePersist, $afterPersist, $authorityGrants, $rankingRunId,
         ): mixed {
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM start transaction: before-replay');
             $replay = $beforePersist();
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM start transaction: after-replay');
             if ($replay !== null) return $replay;
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM start transaction: before-verify-inputs');
             $storedMatching = $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM start transaction: after-verify-inputs');
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM start transaction: before-engine-start');
             $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $storedMatching, $authorityGrants, null, $rankingRunId, $storedMatching->inputRefs['requirementProfileHash'] ?? null);
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM start transaction: after-engine-start');
             $this->insertSession($session);
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM start transaction: after-insert-session');
             $response = $afterPersist($session);
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM start transaction: after-response');
             return $response;
         });
     }
@@ -968,36 +950,25 @@ SQL);
                 }
             }
             for ($i = $expectedRevision; $i < count($session->events); $i++) {
-                if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle append: before-event-insert-' . $session->events[$i]->type->value);
                 $this->insertEvent($session->sessionId, $session->events[$i]);
-                if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle append: after-event-insert-' . $session->events[$i]->type->value);
             }
             $update = $this->pdo->prepare('UPDATE ppam_negotiation_session_heads SET revision=? WHERE session_id=? AND revision=?');
             $update->execute([count($session->events), $session->sessionId, $expectedRevision]);
             if ($update->rowCount() !== 1) throw new DomainException('STALE_SESSION_REVISION: concurrent command won the session revision.');
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle append: head-updated');
             return $session;
     }
 
     public function loadNegotiationSession(string $sessionId): NegotiationSession
     {
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle load-session: start');
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle load-session: before-context-query');
         $q = $this->pdo->prepare('SELECT context_json FROM ppam_negotiation_sessions WHERE session_id=?');
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle load-session: context-prepared');
         $q->execute([$sessionId]);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle load-session: context-executed');
         $context = $q->fetchColumn();
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle load-session: context-fetched-' . (is_string($context) ? 'found' : 'missing'));
         if (!is_string($context)) throw new DomainException('Negotiation session not found.');
         $eventsQuery = $this->pdo->prepare('SELECT payload_json FROM ppam_negotiation_events WHERE session_id=? ORDER BY sequence');
         $eventsQuery->execute([$sessionId]);
         $eventRows = $eventsQuery->fetchAll(PDO::FETCH_COLUMN);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle load-session: event-rows-' . count($eventRows));
         $events = array_map(static fn(string $json): NegotiationEvent => LifecycleJsonCodec::negotiationEvent($json), $eventRows);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle load-session: events-decoded');
         $session = LifecycleJsonCodec::negotiationContext($context, $events);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle load-session: context-decoded');
         return $session;
     }
 

@@ -388,6 +388,31 @@ final class NegotiationProjector
 
 final class NegotiationEngine
 {
+    /**
+     * Negotiated term values are validated scalars or SET lists. Hash their
+     * canonical JSON directly; reflecting over arbitrary runtime values is
+     * unnecessary at this domain boundary.
+     */
+    private static function termValueHash(mixed $value): string
+    {
+        if (!(is_string($value) || is_int($value) || is_float($value) || is_bool($value))
+            && !(is_array($value) && array_is_list($value))) {
+            throw new DomainException('Negotiated term value is not a scalar or list.');
+        }
+        // Match CanonicalJson's established numeric normalization: an exact
+        // integral float hashes identically to the corresponding integer.
+        if (is_float($value) && is_finite($value) && floor($value) === $value) {
+            if (abs($value) > 9007199254740991) {
+                throw new DomainException('Float integer exceeds the exact JSON integer range.');
+            }
+            $value = (int) $value;
+        }
+        return hash('sha256', json_encode(
+            $value,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        ));
+    }
+
     public function __construct(
         private readonly NegotiationClock $clock,
         private readonly NegotiationDisclosureGuard $disclosureGuard,
@@ -593,9 +618,7 @@ final class NegotiationEngine
         $commandHash = self::commandPayloadHash($payload);
         if ($existing = $this->idempotentReplay($session, $idempotencyKey, $commandHash)) return $existing;
         $this->assertOpen($session);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete stage: session-open');
         $replay = $session->replay();
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete stage: session-replayed');
         if ($expectedSessionRevision !== $replay->sessionRevision) {
             throw new DomainException('STALE_SESSION_REVISION: reload the session before retrying.');
         }
@@ -611,6 +634,8 @@ final class NegotiationEngine
         int $expectedRevision, string $idempotencyKey, ?int $proposalRevision, ?string $reason,
         ?string $priorSessionId = null, ?int $priorEventSequence = null
     ): NegotiationSession {
+        $diagnostic = static function (string $stage): void {
+        };
         $property = $this->contractualProperty($session, $propertyId);
         if ($property->definition->valueType === 'SET' && is_array($value) && array_is_list($value)) {
             sort($value, SORT_STRING);
@@ -634,14 +659,14 @@ final class NegotiationEngine
             $this->validateTerm($property, $value);
             $proposal = $state->lastProposalRevision + 1;
             $eventValue = $value;
-            $valueHash = CanonicalJson::hash($value);
+            $valueHash = self::termValueHash($value);
             $stateAfter = NegotiationPropertyStatus::PROPOSED->value;
         } elseif ($action === NegotiationAction::COUNTERPROPOSE) {
             if (!in_array($state->status, [NegotiationPropertyStatus::PROPOSED, NegotiationPropertyStatus::COUNTERPROPOSED], true) || $state->activeProposerPrincipalId === $principalId) throw new DomainException('Only the other principal may counter an active proposal.');
             $this->validateTerm($property, $value);
             $proposal = $state->lastProposalRevision + 1;
             $eventValue = $value;
-            $valueHash = CanonicalJson::hash($value);
+            $valueHash = self::termValueHash($value);
             $target = $state->activeProposalSequence;
             $stateAfter = NegotiationPropertyStatus::COUNTERPROPOSED->value;
         } elseif ($action === NegotiationAction::ACCEPT) {
@@ -673,7 +698,7 @@ final class NegotiationEngine
             $this->validateTerm($property, $value);
             $proposal = $state->lastProposalRevision + 1;
             $eventValue = $value;
-            $valueHash = CanonicalJson::hash($value);
+            $valueHash = self::termValueHash($value);
             $stateAfter = NegotiationPropertyStatus::PROPOSED->value;
         } else {
             throw new DomainException('Unsupported property negotiation action.');
@@ -683,17 +708,14 @@ final class NegotiationEngine
 
     private function sessionCommand(NegotiationSession $session, NegotiationAction $action, string $actorId, string $principalId, int $expectedRevision, string $idempotencyKey, ?string $reason): NegotiationSession
     {
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete stage: payload-start');
         $payload = compact('action', 'actorId', 'principalId', 'expectedRevision', 'reason');
         $commandHash = self::commandPayloadHash($payload);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete stage: payload-hashed');
         if ($existing = $this->idempotentReplay($session, $idempotencyKey, $commandHash)) return $existing;
         $this->assertOpen($session);
         $replay = $session->replay();
         if ($expectedRevision !== $replay->sessionRevision) throw new DomainException('STALE_SESSION_REVISION: reload the session before retrying.');
         $now = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'));
         $authority = $this->authorize($session, $actorId, $principalId, $action, null, $now);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete stage: authorized');
         if ($action === NegotiationAction::COMPLETE) {
             if ($session->matchingResult->eligibility !== Eligibility::ELIGIBLE) throw new DomainException('Session cannot complete until all mandatory qualifications are ELIGIBLE.');
             $matchingByProperty = [];
@@ -714,14 +736,12 @@ final class NegotiationEngine
                 }
             }
         }
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete stage: before-append');
         $next = $this->append($session, $action, null, null, null, null, $actorId, $principalId, $authority, $reason, null, null, null, 0, $idempotencyKey, $commandHash, $replay->sessionStatus->value, match ($action) {
             NegotiationAction::COMPLETE => NegotiationSessionStatus::COMPLETE->value,
             NegotiationAction::CANCEL => NegotiationSessionStatus::CANCELLED->value,
             NegotiationAction::CLOSE => NegotiationSessionStatus::CLOSED->value,
             default => throw new DomainException('Unsupported session action.'),
         }, $now);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete stage: append-built');
         return $next;
     }
 

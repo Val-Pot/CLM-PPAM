@@ -17,13 +17,6 @@ register_shutdown_function(static function (): void {
     }
 });
 
-function ppam_diagnostic(string $stage, string $requestId): void
-{
-    if (getenv('PPAM_DIAGNOSTICS') === '1') {
-        error_log('PPAM request stage [' . $requestId . ']: ' . $stage);
-    }
-}
-
 function ppam_response(int $status, array $body): never
 {
     http_response_code($status);
@@ -81,7 +74,6 @@ if (!$error instanceof DomainException || $message === 'IDEMPOTENCY_RESPONSE_INT
 
 $requestId = $_SERVER['HTTP_X_REQUEST_ID'] ?? '';
 $routePath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
-ppam_diagnostic('request-received ' . (is_string($routePath) ? $routePath : 'invalid-route'), (string) $requestId);
 
 // Readiness is intentionally a non-mutating internal probe. It reports only
 // whether the private service can authenticate callers and open durable storage.
@@ -189,23 +181,21 @@ try {
     if ($databasePath === '' || $databasePath === ':memory:') {
         throw new RuntimeException('Production PPAM_DB_PATH must be a persistent SQLite file.');
     }
-    ppam_diagnostic('opening-database', $requestId);
+
     $pdo = new PDO('sqlite:' . $databasePath, null, null, [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         PDO::ATTR_TIMEOUT => 5,
     ]);
-    ppam_diagnostic('database-opened', $requestId);
+
     $pdo->exec('PRAGMA journal_mode = WAL');
-    ppam_diagnostic('wal-enabled', $requestId);
+
     $pdo->exec('PRAGMA synchronous = FULL');
     $lifecycle = new SqliteLifecycleRepository($pdo);
     $disclosures = new SqliteDisclosureGrantRepository($pdo);
     $identities = new SqliteIdentityRepository($pdo);
     $application = new PPAMApplicationService($pdo, $lifecycle, $disclosures, $identities);
-    ppam_diagnostic('application-ready', $requestId);
 
-    ppam_diagnostic('dispatch-' . basename((string) $route), $requestId);
     $data = match ($route) {
         '/internal/v1/matching/run' => $application->createMatchingRun(
             $identity['issuer'], $identity['subject'], $payload, $idempotencyKey,
@@ -270,7 +260,6 @@ try {
         default => throw new DomainException('NOT_FOUND'),
     };
 
-    ppam_diagnostic('operation-complete', $requestId);
     ppam_response(200, ['schema_version' => '1', 'request_id' => $requestId, 'ok' => true, 'data' => $data]);
 } catch (Throwable $error) {
     ppam_public_error($error, $requestId);
