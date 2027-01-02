@@ -550,9 +550,14 @@ SQL);
 
     public function saveMatchingRun(MatchingResult $result): void
     {
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: before-encode');
         $json = LifecycleJsonCodec::encodeMatchingResult($result);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: after-encode bytes=' . strlen($json));
         $hash = hash('sha256', $json);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: after-hash');
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: before-transaction');
         $this->transaction(function () use ($result, $json, $hash): void {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: transaction-enter');
             $q = $this->pdo->prepare('SELECT content_hash FROM ppam_matching_runs WHERE run_id=?');
             $q->execute([$result->runId]);
             $existing = $q->fetchColumn();
@@ -560,8 +565,10 @@ SQL);
                 if (!hash_equals($existing, $hash)) throw new DomainException('MatchingRun ID already exists with different immutable content.');
                 return;
             }
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: before-insert');
             $this->pdo->prepare('INSERT INTO ppam_matching_runs(run_id,created_at,payload_json,content_hash) VALUES(?,?,?,?)')
                 ->execute([$result->runId, $result->createdAt, $json, $hash]);
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: after-insert');
         });
     }
 
