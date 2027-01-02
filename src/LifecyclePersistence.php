@@ -967,9 +967,13 @@ SQL);
     public function loadNegotiationSession(string $sessionId): NegotiationSession
     {
         if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle load-session: start');
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle load-session: before-context-query');
         $q = $this->pdo->prepare('SELECT context_json FROM ppam_negotiation_sessions WHERE session_id=?');
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle load-session: context-prepared');
         $q->execute([$sessionId]);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle load-session: context-executed');
         $context = $q->fetchColumn();
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle load-session: context-fetched-' . (is_string($context) ? 'found' : 'missing'));
         if (!is_string($context)) throw new DomainException('Negotiation session not found.');
         $eventsQuery = $this->pdo->prepare('SELECT payload_json FROM ppam_negotiation_events WHERE session_id=? ORDER BY sequence');
         $eventsQuery->execute([$sessionId]);
