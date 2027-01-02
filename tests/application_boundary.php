@@ -575,6 +575,19 @@ appAssert(($proposalRead['properties']['p-rate']['activeValue'] ?? null) === 30
     && ($proposalRead['properties']['p-rate']['activeProposerPrincipalId'] ?? null) === $role->participantId
     && ($proposalRead['properties']['p-rate']['activeProposalSequence'] ?? null) === 1,
     'Both parties must be able to read the active proposal value, proposer and event sequence.');
+
+/* A different participant in the same project is not a party to this session. */
+appThrows(fn() => $app->getNegotiation(
+    $candidate2Identity['issuer'], $candidate2Identity['subject'], $sessionId,
+), 'FORBIDDEN');
+$eventsBeforeCrossCandidateCommand = count($store->loadNegotiationSession($sessionId)->events);
+appThrows(fn() => $app->negotiationCommand(
+    $candidate2Identity['issuer'], $candidate2Identity['subject'], 'propose',
+    ['sessionId' => $sessionId, 'propertyId' => 'p-rate', 'value' => 29, 'expectedPropertyRevision' => 1],
+    'cross-candidate-propose-denied',
+), 'FORBIDDEN');
+appAssert(count($store->loadNegotiationSession($sessionId)->events) === $eventsBeforeCrossCandidateCommand,
+    'A non-party candidate must not append events to another candidate negotiation.');
 $session = $app->negotiationCommand($projectIdentity['issuer'], $projectIdentity['subject'], 'accept',
     ['sessionId' => $sessionId, 'propertyId' => 'p-rate', 'proposalRevision' => 1, 'expectedPropertyRevision' => 1], 'rate-accept-1');
 $session = $app->negotiationCommand($projectIdentity['issuer'], $projectIdentity['subject'], 'propose',
@@ -641,6 +654,9 @@ appThrows(fn() => $app->composeDraft($projectIdentity['issuer'], $projectIdentit
     ['sessionId' => $sessionId, 'draftId' => 'application-draft-1', 'draftVersion' => 2], 'draft-compose-1'), 'IDEMPOTENCY_CONFLICT');
 $draftReloaded = $app->getDraft($candidateIdentity['issuer'], $candidateIdentity['subject'], 'application-draft-1', 1);
 appAssert($draftReloaded['contentHash'] === $draft['contentHash'], 'Draft read must return the same immutable persisted artifact.');
+appThrows(fn() => $app->getDraft(
+    $candidate2Identity['issuer'], $candidate2Identity['subject'], 'application-draft-1', 1,
+), 'FORBIDDEN');
 
 /* A pre-upgrade raw event key remains replayable after later state transitions. */
 $legacyMatching = $app->createMatchingRun(
