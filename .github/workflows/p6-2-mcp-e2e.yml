@@ -97,6 +97,8 @@ jobs:
           PPAM_INTERNAL_URL: http://127.0.0.1:8081
           PPAM_SERVICE_TOKEN: ci-only-ppam-service-token-with-32-chars
           PPAM_IDENTITY_HMAC_SECRET: ci-only-ppam-identity-hmac-secret-with-32-chars
+          PPAM_TIMEOUT_SECONDS: "20"
+          PPAM_CONNECT_TIMEOUT_SECONDS: "3"
         run: |
           python -m tools.mcp_server.ppam_ci_server > /tmp/ppam-mcp.log 2>&1 &
           echo $! > /tmp/ppam-mcp.pid
