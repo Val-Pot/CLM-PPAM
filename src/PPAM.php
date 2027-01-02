@@ -1091,7 +1091,7 @@ final class MatchingEngine
         ];
         $inputHash = CanonicalJson::hash($hashPayload);
         if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM engine stage: canonical-hash-complete');
-        return new MatchingResult($input->runId, $input->createdAt, $input->evaluationInstant, $inputHash, $input->matchingRuleSetVersion, $eligibility, $readiness, $results, $auditTrace, [
+        $result = new MatchingResult($input->runId, $input->createdAt, $input->evaluationInstant, $inputHash, $input->matchingRuleSetVersion, $eligibility, $readiness, $results, $auditTrace, [
             'requirementProfile' => ['id' => $input->requirements->profileId, 'version' => $input->requirements->version],
             'requirementProfileHash' => CanonicalJson::hash(['profileId' => $input->requirements->profileId, 'version' => $input->requirements->version, 'projectId' => $input->requirements->projectId, 'roleTemplateId' => $input->requirements->roleTemplateId, 'roleTemplateVersion' => $input->requirements->roleTemplateVersion, 'properties' => $sortedRequirements]),
             'participantId' => $input->roleAssignment->participantId,
@@ -1100,6 +1100,8 @@ final class MatchingEngine
             'disclosureSnapshotId' => $input->disclosureSnapshot->snapshotId,
             'disclosureGrantRevisions' => $input->projection->grantRefs,
         ]);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM engine stage: result-constructed');
+        return $result;
     }
 
     private function evaluateAssignment(RequirementProperty $requirement, PropertyAssignment $assignment, MatchingInput $input): PropertyMatchResult
