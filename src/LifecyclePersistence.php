@@ -466,7 +466,6 @@ SQL);
             $q = $this->pdo->prepare('SELECT content_hash FROM ppam_profile_snapshots WHERE profile_id=? AND version=?');
             $q->execute([$snapshot->profileId, $snapshot->version]);
             $existing = $q->fetchColumn();
-            self::persistenceDiagnostic('matching-select-complete');
             if (is_string($existing)) {
                 if (!hash_equals($existing, $hash)) throw new DomainException('Profile snapshot revision is immutable.');
                 return;
@@ -549,6 +548,7 @@ SQL);
             $q = $this->pdo->prepare('SELECT content_hash FROM ppam_matching_runs WHERE run_id=?');
             $q->execute([$result->runId]);
             $existing = $q->fetchColumn();
+            self::persistenceDiagnostic('matching-select-complete');
             if (is_string($existing)) {
                 if (!hash_equals($existing, $hash)) throw new DomainException('MatchingRun ID already exists with different immutable content.');
                 return;
