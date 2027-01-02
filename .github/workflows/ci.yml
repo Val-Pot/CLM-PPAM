@@ -25,6 +25,25 @@ permissions:
   contents: read
 
 jobs:
+
+  private-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+      - name: Validate private runtime contract
+        run: php -l public/index.php && php -l tests/private_runtime_contract.php && php tests/private_runtime_contract.php
+      - name: Build PHP-FPM runtime image
+        run: docker build -f Dockerfile.private-runtime -t ppam-private-runtime:ci .
+      - name: Validate private Compose topology
+        env:
+          PPAM_SERVICE_TOKEN: ci-service-token-not-for-deployment-000000000000
+          PPAM_IDENTITY_HMAC_SECRET: ci-hmac-secret-not-for-deployment-000000000000
+        run: docker compose -f compose.private-runtime.yml config --quiet
   php-tests:
     runs-on: ubuntu-latest
     steps:
@@ -38,6 +57,8 @@ jobs:
           coverage: none
       - name: Syntax check
         run: php -l src/PPAM.php && php -l src/Negotiation.php && php -l src/AgreementDraft.php && php -l src/LifecyclePersistence.php && php -l src/ApplicationBoundary.php && php -l public/index.php && php -l bootstrap.php && php -l tests/run.php && php -l tests/negotiation.php && php -l tests/composer.php && php -l tests/agent_scenarios.php && php -l tests/lifecycle_worker.php && php -l tests/application_boundary.php && php -l tests/http_boundary.php && php -l tests/ci_http_server.php && php -l tests/review_checks.php && php -l tests/review4/bridge_fixture.php && php -l tests/review4/check_upgrade.php && php -l tests/review4/check_atomic.php && php -l tests/review5_compatibility.php && php -l tests/ranking_persistence.php
+      - name: Validate private runtime contract
+        run: php -l tests/private_runtime_contract.php && php tests/private_runtime_contract.php
       - name: Validate durable disclosure grant persistence and projection
         run: php -l src/DisclosurePersistence.php && php -l tests/disclosure_persistence.php && php tests/disclosure_persistence.php
       - name: Validate durable profile-to-draft lifecycle across restarts

@@ -64,6 +64,37 @@ function ppam_public_error(Throwable $error, string $requestId): never
 }
 
 $requestId = $_SERVER['HTTP_X_REQUEST_ID'] ?? '';
+$routePath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+
+// Readiness is intentionally a non-mutating internal probe. It reports only
+// whether the private service can authenticate callers and open durable storage.
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && $routePath === '/healthz') {
+    $token = getenv('PPAM_SERVICE_TOKEN') ?: '';
+    $identitySecret = getenv('PPAM_IDENTITY_HMAC_SECRET') ?: '';
+    $databasePath = getenv('PPAM_DB_PATH') ?: '';
+    $ready = strlen($token) >= 32
+        && strlen($identitySecret) >= 32
+        && $databasePath !== ''
+        && $databasePath !== ':memory:'
+        && str_starts_with($databasePath, '/');
+    if ($ready) {
+        try {
+            $pdo = new PDO('sqlite:' . $databasePath, null, null, [
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_TIMEOUT => 2,
+            ]);
+            $pdo->query('SELECT 1')->fetchColumn();
+        } catch (Throwable) {
+            $ready = false;
+        }
+    }
+    http_response_code($ready ? 200 : 503);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    header('X-Content-Type-Options: nosniff');
+    echo json_encode(['status' => $ready ? 'ready' : 'not_ready'], JSON_THROW_ON_ERROR);
+    exit;
+}
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     ppam_response(405, ['schema_version' => '1', 'request_id' => $requestId, 'ok' => false,
         'error' => ['code' => 'METHOD_NOT_ALLOWED', 'message' => 'POST is required.', 'retryable' => false]]);

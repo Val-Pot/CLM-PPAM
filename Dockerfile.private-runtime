@@ -1,0 +1,22 @@
+# PHP application worker; nginx is the only HTTP listener in the private service.
+FROM php:8.2-fpm-bookworm
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libsqlite3-0 libsqlite3-dev \
+    && docker-php-ext-install pdo_sqlite \
+    && apt-get purge -y --auto-remove libsqlite3-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o www-data -g www-data -m 0750 /var/lib/ppam
+
+WORKDIR /app
+COPY --chown=root:root bootstrap.php ./
+COPY --chown=root:root src/ ./src/
+COPY --chown=root:root public/ ./public/
+COPY --chown=root:root bin/ ./bin/
+RUN chmod -R a-w /app
+
+ENV PPAM_DB_PATH=/var/lib/ppam/ppam.sqlite
+USER www-data
+EXPOSE 9000
+HEALTHCHECK --interval=15s --timeout=4s --start-period=10s --retries=3 \
+  CMD php -r '$s=@fsockopen("127.0.0.1",9000,$e,$m,2); if($s){fclose($s);exit(0);} exit(1);'
