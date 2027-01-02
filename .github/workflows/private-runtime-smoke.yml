@@ -21,12 +21,28 @@ jobs:
       - name: Checkout PPAM
         uses: actions/checkout@v4
 
+      - name: Checkout current CLM MCP runtime
+        uses: actions/checkout@v4
+        with:
+          repository: Val-Pot/CLM
+          ref: b0f2a7c73eadcb386ec100eca86f850fbd1a72f6
+          path: CLM
+          fetch-depth: 0
+
       - name: Set up PHP 8.2
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
           extensions: pdo_sqlite, sqlite3
           coverage: none
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install CLM MCP test dependencies
+        run: python -m pip install -r CLM/requirements-mcp-pilot.txt httpx
 
       - name: Validate private runtime contract and lifecycle HTTP tests
         run: |
@@ -45,3 +61,10 @@ jobs:
           PPAM_SERVICE_TOKEN: ci-service-token-not-for-deployment-000000000000
           PPAM_IDENTITY_HMAC_SECRET: ci-hmac-secret-not-for-deployment-000000000000
         run: docker compose -f compose.private-runtime.yml config --quiet
+
+      - name: Run CLM to PPAM signed HTTP/MCP bridge regression
+        env:
+          PYTHONPATH: CLM
+          NO_PROXY: 127.0.0.1,localhost
+          no_proxy: 127.0.0.1,localhost
+        run: python CLM/tests/review/check_bridge.py
