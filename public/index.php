@@ -19,7 +19,6 @@ register_shutdown_function(static function (): void {
 
 function ppam_diagnostic(string $stage, string $requestId): void
 {
-    if (getenv('PPAM_DIAGNOSTICS') === '1') {
         error_log('PPAM request stage [' . $requestId . ']: ' . $stage);
     }
 }
