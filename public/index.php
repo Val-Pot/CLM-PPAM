@@ -73,6 +73,8 @@ if (!$error instanceof DomainException || $message === 'IDEMPOTENCY_RESPONSE_INT
 }
 
 $requestId = $_SERVER['HTTP_X_REQUEST_ID'] ?? '';
+$ppamDiag = static function (string $stage) use ($requestId): void { if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM HTTP [' . $requestId . ']: ' . $stage); };
+$ppamDiag('request-start');
 $routePath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
 
 // Readiness is intentionally a non-mutating internal probe. It reports only
@@ -196,6 +198,7 @@ try {
     $identities = new SqliteIdentityRepository($pdo);
     $application = new PPAMApplicationService($pdo, $lifecycle, $disclosures, $identities);
 
+    $ppamDiag('dispatch-' . basename((string) $route));
     $data = match ($route) {
         '/internal/v1/matching/run' => $application->createMatchingRun(
             $identity['issuer'], $identity['subject'], $payload, $idempotencyKey,
@@ -260,6 +263,7 @@ try {
         default => throw new DomainException('NOT_FOUND'),
     };
 
+    $ppamDiag('dispatch-complete');
     ppam_response(200, ['schema_version' => '1', 'request_id' => $requestId, 'ok' => true, 'data' => $data]);
 } catch (Throwable $error) {
     ppam_public_error($error, $requestId);
