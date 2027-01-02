@@ -378,7 +378,7 @@ final class AgreementDraftComposer
                 self::diagnostic('requirement-before-same-value-' . $propertyId);
                 $sameValue = $definition->valueType === 'DECIMAL'
                     ? DecimalExact::equals($result->resolvedValue, $state->agreedValue)
-                    : hash_equals(CanonicalJson::hash($result->resolvedValue), CanonicalJson::hash($state->agreedValue));
+                    : hash_equals(self::negotiatedValueHash($result->resolvedValue), self::negotiatedValueHash($state->agreedValue));
                 $sameAsDisclosedValue = is_array($source) && isset($source['assignmentId'])
                     && $result->resolvedValue !== null && $sameValue;
                 if ($requirement->evidenceRequired
@@ -446,7 +446,7 @@ final class AgreementDraftComposer
                 $definition->version,
                 $requirement->level,
                 $result->resolvedValue,
-                CanonicalJson::encode($result->resolvedValue),
+                self::negotiatedValueJson($result->resolvedValue),
                 $result->outcome,
                 $result->evidenceState,
                 $source,
