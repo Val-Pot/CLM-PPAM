@@ -452,8 +452,12 @@ final class AgreementDraftComposer
         $sortIssues($unresolved); $sortIssues($errors); $sortIssues($warnings);
 
         $status = $unresolved === [] && $errors === [] ? AgreementDraftStatus::COMPLETE : AgreementDraftStatus::INCOMPLETE;
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: before-inclusion-hash');
         $inclusionHash = $inclusionSnapshot->hash();
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: inclusion-hash-built');
         $rulesHash = $rules->hash();
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: rules-hash-built');
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: before-event-projection');
         $eventProjection = array_map(static fn(NegotiationEvent $event): array => [
             'sequence' => $event->sequence,
             'eventId' => $event->eventId,
@@ -475,6 +479,7 @@ final class AgreementDraftComposer
             'stateBefore' => $event->stateBefore,
             'stateAfter' => $event->stateAfter,
         ], $session->events);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: event-projection-built');
         $termProjection = array_map(static fn(AgreementDraftTerm $term): array => [
             'propertyId' => $term->propertyId,
             'propertyCode' => $term->propertyCode,
@@ -495,6 +500,7 @@ final class AgreementDraftComposer
             'inclusionPolicy' => $term->inclusionPolicy,
             'inclusionDecision' => $term->inclusionDecision,
         ], $terms);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: term-projection-built');
         $supplementalProjection = array_map(static fn(AgreementDraftSupplemental $item): array => [
             'propertyId' => $item->propertyId,
             'propertyCode' => $item->propertyCode,
@@ -507,6 +513,7 @@ final class AgreementDraftComposer
             'evidence' => $item->evidence,
             'inclusionDecision' => $item->inclusionDecision,
         ], $supplemental);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: supplemental-projection-built');
         $qualificationProjection = array_map(static fn(AgreementDraftQualification $item): array => [
             'propertyId' => $item->propertyId,
             'propertyCode' => $item->propertyCode,
@@ -542,11 +549,13 @@ final class AgreementDraftComposer
             'validationErrors' => $issueProjection($errors),
             'warnings' => $issueProjection($warnings),
         ];
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: projections-built');
         $contentHash = hash('sha256', json_encode(
             $contentPayload,
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
         ));
 
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: content-hash-built');
         return new AgreementDraftResult(
             $draftId, $draftVersion, $status, $session->sessionId, $session->matchingRunId,
             $session->requirementProfileId, $session->requirementProfileVersion, $session->requirementProfileHash,
