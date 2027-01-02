@@ -73,9 +73,24 @@ final readonly class DraftInclusionSnapshot
 
     public function hash(): string
     {
-        $decisions = $this->decisions;
-        usort($decisions, static fn(DraftInclusionDecision $a, DraftInclusionDecision $b): int => $a->propertyId <=> $b->propertyId);
-        return CanonicalJson::hash(['snapshotId' => $this->snapshotId, 'sessionId' => $this->sessionId,
+        $decisions = array_map(static fn(DraftInclusionDecision $decision): array => [
+            'sessionId' => $decision->sessionId,
+            'propertyId' => $decision->propertyId,
+            'definitionVersion' => $decision->definitionVersion,
+            'decision' => $decision->decision->value,
+            'decisionRevision' => $decision->decisionRevision,
+            'actorId' => $decision->actorId,
+            'principalId' => $decision->principalId,
+            'authorityReference' => $decision->authorityReference,
+            'decidedAt' => $decision->decidedAt,
+            'reason' => $decision->reason,
+            'sourcePolicy' => $decision->sourcePolicy,
+            'draftRevision' => $decision->draftRevision,
+        ], $this->decisions);
+        usort($decisions, static fn(array $a, array $b): int => $a['propertyId'] <=> $b['propertyId']);
+        // Hash only the explicit wire representation. Reflecting readonly decision
+        // objects here can recurse through enum/DateTime internals under PHP 8.2.
+        return CanonicalJson::hashLegacy(['snapshotId' => $this->snapshotId, 'sessionId' => $this->sessionId,
             'revision' => $this->revision, 'draftVersion' => $this->draftVersion, 'decisions' => $decisions]);
     }
 
@@ -258,7 +273,9 @@ final class AgreementDraftComposer
             $matching[$result->propertyId] = $result;
         }
 
+        self::diagnostic('compose-before-session-replay');
         $replay = $session->replay();
+        self::diagnostic('compose-after-session-replay');
         $terms = [];
         $supplemental = [];
         $qualifications = [];
@@ -266,6 +283,7 @@ final class AgreementDraftComposer
         $errors = [];
         $warnings = [];
 
+        self::diagnostic('compose-before-inclusion-decisions');
         foreach ($inclusionSnapshot->decisions as $decision) {
             $requirement = $requirements[$decision->propertyId] ?? null;
             if ($requirement === null) {
@@ -306,7 +324,9 @@ final class AgreementDraftComposer
             }
         }
 
+        self::diagnostic('compose-before-requirement-loop');
         foreach ($session->requirements->properties as $requirement) {
+            self::diagnostic('requirement-enter-' . $requirement->definition->propertyId);
             $definition = $requirement->definition;
             $propertyId = $definition->propertyId;
             $result = $matching[$propertyId] ?? null;
@@ -315,8 +335,11 @@ final class AgreementDraftComposer
                 continue;
             }
 
+            self::diagnostic('requirement-before-provenance-' . $propertyId);
             $source = $this->sourceAssignment($result->provenance);
+            self::diagnostic('requirement-after-source-' . $propertyId);
             $evidence = $result->evidenceProvenance();
+            self::diagnostic('requirement-after-evidence-' . $propertyId);
 
             if ($requirement->level === RequirementLevel::MANDATORY) {
                 $qualified = $result->outcome === PropertyOutcome::MATCH
@@ -336,11 +359,14 @@ final class AgreementDraftComposer
                     $unresolved[] = new AgreementDraftIssue($propertyId, $definition->code, 'CONTRACTUAL_TERM_NOT_AGREED', 'Every in-scope CONTRACTUAL property must be agreed before it can enter the draft.');
                     continue;
                 }
+                self::diagnostic('requirement-before-agreement-events-' . $propertyId);
                 $agreement = $this->agreementEvents($session, $propertyId, $state->agreedProposalRevision, $state->agreedValue);
+                self::diagnostic('requirement-after-agreement-events-' . $propertyId);
                 if ($agreement === null) {
                     $errors[] = new AgreementDraftIssue($propertyId, $definition->code, 'AGREEMENT_PROVENANCE_MISSING', 'The exact accepted proposal and acceptance events could not be verified.');
                     continue;
                 }
+                self::diagnostic('requirement-before-valid-value-' . $propertyId);
                 if (!$this->validValue($requirement, $state->agreedValue)) {
                     $errors[] = new AgreementDraftIssue($propertyId, $definition->code, 'AGREED_VALUE_INVALID', 'Agreed value does not satisfy the exact pinned PropertyDefinition and contractual constraint.');
                     continue;
@@ -349,6 +375,7 @@ final class AgreementDraftComposer
                     $unresolved[] = new AgreementDraftIssue($propertyId, $definition->code, 'CONTRACTUAL_EVIDENCE_NOT_VERIFIED', 'Required evidence is not VERIFIED in the pinned MatchingRun.');
                     continue;
                 }
+                self::diagnostic('requirement-before-same-value-' . $propertyId);
                 $sameValue = $definition->valueType === 'DECIMAL'
                     ? DecimalExact::equals($result->resolvedValue, $state->agreedValue)
                     : hash_equals(CanonicalJson::hash($result->resolvedValue), CanonicalJson::hash($state->agreedValue));
@@ -362,16 +389,23 @@ final class AgreementDraftComposer
                     );
                     continue;
                 }
+                self::diagnostic('requirement-before-term-create-' . $propertyId);
+                // Keep negotiated scalar/SET values on the explicit JSON wire path.
+                // The reflective CanonicalJson normalizer can crash PHP 8.2 in the
+                // long-lived HTTP worker even though the value is already validated.
+                $agreedValueJson = self::negotiatedValueJson($state->agreedValue);
+                $agreedValueHash = hash('sha256', $agreedValueJson);
                 $terms[] = new AgreementDraftTerm(
                     $propertyId, $definition->code, $definition->version, $state->agreedValue,
-                    CanonicalJson::encode($state->agreedValue), RequirementLevel::CONTRACTUAL,
-                    $state->agreedProposalRevision, CanonicalJson::hash($state->agreedValue),
+                    $agreedValueJson, RequirementLevel::CONTRACTUAL,
+                    $state->agreedProposalRevision, $agreedValueHash,
                     $agreement['proposal']->sequence, $agreement['proposal']->eventId,
                     $agreement['acceptance']->sequence, $agreement['acceptance']->eventId,
                     $agreement['proposal']->principalId, $agreement['acceptance']->principalId,
                     $sameAsDisclosedValue ? 'PROFILE_ASSIGNMENT' : 'EXPLICIT_NEGOTIATED_VALUE',
                     $source ?? [], $sameAsDisclosedValue ? $evidence : null, 'REQUIRED_INCLUDE', null
                 );
+                self::diagnostic('requirement-after-term-create-' . $propertyId);
                 continue;
             }
 
@@ -428,6 +462,7 @@ final class AgreementDraftComposer
             $unresolved[] = new AgreementDraftIssue('', '', 'CANDIDATE_NOT_ELIGIBLE', 'The pinned MatchingRun does not establish ELIGIBLE status.');
         }
 
+        self::diagnostic('compose-after-requirement-loop');
         usort($terms, static fn(AgreementDraftTerm $a, AgreementDraftTerm $b): int => $a->propertyId <=> $b->propertyId);
         usort($supplemental, static fn(AgreementDraftSupplemental $a, AgreementDraftSupplemental $b): int => $a->propertyId <=> $b->propertyId);
         usort($qualifications, static fn(AgreementDraftQualification $a, AgreementDraftQualification $b): int => $a->propertyId <=> $b->propertyId);
@@ -437,7 +472,9 @@ final class AgreementDraftComposer
         $sortIssues($unresolved); $sortIssues($errors); $sortIssues($warnings);
 
         $status = $unresolved === [] && $errors === [] ? AgreementDraftStatus::COMPLETE : AgreementDraftStatus::INCOMPLETE;
+        self::diagnostic('compose-before-snapshot-hash');
         $inclusionHash = $inclusionSnapshot->hash();
+        self::diagnostic('compose-after-snapshot-hash');
         $rulesHash = $rules->hash();
         $eventProjection = array_map(static fn(NegotiationEvent $event): array => [
             'sequence' => $event->sequence,
@@ -512,6 +549,7 @@ final class AgreementDraftComposer
             'message' => $issue->message,
             'severity' => $issue->severity,
         ], $items);
+        self::diagnostic('compose-before-content-payload');
         $contentPayload = [
             'sessionContextHash' => $session->contextSnapshotHash(),
             'sessionEvents' => $eventProjection,
@@ -527,11 +565,13 @@ final class AgreementDraftComposer
             'validationErrors' => $issueProjection($errors),
             'warnings' => $issueProjection($warnings),
         ];
+        self::diagnostic('compose-before-content-hash');
         $contentHash = hash('sha256', json_encode(
             $contentPayload,
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
         ));
 
+        self::diagnostic('compose-after-content-hash');
         return new AgreementDraftResult(
             $draftId, $draftVersion, $status, $session->sessionId, $session->matchingRunId,
             $session->requirementProfileId, $session->requirementProfileVersion, $session->requirementProfileHash,
@@ -541,6 +581,11 @@ final class AgreementDraftComposer
             $session->projectId, $session->roleAssignmentId, $session->projectPrincipalId, $session->candidatePrincipalId,
             $contentHash, $terms, $supplemental, $qualifications, $unresolved, $errors, $warnings
         );
+    }
+
+    private static function diagnostic(string $stage): void
+    {
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM AgreementDraft stage: ' . $stage);
     }
 
     private function sourceAssignment(array $provenance): ?array
@@ -571,10 +616,44 @@ final class AgreementDraftComposer
                 if ($target !== null && $target->propertyId === $propertyId && $target->proposalRevision === $revision) $acceptance = $event;
             }
         }
-        if ($proposal === null || $acceptance === null || $proposal->principalId === $acceptance->principalId
-            || !hash_equals((string) $proposal->valueHash, CanonicalJson::hash($value))
-            || !hash_equals((string) $acceptance->valueHash, CanonicalJson::hash($value))) return null;
+        if ($proposal === null || $acceptance === null || $proposal->principalId === $acceptance->principalId) return null;
+
+        // Negotiated values are restricted by PropertyDefinition to JSON scalar
+        // values or SET lists. Hash their wire value directly: CanonicalJson's
+        // reflective object normalizer is not needed here and has caused native
+        // PHP 8.2 crashes in the bridge process.
+        $valueHash = self::negotiatedValueHash($value);
+        if (!hash_equals((string) $proposal->valueHash, $valueHash)
+            || !hash_equals((string) $acceptance->valueHash, $valueHash)) return null;
+        if (self::negotiatedValueHash($proposal->value) !== $valueHash
+            || self::negotiatedValueHash($acceptance->value) !== $valueHash) return null;
         return ['proposal' => $proposal, 'acceptance' => $acceptance];
+    }
+
+    private static function negotiatedValueJson(mixed $value): string
+    {
+        if (is_array($value)) {
+            if (!array_is_list($value)) throw new DomainException('Negotiated SET value must be a JSON list.');
+            foreach ($value as $item) {
+                if (!is_string($item)) throw new DomainException('Negotiated SET values must contain strings only.');
+            }
+        } elseif (!is_scalar($value) && $value !== null) {
+            throw new DomainException('Negotiated value must be a JSON scalar or SET list.');
+        }
+        // Match CanonicalJson's established normalization for integral floats.
+        if (is_float($value) && is_finite($value) && floor($value) === $value) {
+            if (abs($value) > 9007199254740991) throw new DomainException('Negotiated integer exceeds the exact JSON integer range.');
+            $value = (int) $value;
+        }
+        return json_encode(
+            $value,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        );
+    }
+
+    private static function negotiatedValueHash(mixed $value): string
+    {
+        return hash('sha256', self::negotiatedValueJson($value));
     }
 
     private static function sameStringSet(array $left, array $right): bool
