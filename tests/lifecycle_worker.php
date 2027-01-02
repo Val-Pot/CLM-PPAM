@@ -4,6 +4,8 @@ declare(strict_types=1);
 require_once __DIR__ . '/../bootstrap.php';
 
 use PPAM\AgreementDraftComposer;
+use PPAM\AgreementDraftResult;
+use PPAM\DomainException;
 use PPAM\AgreementReadiness;
 use PPAM\CompositionRuleSet;
 use PPAM\DisclosureResolver;
@@ -88,11 +90,11 @@ switch ($phase) {
         $store->saveDraft($draft); // Exact immutable replay must be idempotent.
         $draftData = get_object_vars($draft);
         $draftData['contentHash'] = str_repeat('0', 64);
-        $conflictingDraft = new \\PPAM\\AgreementDraftResult(...array_values($draftData));
+        $conflictingDraft = new AgreementDraftResult(...array_values($draftData));
         try {
             $store->saveDraft($conflictingDraft);
             throw new RuntimeException('Conflicting immutable draft version was accepted.');
-        } catch (\\PPAM\\DomainException $error) {
+        } catch (DomainException $error) {
             if ($error->getMessage() !== 'Draft revision already exists with different immutable content.') throw $error;
         }
         echo "PASS process 3: reloaded session completed and immutable draft persisted\n";
@@ -110,9 +112,9 @@ switch ($phase) {
         try {
             $store->loadDraft('lifecycle-draft-1', 1);
             throw new RuntimeException('Tampered persisted draft was accepted.');
-        } catch (\\PPAM\\DomainException $error) {
+        } catch (DomainException $error) {
             if ($error->getMessage() !== 'Persisted agreement draft integrity check failed.') throw $error;
         }
-        echo "PASS process 4: persisted draft payload tampering is detected and rejected\\n";
+        echo "PASS process 4: persisted draft payload tampering is detected and rejected\n";
         break;
 }
