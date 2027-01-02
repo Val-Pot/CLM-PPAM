@@ -1,0 +1,55 @@
+# Include in the CLM Compose project. No PPAM host port is published.
+# Attach only the CLM application container to ppam-internal.
+services:
+  ppam-php:
+    build:
+      context: .
+      dockerfile: Dockerfile.private-runtime
+    restart: unless-stopped
+    environment:
+      PPAM_DB_PATH: /var/lib/ppam/ppam.sqlite
+      PPAM_SERVICE_TOKEN: ${PPAM_SERVICE_TOKEN:?set PPAM_SERVICE_TOKEN}
+      PPAM_IDENTITY_HMAC_SECRET: ${PPAM_IDENTITY_HMAC_SECRET:?set PPAM_IDENTITY_HMAC_SECRET}
+    volumes:
+      - ppam-data:/var/lib/ppam
+    networks:
+      - ppam-internal
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+  ppam:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      ppam-php:
+        condition: service_healthy
+    volumes:
+      - ./deploy/nginx-ppam.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./public:/app/public:ro
+    networks:
+      - ppam-internal
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx:rw,noexec,nosuid,size=16m
+      - /var/run:rw,noexec,nosuid,size=4m
+      - /tmp:rw,noexec,nosuid,size=4m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 4s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  ppam-data:
+
+networks:
+  ppam-internal:
+    internal: true
