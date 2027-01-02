@@ -451,14 +451,22 @@ SQL);
     private function transaction(callable $operation): mixed
     {
         $diagnostic = static function (string $stage): void {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM transaction: ' . $stage);
         };
+        $diagnostic('entry');
         $nested = $this->transactionDepth > 0 || $this->pdo->inTransaction();
+        $diagnostic($nested ? 'state-checked-nested' : 'state-checked-root');
         $savepoint = 'ppam_lifecycle_' . (++$this->transactionSequence);
+        $diagnostic('begin-start');
         $this->pdo->exec($nested ? 'SAVEPOINT ' . $savepoint : 'BEGIN IMMEDIATE');
+        $diagnostic('begin-done');
         $this->transactionDepth++;
         try {
+            $diagnostic('operation-start');
             $result = $operation();
+            $diagnostic('operation-done');
             $this->pdo->exec($nested ? 'RELEASE SAVEPOINT ' . $savepoint : 'COMMIT');
+            $diagnostic('commit-done');
             return $result;
         } catch (Throwable $error) {
             try {
@@ -653,11 +661,14 @@ SQL);
         string $rankingProfileId, int $rankingProfileVersion, array $candidateRunIds,
     ): RankingRunResult {
         $diagnostic = static function (string $stage): void {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM ranking persistence: ' . $stage);
         };
+        $diagnostic('start-' . count($candidateRunIds));
         if ($runId === '' || $candidateRunIds === []) {
             throw new DomainException('Ranking run identity and persisted candidate mapping are required.');
         }
         $profile = $this->loadRankingProfile($rankingProfileId, $rankingProfileVersion);
+        $diagnostic('profile-loaded');
         $candidateResults = [];
         foreach ($candidateRunIds as $participantKey => $matchingRunId) {
             $participantId = is_int($participantKey) ? (string) $participantKey : $participantKey;
@@ -670,8 +681,11 @@ SQL);
             }
             $candidateResults[$participantId] = $matching;
         }
+        $diagnostic('matching-loaded-' . count($candidateResults));
         try {
+            $diagnostic('engine-start');
             $result = $engine->rankPilot($runId, $createdAt, $profile, $candidateResults);
+            $diagnostic('engine-done');
         } catch (Throwable $error) {
             throw $error;
         }
@@ -707,7 +721,9 @@ SQL);
                 ], $candidate->contributions),
             ], $result->candidates),
         ];
+        $diagnostic('serialize-start');
         $json = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+        $diagnostic('serialize-done-' . strlen($json));
         $hash = hash('sha256', $json);
         $existingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_persisted_ranking_runs WHERE run_id=?');
         $existingQuery->execute([$runId]);
