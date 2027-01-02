@@ -21,6 +21,14 @@ jobs:
       - name: Checkout PPAM
         uses: actions/checkout@v4
 
+      - name: Set up Go for workflow validation
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
+      - name: Validate all GitHub Actions workflow files
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -color
+
       - name: Set up PHP 8.2
         uses: shivammathur/setup-php@v2
         with:
