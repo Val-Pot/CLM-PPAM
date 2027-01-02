@@ -19,7 +19,6 @@ on:
       - fix/review-7-complete
       - fix/matching-finalization-transaction
       - fix/matching-result-serialization
-      - debug/negotiation-complete-crash-boundary
   pull_request:
     branches:
       - main
