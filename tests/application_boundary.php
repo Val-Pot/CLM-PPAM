@@ -595,6 +595,9 @@ $inclusion = $app->decideDraftInclusion($projectIdentity['issuer'], $projectIden
 appAssert($inclusion['revision'] === 2 && count($inclusion['decisions']) === 1
     && $inclusion['decisions'][0]['decision'] === 'INCLUDE' && $inclusion['decisions'][0]['decisionRevision'] === 1,
     'Project-side inclusion must append a provenance-bearing snapshot revision.');
+$persistedInclusion = $app->getDraftInclusionSnapshot($projectIdentity['issuer'], $projectIdentity['subject'], $sessionId, 1);
+appAssert($persistedInclusion === $inclusion,
+    'Persisted draft inclusion snapshot must round-trip its selected draft version, revision, identity and decisions.');
 appAssert($app->decideDraftInclusion($projectIdentity['issuer'], $projectIdentity['subject'], $inclusionPayload, 'draft-inclusion-language-1') === $inclusion,
     'Draft inclusion retry must replay the original immutable snapshot.');
 $changedInclusionPayload = $inclusionPayload; $changedInclusionPayload['reason'] = 'Different intent';

@@ -911,7 +911,7 @@ SQL);
 
     public function loadDraftInclusionSnapshot(string $sessionId, int $draftVersion): DraftInclusionSnapshot
     {
-        $q = $this->pdo->prepare('SELECT snapshot_id,revision,snapshot_hash,payload_json,payload_hash FROM ppam_draft_inclusion_snapshots WHERE session_id=? AND draft_version=? ORDER BY revision DESC LIMIT 1');
+        $q = $this->pdo->prepare('SELECT snapshot_id,draft_version,revision,snapshot_hash,payload_json,payload_hash FROM ppam_draft_inclusion_snapshots WHERE session_id=? AND draft_version=? ORDER BY revision DESC LIMIT 1');
         $q->execute([$sessionId, $draftVersion]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         $q->closeCursor();
