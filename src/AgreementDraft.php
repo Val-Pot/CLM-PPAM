@@ -237,6 +237,50 @@ final readonly class AgreementDraftResult implements \JsonSerializable
 
     public function jsonSerialize(): array
     {
+        // Return an explicit wire DTO. Do not let json_encode recursively reflect
+        // readonly domain objects/enums in the long-lived PHP 8.2 HTTP worker.
+        $terms = array_map(static fn(AgreementDraftTerm $term): array => [
+            'propertyId' => $term->propertyId,
+            'propertyCode' => $term->propertyCode,
+            'definitionVersion' => $term->definitionVersion,
+            'value' => $term->value,
+            'displayValue' => $term->displayValue,
+            'requirementLevel' => $term->requirementLevel->value,
+            'acceptedProposalRevision' => $term->acceptedProposalRevision,
+            'valueHash' => $term->valueHash,
+            'proposalEventSequence' => $term->proposalEventSequence,
+            'proposalEventId' => $term->proposalEventId,
+            'acceptanceEventSequence' => $term->acceptanceEventSequence,
+            'acceptanceEventId' => $term->acceptanceEventId,
+            'proposerPrincipalId' => $term->proposerPrincipalId,
+            'acceptingPrincipalId' => $term->acceptingPrincipalId,
+            'valueOrigin' => $term->valueOrigin,
+            'sourceAssignment' => $term->sourceAssignment,
+            'evidence' => $term->evidence,
+            'inclusionPolicy' => $term->inclusionPolicy,
+            'inclusionDecision' => $term->inclusionDecision,
+        ], $this->terms);
+        $qualifications = array_map(static fn(AgreementDraftQualification $item): array => [
+            'propertyId' => $item->propertyId,
+            'propertyCode' => $item->propertyCode,
+            'definitionVersion' => $item->definitionVersion,
+            'outcome' => $item->outcome->value,
+            'status' => $item->status,
+            'resolvedValue' => $item->resolvedValue,
+            'evidenceState' => $item->evidenceState->value,
+            'sourceAssignment' => $item->sourceAssignment,
+            'evidence' => $item->evidence,
+            'reasonCodes' => $item->reasonCodes,
+            'explanation' => $item->explanation,
+        ], $this->qualifications);
+        $issues = static fn(array $items): array => array_map(static fn(AgreementDraftIssue $issue): array => [
+            'propertyId' => $issue->propertyId,
+            'propertyCode' => $issue->propertyCode,
+            'code' => $issue->code,
+            'message' => $issue->message,
+            'severity' => $issue->severity,
+        ], $items);
+
         return [
             'draftId' => $this->draftId, 'draftVersion' => $this->draftVersion, 'status' => $this->status->value,
             'sessionId' => $this->sessionId, 'matchingRunId' => $this->matchingRunId,
@@ -246,8 +290,8 @@ final readonly class AgreementDraftResult implements \JsonSerializable
             'compositionRuleSet' => ['id' => $this->compositionRuleSetId, 'version' => $this->compositionRuleSetVersion, 'hash' => $this->compositionRuleSetHash],
             'projectId' => $this->projectId, 'roleAssignmentId' => $this->roleAssignmentId,
             'projectPrincipalId' => $this->projectPrincipalId, 'candidatePrincipalId' => $this->candidatePrincipalId,
-            'contentHash' => $this->contentHash, 'terms' => $this->terms, 'supplemental' => $this->supplemental, 'qualifications' => $this->qualifications,
-            'unresolved' => $this->unresolved, 'validationErrors' => $this->validationErrors, 'warnings' => $this->warnings,
+            'contentHash' => $this->contentHash, 'terms' => $terms, 'supplemental' => $this->supplemental, 'qualifications' => $qualifications,
+            'unresolved' => $issues($this->unresolved), 'validationErrors' => $issues($this->validationErrors), 'warnings' => $issues($this->warnings),
             'bindingNotice' => 'Non-binding PPAM draft. Not signed, legally validated, or registered in CLM.',
         ];
     }
@@ -378,7 +422,7 @@ final class AgreementDraftComposer
                 self::diagnostic('requirement-before-same-value-' . $propertyId);
                 $sameValue = $definition->valueType === 'DECIMAL'
                     ? DecimalExact::equals($result->resolvedValue, $state->agreedValue)
-                    : hash_equals(CanonicalJson::hash($result->resolvedValue), CanonicalJson::hash($state->agreedValue));
+                    : hash_equals(self::negotiatedValueHash($result->resolvedValue), self::negotiatedValueHash($state->agreedValue));
                 $sameAsDisclosedValue = is_array($source) && isset($source['assignmentId'])
                     && $result->resolvedValue !== null && $sameValue;
                 if ($requirement->evidenceRequired
@@ -446,7 +490,7 @@ final class AgreementDraftComposer
                 $definition->version,
                 $requirement->level,
                 $result->resolvedValue,
-                CanonicalJson::encode($result->resolvedValue),
+                self::negotiatedValueJson($result->resolvedValue),
                 $result->outcome,
                 $result->evidenceState,
                 $source,
@@ -475,7 +519,14 @@ final class AgreementDraftComposer
         self::diagnostic('compose-before-snapshot-hash');
         $inclusionHash = $inclusionSnapshot->hash();
         self::diagnostic('compose-after-snapshot-hash');
-        $rulesHash = $rules->hash();
+        $rulesHash = hash('sha256', json_encode([
+            'contractual' => 'REQUIRED_INCLUDE',
+            'mandatory' => 'QUALIFICATION_ONLY',
+            'other' => 'EXPLICIT_INCLUDE_ONLY',
+            'ruleSetId' => $rules->ruleSetId,
+            'version' => $rules->version,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION));
+        self::diagnostic('compose-after-rules-hash');
         $eventProjection = array_map(static fn(NegotiationEvent $event): array => [
             'sequence' => $event->sequence,
             'eventId' => $event->eventId,
@@ -497,6 +548,7 @@ final class AgreementDraftComposer
             'stateBefore' => $event->stateBefore,
             'stateAfter' => $event->stateAfter,
         ], $session->events);
+        self::diagnostic('compose-after-event-projection');
         $termProjection = array_map(static fn(AgreementDraftTerm $term): array => [
             'propertyId' => $term->propertyId,
             'propertyCode' => $term->propertyCode,
@@ -517,6 +569,7 @@ final class AgreementDraftComposer
             'inclusionPolicy' => $term->inclusionPolicy,
             'inclusionDecision' => $term->inclusionDecision,
         ], $terms);
+        self::diagnostic('compose-after-term-projection');
         $supplementalProjection = array_map(static fn(AgreementDraftSupplemental $item): array => [
             'propertyId' => $item->propertyId,
             'propertyCode' => $item->propertyCode,
@@ -529,6 +582,7 @@ final class AgreementDraftComposer
             'evidence' => $item->evidence,
             'inclusionDecision' => $item->inclusionDecision,
         ], $supplemental);
+        self::diagnostic('compose-after-supplemental-projection');
         $qualificationProjection = array_map(static fn(AgreementDraftQualification $item): array => [
             'propertyId' => $item->propertyId,
             'propertyCode' => $item->propertyCode,
@@ -542,6 +596,7 @@ final class AgreementDraftComposer
             'reasonCodes' => $item->reasonCodes,
             'explanation' => $item->explanation,
         ], $qualifications);
+        self::diagnostic('compose-after-qualification-projection');
         $issueProjection = static fn(array $items): array => array_map(static fn(AgreementDraftIssue $issue): array => [
             'propertyId' => $issue->propertyId,
             'propertyCode' => $issue->propertyCode,
@@ -549,6 +604,7 @@ final class AgreementDraftComposer
             'message' => $issue->message,
             'severity' => $issue->severity,
         ], $items);
+        self::diagnostic('compose-after-issue-projection');
         self::diagnostic('compose-before-content-payload');
         $contentPayload = [
             'sessionContextHash' => $session->contextSnapshotHash(),

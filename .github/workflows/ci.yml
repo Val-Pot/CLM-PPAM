@@ -19,9 +19,11 @@ on:
       - fix/review-7-complete
       - fix/matching-finalization-transaction
       - fix/matching-result-serialization
+      - fix/ppam-ci-inclusion-lifecycle-e2e
   pull_request:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -100,7 +102,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Val-Pot/CLM
-          ref: 3ff0a214fd7f3ea8b2f16c17363bc85ffb896f86
+          ref: b0f2a7c73eadcb386ec100eca86f850fbd1a72f6
           path: CLM
           fetch-depth: 0
       - name: Set up PHP 8.2
