@@ -58,6 +58,26 @@ appAssert((string)$legacyIdentityPdo->query("SELECT status FROM ppam_identity_bi
     'Legacy DISABLED identity bindings must not be reactivated by lifecycle migration.');
 appAssert((int)$legacyIdentityPdo->query("SELECT COUNT(*) FROM ppam_identity_binding_events WHERE issuer='https://legacy.identity/' AND subject='disabled-subject'")->fetchColumn() === 2,
     'Legacy disabled binding migration must record both original binding and preserved revocation.');
+// Upgrade and seal an existing pre-response-hash idempotency ledger.
+$legacyReceiptPdo = new PDO('sqlite::memory:');
+$legacyReceiptPdo->exec("CREATE TABLE ppam_application_idempotency (issuer TEXT NOT NULL, subject TEXT NOT NULL, operation TEXT NOT NULL, idempotency_key TEXT NOT NULL, input_hash TEXT NOT NULL, response_json TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(issuer,subject,operation,idempotency_key))");
+$legacyReceiptJson = '{"status":"COMPLETE","revision":3}';
+$legacyReceiptPdo->prepare("INSERT INTO ppam_application_idempotency VALUES(?,?,?,?,?,?,?)")
+    ->execute(['https://legacy.example/', 'legacy-subject', 'negotiations.complete', 'legacy-key', hash('sha256', '{"sessionId":"s"}'), $legacyReceiptJson, '2026-12-01T00:00:00Z']);
+$legacyReceiptLifecycle = new SqliteLifecycleRepository($legacyReceiptPdo);
+$legacyReceiptDisclosures = new SqliteDisclosureGrantRepository($legacyReceiptPdo);
+$legacyReceiptIdentities = new SqliteIdentityRepository($legacyReceiptPdo);
+new PPAMApplicationService($legacyReceiptPdo, $legacyReceiptLifecycle, $legacyReceiptDisclosures, $legacyReceiptIdentities);
+$legacyReceipt = $legacyReceiptPdo->query('SELECT response_hash FROM ppam_application_idempotency')->fetchColumn();
+appAssert(is_string($legacyReceipt) && hash_equals($legacyReceipt, hash('sha256', $legacyReceiptJson)),
+    'Legacy application idempotency receipts must be validated and sealed during upgrade.');
+try {
+    $legacyReceiptPdo->exec("UPDATE ppam_application_idempotency SET response_json='{}'");
+    throw new RuntimeException('Legacy idempotency receipt update unexpectedly succeeded after migration.');
+} catch (PDOException $error) {
+    appAssert(str_contains($error->getMessage(), 'immutable'), 'Migrated idempotency receipts must be immutable.');
+}
+
 $identityLifecyclePdo = new PDO('sqlite::memory:');
 $identityLifecycle = new SqliteIdentityRepository($identityLifecyclePdo);
 
@@ -217,6 +237,73 @@ $matchingReplay = $app->createMatchingRun(
     'matching-command-1',
 );
 appAssert($matchingReplay['runId'] === $matching['runId'], 'Matching command retry must return the original immutable run.');
+$appReceipt = $pdo->prepare("SELECT input_hash,response_json,response_hash FROM ppam_application_idempotency WHERE issuer=? AND subject=? AND operation='matching.run' AND idempotency_key=?");
+$appReceipt->execute([$projectIdentity['issuer'], $projectIdentity['subject'], 'matching-command-1']);
+$matchingReceipt = $appReceipt->fetch(PDO::FETCH_ASSOC);
+appAssert(is_array($matchingReceipt)
+    && hash_equals($matchingReceipt['response_hash'], hash('sha256', $matchingReceipt['response_json'])),
+    'MatchingRun must persist an integrity-sealed application idempotency receipt.');
+$appReceipt->closeCursor();
+appThrows(fn() => $app->createMatchingRun(
+    $projectIdentity['issuer'], $projectIdentity['subject'],
+    [
+        'roleAssignmentId' => $role->roleAssignmentId,
+        'requirementProfileId' => $requirements->profileId,
+        'requirementProfileVersion' => 1,
+        'evaluationInstant' => (new DateTimeImmutable($evaluationInstant))->modify('+1 minute')->format('Y-m-d\\TH:i:s\\Z'),
+    ],
+    'matching-command-1',
+), 'IDEMPOTENCY_CONFLICT');
+try {
+    $pdo->prepare("UPDATE ppam_application_idempotency SET response_json='{}' WHERE issuer=? AND subject=? AND operation='matching.run' AND idempotency_key=?")
+        ->execute([$projectIdentity['issuer'], $projectIdentity['subject'], 'matching-command-1']);
+    throw new RuntimeException('PPAM idempotency receipt update unexpectedly succeeded.');
+} catch (PDOException $error) {
+    appAssert(str_contains($error->getMessage(), 'immutable'), 'Idempotency receipt update must be rejected by SQLite.');
+}
+try {
+    $pdo->prepare("DELETE FROM ppam_application_idempotency WHERE issuer=? AND subject=? AND operation='matching.run' AND idempotency_key=?")
+        ->execute([$projectIdentity['issuer'], $projectIdentity['subject'], 'matching-command-1']);
+    throw new RuntimeException('PPAM idempotency receipt deletion unexpectedly succeeded.');
+} catch (PDOException $error) {
+    appAssert(str_contains($error->getMessage(), 'immutable'), 'Idempotency receipt deletion must be rejected by SQLite.');
+}
+// Receipt insertion failure must roll back the MatchingRun written earlier
+// in the same transaction, not leave an orphaned side effect.
+$failedReceiptKey = 'matching-receipt-failure';
+$failedReceiptRunId = 'matching-' . substr(hash('sha256', $projectIdentity['issuer'] . "\0" . $projectIdentity['subject'] . "\0" . $failedReceiptKey), 0, 32);
+$beforeFailedReceipt = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn();
+$pdo->exec("CREATE TRIGGER ppam_test_fail_matching_receipt BEFORE INSERT ON ppam_application_idempotency WHEN NEW.operation='matching.run' AND NEW.idempotency_key='matching-receipt-failure' BEGIN SELECT RAISE(ABORT, 'test receipt failure'); END");
+appThrows(fn() => $app->createMatchingRun($projectIdentity['issuer'], $projectIdentity['subject'], [
+    'roleAssignmentId' => $role->roleAssignmentId,
+    'requirementProfileId' => $requirements->profileId,
+    'requirementProfileVersion' => 1,
+    'evaluationInstant' => $evaluationInstant,
+], $failedReceiptKey), 'PPAM lifecycle persistence conflict.');
+$pdo->exec('DROP TRIGGER ppam_test_fail_matching_receipt');
+appAssert((int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn() === $beforeFailedReceipt
+    && (int) $pdo->query("SELECT COUNT(*) FROM ppam_matching_runs WHERE run_id='" . $failedReceiptRunId . "'")->fetchColumn() === 0,
+    'MatchingRun persistence must roll back when its idempotency receipt cannot be committed.');
+
+// A privileged out-of-band corruption must still be detected on replay.
+$pdo->exec('DROP TRIGGER ppam_application_idempotency_no_update');
+$pdo->prepare("UPDATE ppam_application_idempotency SET response_json='{}' WHERE issuer=? AND subject=? AND operation='matching.run' AND idempotency_key=?")
+    ->execute([$projectIdentity['issuer'], $projectIdentity['subject'], 'matching-command-1']);
+appThrows(fn() => $app->createMatchingRun(
+    $projectIdentity['issuer'], $projectIdentity['subject'],
+    [
+        'roleAssignmentId' => $role->roleAssignmentId,
+        'requirementProfileId' => $requirements->profileId,
+        'requirementProfileVersion' => 1,
+        'evaluationInstant' => $evaluationInstant,
+    ],
+    'matching-command-1',
+), 'IDEMPOTENCY_RESPONSE_INTEGRITY_FAILURE');
+$pdo->exec(<<<'SQL'
+CREATE TRIGGER ppam_application_idempotency_no_update
+BEFORE UPDATE ON ppam_application_idempotency
+BEGIN SELECT RAISE(ABORT, 'PPAM idempotency receipts are immutable'); END
+SQL);
 $matchingRowsBeforeInvalidDates = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn();
 $batchRowsBeforeInvalidDates = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn();
 foreach (['2025-02-29T00:00:00Z', '2025-13-01T00:00:00Z', 'now'] as $index => $invalidInstant) {
@@ -437,7 +524,7 @@ try {
 $atomicRankingProfile = $directRankingProfile;
 $atomicRankingProfile['profileId'] = 'atomic-ranking-profile-rollback';
 $atomicPayload = ['matchingRunIds' => [$matching['runId']], 'rankingProfile' => $atomicRankingProfile];
-$atomicRunId = 'ranking-' . substr(hash('sha256', $projectIdentity['issuer'] . "\\0" . $projectIdentity['subject'] . "\\0atomic-ranking-failure"), 0, 32);
+$atomicRunId = 'ranking-' . substr(hash('sha256', $projectIdentity['issuer'] . "\0" . $projectIdentity['subject'] . "\\0atomic-ranking-failure"), 0, 32);
 $pdo->exec("CREATE TRIGGER ppam_test_fail_ranking_response BEFORE INSERT ON ppam_ranking_runs BEGIN SELECT RAISE(ABORT, 'forced response persistence failure'); END");
 try {
     appThrows(fn() => $app->rankMatchingRuns(
@@ -541,9 +628,19 @@ $legacyKeyUpdate = $pdo->prepare("UPDATE ppam_negotiation_events
     WHERE session_id=? AND sequence=1");
 $legacyKeyUpdate->execute([$legacySessionId]);
 $legacyKeyUpdate->closeCursor();
+// Simulate a pre-ledger legacy event whose application response receipt
+// did not exist before the immutable receipt ledger was introduced. The
+// no-delete trigger is disabled only for this fixture; separate assertions
+// above prove that current receipts cannot be deleted.
+$pdo->exec('DROP TRIGGER IF EXISTS ppam_application_idempotency_no_delete');
 $deleteCurrentResponse = $pdo->prepare("DELETE FROM ppam_application_idempotency WHERE issuer=? AND subject=? AND operation='negotiations.propose' AND idempotency_key='legacy-offer'");
 $deleteCurrentResponse->execute([$candidateIdentity['issuer'], $candidateIdentity['subject']]);
 $deleteCurrentResponse->closeCursor();
+$pdo->exec(<<<'SQL'
+CREATE TRIGGER ppam_application_idempotency_no_delete
+BEFORE DELETE ON ppam_application_idempotency
+BEGIN SELECT RAISE(ABORT, 'PPAM idempotency receipts are immutable'); END
+SQL);
 $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'], 'withdraw',
     ['sessionId' => $legacySessionId, 'propertyId' => 'p-rate', 'expectedPropertyRevision' => 1], 'legacy-withdraw');
 $legacyReplay = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'],

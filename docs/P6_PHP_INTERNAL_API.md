@@ -149,6 +149,7 @@ Initial public error mapping:
 | 404 | `NOT_FOUND` | Requested PPAM object is not visible or does not exist |
 | 409 | `STATE_CONFLICT` / `IDEMPOTENCY_CONFLICT` | Stale revision or conflicting retry |
 | 422 | `DOMAIN_REJECTED` | Valid DTO but invalid domain transition |
+| 500 | `INTERNAL_ERROR` | Persisted idempotency response integrity check failed; the server logs the internal failure by request ID and does not replay the response |
 | 503 | `SERVICE_UNAVAILABLE` | PPAM application is temporarily unavailable |
 
 The Python adapter maps these bounded responses to safe MCP tool errors. Internal exception details remain in protected service logs correlated by request ID.

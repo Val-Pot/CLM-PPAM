@@ -61,7 +61,14 @@ CI runs this test on the single declared PHP 8.2 target. The same workflow also 
 - production identity and authorization for trusted RankingRun orchestration;
 - production private HTTP route and approval for RankingRun exposure;
 - production private HTTP routes and operation-specific DTOs invoking the repository/application services;
-- durable command idempotency beyond the negotiation-event scope;
+- production retention and operational policy for immutable application idempotency receipts;
 - deployment migration, backup/restore, retention and observability policy;
 - production concurrency/load testing and operational approval;
 - explicit CLM production MCP allow-list approval (currently unchanged and empty).
+
+
+## Application idempotency receipts
+
+PPAM command responses are stored in `ppam_application_idempotency`, scoped by exact verified issuer, subject, operation and idempotency key. The ledger is append-only: SQLite rejects update and delete attempts. Each response is sealed with SHA-256 over the exact stored JSON bytes; replay validates the input hash and response seal before decoding or returning the prior result. Legacy receipts are checked for valid JSON and a valid input hash, then sealed during an atomic schema upgrade.
+
+Single MatchingRun creation now holds one SQLite write transaction across idempotency lookup, authorization, trusted input resolution, immutable MatchingRun persistence and response receipt insertion. Concurrent retries therefore serialize and return the original receipt; a conflicting payload or corrupted response fails closed. MatchingBatch calls use nested savepoints on the same connection, preserving the batch-level atomic unit.
