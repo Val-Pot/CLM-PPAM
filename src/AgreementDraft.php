@@ -610,8 +610,8 @@ final class AgreementDraftComposer
             }
         }
         if ($proposal === null || $acceptance === null || $proposal->principalId === $acceptance->principalId
-            || !hash_equals((string) $proposal->valueHash, CanonicalJson::hash($value))
-            || !hash_equals((string) $acceptance->valueHash, CanonicalJson::hash($value))) return null;
+            || !hash_equals((string) $proposal->valueHash, CanonicalJson::hashLegacy($value))
+            || !hash_equals((string) $acceptance->valueHash, CanonicalJson::hashLegacy($value))) return null;
         return ['proposal' => $proposal, 'acceptance' => $acceptance];
     }
 
