@@ -627,9 +627,19 @@ $legacyKeyUpdate = $pdo->prepare("UPDATE ppam_negotiation_events
     WHERE session_id=? AND sequence=1");
 $legacyKeyUpdate->execute([$legacySessionId]);
 $legacyKeyUpdate->closeCursor();
+// Simulate a pre-ledger legacy event whose application response receipt
+// did not exist before the immutable receipt ledger was introduced. The
+// no-delete trigger is disabled only for this fixture; separate assertions
+// above prove that current receipts cannot be deleted.
+$pdo->exec('DROP TRIGGER IF EXISTS ppam_application_idempotency_no_delete');
 $deleteCurrentResponse = $pdo->prepare("DELETE FROM ppam_application_idempotency WHERE issuer=? AND subject=? AND operation='negotiations.propose' AND idempotency_key='legacy-offer'");
 $deleteCurrentResponse->execute([$candidateIdentity['issuer'], $candidateIdentity['subject']]);
 $deleteCurrentResponse->closeCursor();
+$pdo->exec(<<<'SQL'
+CREATE TRIGGER ppam_application_idempotency_no_delete
+BEFORE DELETE ON ppam_application_idempotency
+BEGIN SELECT RAISE(ABORT, 'PPAM idempotency receipts are immutable'); END
+SQL);
 $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'], 'withdraw',
     ['sessionId' => $legacySessionId, 'propertyId' => 'p-rate', 'expectedPropertyRevision' => 1], 'legacy-withdraw');
 $legacyReplay = $app->negotiationCommand($candidateIdentity['issuer'], $candidateIdentity['subject'],
