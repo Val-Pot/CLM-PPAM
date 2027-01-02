@@ -549,12 +549,20 @@ SQL);
         self::assertEvaluationInstant($evaluationInstant);
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
 
+        $diagnostic = static function (string $stage): void {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM matching boundary: ' . $stage);
+        };
+        $diagnostic('load-role-start');
         $role = $this->lifecycle->loadRoleAssignment($roleId);
+        $diagnostic('load-role-done');
         $this->assertProjectPrincipal($issuer, $subject, $role);
+        $diagnostic('membership-done');
         if ($replay = $this->idempotentReplay($issuer, $subject, 'matching.run', $idempotencyKey, $payload)) return $replay;
 
         $requirements = $this->lifecycle->loadRequirementProfile($requirementId, $requirementVersion);
+        $diagnostic('requirements-loaded');
         $profiles = $this->profileSnapshotsFor($role);
+        $diagnostic('profiles-loaded');
         $createdAt = $batchCreatedAt ?? $this->now();
         $runId = 'matching-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
         $propertyIds = array_map(
@@ -564,10 +572,13 @@ SQL);
         $resolved = (new DisclosureResolver($this->disclosures))->resolve(
             $role, $profiles, $propertyIds, $evaluationInstant, $createdAt,
         );
+        $diagnostic('disclosure-resolved');
+        $diagnostic('matching-engine-start');
         $matching = (new MatchingEngine())->match(new MatchingInput(
             $runId, $createdAt, $evaluationInstant, $requirements, $role,
             $resolved['projection'], $resolved['disclosureSnapshot'], [],
         ));
+        $diagnostic('matching-engine-done');
 
 
         // Keep expensive, read-only resolution outside the SQLite write lock.
