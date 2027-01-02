@@ -450,9 +450,16 @@ SQL);
 
     private function transaction(callable $operation): mixed
     {
+        $diagnostic = static function (string $stage): void {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM transaction: ' . $stage);
+        };
+        $diagnostic('entry');
         $nested = $this->transactionDepth > 0 || $this->pdo->inTransaction();
+        $diagnostic('state-checked-' . ($nested ? 'nested' : 'root'));
         $savepoint = 'ppam_lifecycle_' . (++$this->transactionSequence);
+        $diagnostic('begin-start');
         $this->pdo->exec($nested ? 'SAVEPOINT ' . $savepoint : 'BEGIN IMMEDIATE');
+        $diagnostic('begin-done');
         $this->transactionDepth++;
         try {
             $result = $operation();
