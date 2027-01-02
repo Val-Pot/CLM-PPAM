@@ -1147,15 +1147,11 @@ final class MatchingEngine
                 'rejectedEligibility' => $property->rejectedEligibility->value,
             ], $sortedRequirements),
         ];
-        // The payload is already an explicit scalar/array DTO, and the
-        // persisted RequirementProfile codec stores associative keys in
-        // canonical order. Hash its JSON directly rather than reflecting over
-        // domain objects a second time in the matching request.
-        $requirementProfileJson = json_encode(
-            $requirementProfilePayload,
-            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
-        );
-        $requirementProfileHash = hash('sha256', $requirementProfileJson);
+        // The payload is an explicit scalar/array DTO, so canonicalize its
+        // associative keys and SET values without reflecting over domain
+        // objects. Direct json_encode here produced insertion-order hashes
+        // that disagreed with CanonicalJson::hash() at negotiation start.
+        $requirementProfileHash = CanonicalJson::hash($requirementProfilePayload);
         $result = new MatchingResult($input->runId, $input->createdAt, $input->evaluationInstant, $inputHash, $input->matchingRuleSetVersion, $eligibility, $readiness, $results, $auditTrace, [
             'requirementProfile' => ['id' => $input->requirements->profileId, 'version' => $input->requirements->version],
             'requirementProfileHash' => $requirementProfileHash,
