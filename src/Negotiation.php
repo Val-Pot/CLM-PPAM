@@ -611,15 +611,24 @@ final class NegotiationEngine
         int $expectedRevision, string $idempotencyKey, ?int $proposalRevision, ?string $reason,
         ?string $priorSessionId = null, ?int $priorEventSequence = null
     ): NegotiationSession {
+        $diagnostic = static function (string $stage): void {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM property command: ' . $stage);
+        };
+        $diagnostic('start-' . $action->value);
         $property = $this->contractualProperty($session, $propertyId);
+        $diagnostic('property-loaded');
         if ($property->definition->valueType === 'SET' && is_array($value) && array_is_list($value)) {
             sort($value, SORT_STRING);
         }
         $payload = compact('action', 'propertyId', 'value', 'actorId', 'principalId', 'expectedRevision', 'proposalRevision', 'reason', 'priorSessionId', 'priorEventSequence');
+        $diagnostic('payload-ready');
         $commandHash = self::commandPayloadHash($payload);
+        $diagnostic('command-hash-done');
         if ($existing = $this->idempotentReplay($session, $idempotencyKey, $commandHash)) return $existing;
+        $diagnostic('replay-check-done');
         $this->assertOpen($session);
         $state = $session->replay()->properties[$propertyId] ?? new NegotiationPropertyState($propertyId, NegotiationPropertyStatus::NOT_STARTED, 0, 0, null, null, null, null, null, null, null);
+        $diagnostic('state-loaded');
         if ($expectedRevision !== $state->revision) throw new DomainException('STALE_PROPERTY_REVISION: reload the property state before retrying.');
         $now = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'));
         $authority = $this->authorize($session, $actorId, $principalId, $action, $propertyId, $now);
@@ -632,9 +641,11 @@ final class NegotiationEngine
         if ($action === NegotiationAction::PROPOSE) {
             if (!in_array($state->status, [NegotiationPropertyStatus::NOT_STARTED, NegotiationPropertyStatus::REJECTED, NegotiationPropertyStatus::WITHDRAWN], true)) throw new DomainException('A new proposal is allowed only for a not-started, rejected, or withdrawn property.');
             $this->validateTerm($property, $value);
+            $diagnostic('term-validated');
             $proposal = $state->lastProposalRevision + 1;
             $eventValue = $value;
             $valueHash = CanonicalJson::hash($value);
+            $diagnostic('value-hash-done');
             $stateAfter = NegotiationPropertyStatus::PROPOSED->value;
         } elseif ($action === NegotiationAction::COUNTERPROPOSE) {
             if (!in_array($state->status, [NegotiationPropertyStatus::PROPOSED, NegotiationPropertyStatus::COUNTERPROPOSED], true) || $state->activeProposerPrincipalId === $principalId) throw new DomainException('Only the other principal may counter an active proposal.');
@@ -678,6 +689,7 @@ final class NegotiationEngine
         } else {
             throw new DomainException('Unsupported property negotiation action.');
         }
+        $diagnostic('append-start');
         return $this->append($session, $action, $propertyId, $proposal, $eventValue, $valueHash, $actorId, $principalId, $authority, $reason, $target, $priorSessionId, $priorEventSequence, $expectedRevision, $idempotencyKey, $commandHash, $stateBefore, $stateAfter, $now);
     }
 
