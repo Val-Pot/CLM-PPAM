@@ -1036,7 +1036,9 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
         }
 
         $rankingRunId = self::requiredString($payload, 'rankingRunId');
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: before-ranking-load');
         $rankingRun = $this->lifecycle->loadRankingRun($rankingRunId);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: after-ranking-load');
         $rankedCandidate = null;
         foreach ($rankingRun->candidates as $candidate) {
             if ($candidate->matchingRunId === $matchingRunId) {
@@ -1048,23 +1050,30 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
             || $rankedCandidate->eligibility !== Eligibility::ELIGIBLE) {
             throw new DomainException('RANKING_CANDIDATE_NOT_SELECTABLE');
         }
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: before-matching-load');
         $matching = $this->lifecycle->loadMatchingRun($matchingRunId);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: after-matching-load');
         if ($rankedCandidate->participantId !== ($matching->inputRefs['participantId'] ?? null)
             || !hash_equals($rankedCandidate->matchingInputSnapshotHash, $matching->inputSnapshotHash)) {
             throw new DomainException('RANKING_CANDIDATE_PROVENANCE_MISMATCH');
         }
         $role = $this->lifecycle->loadRoleAssignment((string) ($matching->inputRefs['roleAssignmentId'] ?? ''));
         $requirementsRef = $matching->inputRefs['requirementProfile'] ?? [];
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: before-requirement-load');
         $requirements = $this->lifecycle->loadRequirementProfile(
             (string) ($requirementsRef['id'] ?? ''),
             (int) ($requirementsRef['version'] ?? 0),
         );
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: after-requirement-load');
         $membership = $this->assertProjectPrincipal($issuer, $subject, $role);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: membership-checked');
         if ($replay = $this->idempotentReplay($issuer, $subject, 'negotiations.start', $idempotencyKey, $payload)) return $replay;
         $sessionId = 'negotiation-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
 
         try {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: before-session-idempotency-load');
             $existing = $this->lifecycle->loadNegotiationSession($sessionId);
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: after-session-idempotency-load');
             if ($existing->matchingRunId !== $matchingRunId || $existing->rankingRunId !== $rankingRunId
                 || $existing->projectPrincipalId !== $membership->principalId) {
                 throw new DomainException('IDEMPOTENCY_CONFLICT');
