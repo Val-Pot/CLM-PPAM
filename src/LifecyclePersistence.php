@@ -742,16 +742,28 @@ SQL);
         RankingProfile $profile, RankingEngine $engine, string $runId, string $createdAt,
         array $candidateRunIds, callable $beforePersist, callable $afterPersist,
     ): mixed {
+        $diagnostic = static function (string $stage): void {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM ranking transaction: ' . $stage);
+        };
         return $this->transaction(function () use (
-            $profile, $engine, $runId, $createdAt, $candidateRunIds, $beforePersist, $afterPersist,
+            $profile, $engine, $runId, $createdAt, $candidateRunIds, $beforePersist, $afterPersist, $diagnostic,
         ): mixed {
+            $diagnostic('before-replay-callback');
             $replay = $beforePersist();
+            $diagnostic('after-replay-callback-' . ($replay === null ? 'miss' : 'hit'));
             if ($replay !== null) return $replay;
+            $diagnostic('before-save-profile');
             $this->saveRankingProfileInTransaction($profile);
+            $diagnostic('after-save-profile');
+            $diagnostic('before-rank-persist');
             $ranked = $this->rankAndPersistInTransaction(
                 $engine, $runId, $createdAt, $profile->profileId, $profile->version, $candidateRunIds,
             );
-            return $afterPersist($ranked);
+            $diagnostic('after-rank-persist');
+            $diagnostic('before-response-persist');
+            $response = $afterPersist($ranked);
+            $diagnostic('after-response-persist');
+            return $response;
         });
     }
 
