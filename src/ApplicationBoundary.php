@@ -837,7 +837,9 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
     ): array
     {
         $diagnostic = static function (string $stage): void {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM ranking boundary: ' . $stage);
         };
+        $diagnostic('start');
         self::assertKeys($payload, ['matchingRunIds', 'rankingProfile']);
         $runIds = $payload['matchingRunIds'] ?? null;
         $profileData = $payload['rankingProfile'] ?? null;
@@ -861,6 +863,7 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
         // this PDOStatement inside the transaction with an active SQLite cursor
         // can crash the PHP SQLite driver under the large replay scenario.
         $lookup->closeCursor();
+        $diagnostic('idempotency-lookup-complete');
         if (is_array($existing)) {
             if (!hash_equals((string) $existing['input_hash'], $inputHash)) {
                 throw new DomainException('IDEMPOTENCY_CONFLICT');
@@ -915,6 +918,7 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
             self::requiredInt($profileData, 'minimumCoverageBasisPoints'),
         );
         $profile->assertPilotSafe();
+        $diagnostic('profile-validated');
 
         $results = [];
         $projectId = null;
@@ -932,6 +936,7 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
             $results[$participantId] = $matching;
         }
         if (count($results) !== count($runIds)) throw new DomainException('INVALID_REQUEST');
+        $diagnostic('matching-runs-loaded-' . count($results));
 
         $runId = 'ranking-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
         $createdAt = $results[array_key_first($results)]->createdAt;
@@ -939,6 +944,7 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
         foreach ($results as $participantId => $matching) {
             $candidateRunIds[$participantId] = $matching->runId;
         }
+        $diagnostic('rank-persist-start');
         return $this->lifecycle->rankAndPersistWithProfileAndThen(
             $profile,
             new RankingEngine(),
@@ -949,6 +955,7 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
                 $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
                 $existing = $lookup->fetch(PDO::FETCH_ASSOC);
                 $lookup->closeCursor();
+                $diagnostic('transaction-replay-lookup-complete');
                 if (!is_array($existing)) return null;
                 if (!hash_equals((string) $existing['input_hash'], $inputHash)) {
                     throw new DomainException('IDEMPOTENCY_CONFLICT');
