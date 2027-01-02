@@ -341,6 +341,13 @@ SQL);
  * authenticated CLM service adapter, resolves all domain snapshots in PPAM,
  * and persists the real matching→negotiation→draft lifecycle.
  */
+function ppam_matching_diagnostic(string $stage): void
+{
+    if (getenv('PPAM_DIAGNOSTICS') === '1') {
+        error_log('PPAM matching stage: ' . $stage);
+    }
+}
+
 final class PPAMApplicationService
 {
     private readonly NegotiationEngine $negotiation;
@@ -549,12 +556,18 @@ SQL);
         self::assertEvaluationInstant($evaluationInstant);
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
 
+        ppam_matching_diagnostic('role-load-start');
         $role = $this->lifecycle->loadRoleAssignment($roleId);
+        ppam_matching_diagnostic('role-load-complete');
         $this->assertProjectPrincipal($issuer, $subject, $role);
+        ppam_matching_diagnostic('identity-validated');
         if ($replay = $this->idempotentReplay($issuer, $subject, 'matching.run', $idempotencyKey, $payload)) return $replay;
+        ppam_matching_diagnostic('initial-receipt-miss');
 
         $requirements = $this->lifecycle->loadRequirementProfile($requirementId, $requirementVersion);
+        ppam_matching_diagnostic('requirements-loaded');
         $profiles = $this->profileSnapshotsFor($role);
+        ppam_matching_diagnostic('profiles-loaded');
         $createdAt = $batchCreatedAt ?? $this->now();
         $runId = 'matching-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
         $propertyIds = array_map(
@@ -564,10 +577,13 @@ SQL);
         $resolved = (new DisclosureResolver($this->disclosures))->resolve(
             $role, $profiles, $propertyIds, $evaluationInstant, $createdAt,
         );
+        ppam_matching_diagnostic('disclosures-resolved');
+        ppam_matching_diagnostic('matching-engine-start');
         $matching = (new MatchingEngine())->match(new MatchingInput(
             $runId, $createdAt, $evaluationInstant, $requirements, $role,
             $resolved['projection'], $resolved['disclosureSnapshot'], [],
         ));
+        ppam_matching_diagnostic('matching-engine-complete');
 
         // Keep expensive, read-only resolution outside the SQLite write lock.
         // The final receipt check, immutable MatchingRun insert and response
@@ -577,7 +593,9 @@ SQL);
             $issuer, $subject, $payload, $idempotencyKey, $roleId,
             $requirementId, $requirementVersion, $evaluationInstant, $runId, $matching,
         ): array {
+            ppam_matching_diagnostic('finalization-transaction-start');
             if ($replay = $this->idempotentReplay($issuer, $subject, 'matching.run', $idempotencyKey, $payload)) {
+                ppam_matching_diagnostic('finalization-replay-hit');
                 return $replay;
             }
 
@@ -597,10 +615,14 @@ SQL);
                 if ($error->getMessage() !== 'MatchingRun not found.') throw $error;
             }
 
+            ppam_matching_diagnostic('matching-persist-start');
             $this->lifecycle->saveMatchingRun($matching);
-            return $this->rememberIdempotentResponse(
+            ppam_matching_diagnostic('matching-persist-complete');
+            $receipt = $this->rememberIdempotentResponse(
                 $issuer, $subject, 'matching.run', $idempotencyKey, $payload, $this->matchingSummary($matching),
             );
+            ppam_matching_diagnostic('receipt-persist-complete');
+            return $receipt;
         });
     }
 
