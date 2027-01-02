@@ -9,6 +9,14 @@ use PPAM\SqliteDisclosureGrantRepository;
 use PPAM\SqliteIdentityRepository;
 use PPAM\SqliteLifecycleRepository;
 
+register_shutdown_function(static function (): void {
+    $error = error_get_last();
+    if (is_array($error) && in_array($error['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true)) {
+        error_log('PPAM fatal shutdown: ' . ($error['message'] ?? 'unknown error')
+            . ' at ' . ($error['file'] ?? 'unknown') . ':' . ($error['line'] ?? 0));
+    }
+});
+
 function ppam_diagnostic(string $stage, string $requestId): void
 {
     if (getenv('PPAM_DIAGNOSTICS') === '1') {
