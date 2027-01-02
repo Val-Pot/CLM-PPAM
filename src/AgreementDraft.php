@@ -326,6 +326,7 @@ final class AgreementDraftComposer
 
         self::diagnostic('compose-before-requirement-loop');
         foreach ($session->requirements->properties as $requirement) {
+            self::diagnostic('requirement-enter-' . $requirement->definition->propertyId);
             $definition = $requirement->definition;
             $propertyId = $definition->propertyId;
             $result = $matching[$propertyId] ?? null;
@@ -334,8 +335,11 @@ final class AgreementDraftComposer
                 continue;
             }
 
+            self::diagnostic('requirement-before-provenance-' . $propertyId);
             $source = $this->sourceAssignment($result->provenance);
+            self::diagnostic('requirement-after-source-' . $propertyId);
             $evidence = $result->evidenceProvenance();
+            self::diagnostic('requirement-after-evidence-' . $propertyId);
 
             if ($requirement->level === RequirementLevel::MANDATORY) {
                 $qualified = $result->outcome === PropertyOutcome::MATCH
@@ -355,11 +359,14 @@ final class AgreementDraftComposer
                     $unresolved[] = new AgreementDraftIssue($propertyId, $definition->code, 'CONTRACTUAL_TERM_NOT_AGREED', 'Every in-scope CONTRACTUAL property must be agreed before it can enter the draft.');
                     continue;
                 }
+                self::diagnostic('requirement-before-agreement-events-' . $propertyId);
                 $agreement = $this->agreementEvents($session, $propertyId, $state->agreedProposalRevision, $state->agreedValue);
+                self::diagnostic('requirement-after-agreement-events-' . $propertyId);
                 if ($agreement === null) {
                     $errors[] = new AgreementDraftIssue($propertyId, $definition->code, 'AGREEMENT_PROVENANCE_MISSING', 'The exact accepted proposal and acceptance events could not be verified.');
                     continue;
                 }
+                self::diagnostic('requirement-before-valid-value-' . $propertyId);
                 if (!$this->validValue($requirement, $state->agreedValue)) {
                     $errors[] = new AgreementDraftIssue($propertyId, $definition->code, 'AGREED_VALUE_INVALID', 'Agreed value does not satisfy the exact pinned PropertyDefinition and contractual constraint.');
                     continue;
@@ -368,6 +375,7 @@ final class AgreementDraftComposer
                     $unresolved[] = new AgreementDraftIssue($propertyId, $definition->code, 'CONTRACTUAL_EVIDENCE_NOT_VERIFIED', 'Required evidence is not VERIFIED in the pinned MatchingRun.');
                     continue;
                 }
+                self::diagnostic('requirement-before-same-value-' . $propertyId);
                 $sameValue = $definition->valueType === 'DECIMAL'
                     ? DecimalExact::equals($result->resolvedValue, $state->agreedValue)
                     : hash_equals(CanonicalJson::hash($result->resolvedValue), CanonicalJson::hash($state->agreedValue));
@@ -381,6 +389,7 @@ final class AgreementDraftComposer
                     );
                     continue;
                 }
+                self::diagnostic('requirement-before-term-create-' . $propertyId);
                 $terms[] = new AgreementDraftTerm(
                     $propertyId, $definition->code, $definition->version, $state->agreedValue,
                     CanonicalJson::encode($state->agreedValue), RequirementLevel::CONTRACTUAL,
@@ -391,6 +400,7 @@ final class AgreementDraftComposer
                     $sameAsDisclosedValue ? 'PROFILE_ASSIGNMENT' : 'EXPLICIT_NEGOTIATED_VALUE',
                     $source ?? [], $sameAsDisclosedValue ? $evidence : null, 'REQUIRED_INCLUDE', null
                 );
+                self::diagnostic('requirement-after-term-create-' . $propertyId);
                 continue;
             }
 
