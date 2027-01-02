@@ -550,31 +550,25 @@ SQL);
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
 
         $role = $this->lifecycle->loadRoleAssignment($roleId);
-        self::matchingDiagnostic('role-loaded');
         $this->assertProjectPrincipal($issuer, $subject, $role);
         if ($replay = $this->idempotentReplay($issuer, $subject, 'matching.run', $idempotencyKey, $payload)) return $replay;
 
         $requirements = $this->lifecycle->loadRequirementProfile($requirementId, $requirementVersion);
-        self::matchingDiagnostic('requirements-loaded');
         $profiles = $this->profileSnapshotsFor($role);
-        self::matchingDiagnostic('profiles-loaded');
         $createdAt = $batchCreatedAt ?? $this->now();
         $runId = 'matching-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
         $propertyIds = array_map(
             static fn(RequirementProperty $property): string => $property->definition->propertyId,
             $requirements->properties,
         );
-        self::matchingDiagnostic('disclosure-resolution-start');
         $resolved = (new DisclosureResolver($this->disclosures))->resolve(
             $role, $profiles, $propertyIds, $evaluationInstant, $createdAt,
         );
-        self::matchingDiagnostic('disclosure-resolution-complete');
         $matching = (new MatchingEngine())->match(new MatchingInput(
             $runId, $createdAt, $evaluationInstant, $requirements, $role,
             $resolved['projection'], $resolved['disclosureSnapshot'], [],
         ));
 
-        self::matchingDiagnostic('matching-computed');
 
         // Keep expensive, read-only resolution outside the SQLite write lock.
         // The final receipt check, immutable MatchingRun insert and response
@@ -604,24 +598,15 @@ SQL);
                 if ($error->getMessage() !== 'MatchingRun not found.') throw $error;
             }
 
-            self::matchingDiagnostic('matching-persistence-start');
             $this->lifecycle->saveMatchingRun($matching);
-            self::matchingDiagnostic('matching-persistence-complete');
-            self::matchingDiagnostic('receipt-persistence-start');
             $receipt = $this->rememberIdempotentResponse(
                 $issuer, $subject, 'matching.run', $idempotencyKey, $payload, $this->matchingSummary($matching),
             );
-            self::matchingDiagnostic('receipt-persistence-complete');
             return $receipt;
         });
     }
 
-    private static function matchingDiagnostic(string $stage): void
-    {
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM matching stage: ' . $stage);
-    }
-
-    public function createMatchingBatch(string $issuer, string $subject, array $payload, string $idempotencyKey): array
+public function createMatchingBatch(string $issuer, string $subject, array $payload, string $idempotencyKey): array
     {
         // The repository owns transaction coordination so nested lifecycle
         // writes use savepoints even when PDO cannot observe SQL transaction state.
