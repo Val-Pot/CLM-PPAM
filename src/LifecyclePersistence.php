@@ -657,10 +657,15 @@ SQL);
         RankingEngine $engine, string $runId, string $createdAt,
         string $rankingProfileId, int $rankingProfileVersion, array $candidateRunIds,
     ): RankingRunResult {
+        $diagnostic = static function (string $stage): void {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM ranking persistence: ' . $stage);
+        };
+        $diagnostic('start-' . count($candidateRunIds));
         if ($runId === '' || $candidateRunIds === []) {
             throw new DomainException('Ranking run identity and persisted candidate mapping are required.');
         }
         $profile = $this->loadRankingProfile($rankingProfileId, $rankingProfileVersion);
+        $diagnostic('profile-loaded');
         $candidateResults = [];
         foreach ($candidateRunIds as $participantKey => $matchingRunId) {
             $participantId = is_int($participantKey) ? (string) $participantKey : $participantKey;
@@ -673,11 +678,14 @@ SQL);
             }
             $candidateResults[$participantId] = $matching;
         }
+        $diagnostic('matching-loaded-' . count($candidateResults));
         try {
+            $diagnostic('engine-start');
             $result = $engine->rankPilot($runId, $createdAt, $profile, $candidateResults);
         } catch (Throwable $error) {
             throw $error;
         }
+        $diagnostic('engine-done');
         $payload = [
             'runId' => $result->runId,
             'createdAt' => $result->createdAt,
@@ -710,7 +718,9 @@ SQL);
                 ], $candidate->contributions),
             ], $result->candidates),
         ];
+        $diagnostic('serialize-start');
         $json = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+        $diagnostic('serialize-done-' . strlen($json));
         $hash = hash('sha256', $json);
         $existingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_persisted_ranking_runs WHERE run_id=?');
         $existingQuery->execute([$runId]);
