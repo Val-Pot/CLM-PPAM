@@ -627,7 +627,7 @@ $pdo->exec("CREATE TRIGGER ppam_test_fail_inclusion_receipt BEFORE INSERT ON ppa
 try {
     appThrows(fn() => $app->decideDraftInclusion($projectIdentity['issuer'], $projectIdentity['subject'],
         ['sessionId' => $sessionId, 'draftVersion' => 3, 'propertyId' => 'p-language', 'decision' => 'INCLUDE', 'expectedRevision' => 1],
-        'draft-inclusion-atomic-fail'), 'forced inclusion receipt failure');
+        'draft-inclusion-atomic-fail'), 'PPAM lifecycle persistence conflict.');
     $rolledBackInclusion = $app->getDraftInclusionSnapshot($projectIdentity['issuer'], $projectIdentity['subject'], $sessionId, 3);
     appAssert($rolledBackInclusion['revision'] === 1 && $rolledBackInclusion['decisions'] === [],
         'Inclusion snapshot must roll back when its idempotency receipt cannot be persisted.');
