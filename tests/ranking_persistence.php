@@ -34,6 +34,24 @@ try {
     $loadedProfile = $store->loadRankingProfile('ranking-pilot-v1', 1);
     rankingPersistenceAssert($loadedProfile->profileId === $profile->profileId, 'RankingProfile did not round-trip.');
 
+    // Exercise the protocol maximum (100 immutable score rules) through the
+    // scalar-array canonical persistence path used by the HTTP ranking flow.
+    $largeRules = [];
+    for ($i = 1; $i <= 100; $i++) {
+        $largeRules[] = new PropertyScoreRule(
+            'p-preferred-' . $i, $i, 10000, 0, MissingScoreTreatment::SCORE, 0,
+        );
+    }
+    $largeProfile = new RankingProfile('ranking-pilot-100', 1, 'requirements-v1', 1, $largeRules, 10000);
+    $store->saveRankingProfile($largeProfile);
+    $loadedLargeProfile = $store->loadRankingProfile('ranking-pilot-100', 1);
+    rankingPersistenceAssert(
+        $loadedLargeProfile->profileId === $largeProfile->profileId
+            && count($loadedLargeProfile->rules) === 100,
+        '100-rule RankingProfile did not canonically persist and round-trip.',
+    );
+    echo "PASS canonical persistence of the maximum 100-rule RankingProfile\\n";
+
     $makeMatching = static function (string $participantId, string $runId, string $roleId, PropertyOutcome $outcome): MatchingResult {
         $property = new PropertyMatchResult(
             'p-preferred', 'PREFERRED_SKILL', 1, RequirementLevel::PREFERRED, $outcome,

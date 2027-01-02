@@ -548,9 +548,6 @@ SQL);
         $evaluationInstant = self::requiredString($payload, 'evaluationInstant');
         self::assertEvaluationInstant($evaluationInstant);
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
-
-        $diagnostic = static function (string $stage): void {
-        };
         $role = $this->lifecycle->loadRoleAssignment($roleId);
         $this->assertProjectPrincipal($issuer, $subject, $role);
         if ($replay = $this->idempotentReplay($issuer, $subject, 'matching.run', $idempotencyKey, $payload)) return $replay;
@@ -836,8 +833,6 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
         string $requestId = '',
     ): array
     {
-        $diagnostic = static function (string $stage): void {
-        };
         self::assertKeys($payload, ['matchingRunIds', 'rankingProfile']);
         $runIds = $payload['matchingRunIds'] ?? null;
         $profileData = $payload['rankingProfile'] ?? null;
