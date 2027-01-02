@@ -872,12 +872,20 @@ SQL);
             $engine, $sessionId, $projectPrincipalId, $role, $requirements, $matching,
             $beforePersist, $afterPersist, $authorityGrants, $rankingRunId,
         ): mixed {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM start transaction: before-replay');
             $replay = $beforePersist();
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM start transaction: after-replay');
             if ($replay !== null) return $replay;
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM start transaction: before-verify-inputs');
             $storedMatching = $this->assertStoredIdentityAndInputs($role, $requirements, $matching);
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM start transaction: after-verify-inputs');
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM start transaction: before-engine-start');
             $session = $engine->startSession($sessionId, $projectPrincipalId, $role, $requirements, $storedMatching, $authorityGrants, null, $rankingRunId, $storedMatching->inputRefs['requirementProfileHash'] ?? null);
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM start transaction: after-engine-start');
             $this->insertSession($session);
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM start transaction: after-insert-session');
             $response = $afterPersist($session);
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM start transaction: after-response');
             return $response;
         });
     }
