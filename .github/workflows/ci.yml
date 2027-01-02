@@ -19,11 +19,9 @@ on:
       - fix/review-7-complete
       - fix/matching-finalization-transaction
       - fix/matching-result-serialization
-      - fix/ppam-ci-inclusion-lifecycle-e2e
   pull_request:
     branches:
       - main
-  workflow_dispatch:
 
 permissions:
   contents: read
