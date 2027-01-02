@@ -243,6 +243,7 @@ $matchingReceipt = $appReceipt->fetch(PDO::FETCH_ASSOC);
 appAssert(is_array($matchingReceipt)
     && hash_equals($matchingReceipt['response_hash'], hash('sha256', $matchingReceipt['response_json'])),
     'MatchingRun must persist an integrity-sealed application idempotency receipt.');
+$appReceipt->closeCursor();
 appThrows(fn() => $app->createMatchingRun(
     $projectIdentity['issuer'], $projectIdentity['subject'],
     [
