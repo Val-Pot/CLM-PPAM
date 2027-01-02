@@ -82,33 +82,8 @@ $identities->grantMembership('ci-project', 'project-owner', 'project-owner', 'PR
 $identities->bind($issuer, 'candidate', 'candidate', $recordedAt);
 $identities->grantMembership('ci-project', 'candidate', 'candidate', 'PARTICIPANT', $recordedAt);
 
-$matching = $app->createMatchingRun($issuer, 'project-owner', [
-    'roleAssignmentId' => $role->roleAssignmentId,
-    'requirementProfileId' => $requirements->profileId,
-    'requirementProfileVersion' => 1,
-    'evaluationInstant' => $evaluationInstant,
-], 'ci-fixture-matching-001');
-if (($matching['eligibility'] ?? null) !== 'ELIGIBLE') {
-    throw new RuntimeException('CI fixture did not produce an eligible MatchingRun.');
-}
-$ranking = $app->rankMatchingRuns($issuer, 'project-owner', [
-    'matchingRunIds' => [$matching['runId']],
-    'rankingProfile' => [
-        'profileId' => 'ci-ranking-profile-v1',
-        'version' => 1,
-        'requirementProfileId' => $requirements->profileId,
-        'requirementProfileVersion' => 1,
-        'minimumCoverageBasisPoints' => 10000,
-        'rules' => [[
-            'propertyId' => 'p-language',
-            'weight' => 100,
-            'matchScoreBasisPoints' => 10000,
-            'mismatchScoreBasisPoints' => 0,
-            'missingTreatment' => 'SCORE',
-            'missingScoreBasisPoints' => 0,
-        ]],
-    ],
-], 'ci-fixture-ranking-001');
-
-echo 'PPAM_CI_MATCHING_RUN_ID=' . $matching['runId'] . PHP_EOL;
-echo 'PPAM_CI_RANKING_RUN_ID=' . $ranking['runId'] . PHP_EOL;
+// Seed only authoritative source snapshots and consent. MatchingRun and
+// RankingRun must be created through the real CLM MCP -> PPAM HTTP path.
+echo 'PPAM_CI_ROLE_ASSIGNMENT_ID=' . $role->roleAssignmentId . PHP_EOL;
+echo 'PPAM_CI_REQUIREMENT_PROFILE_ID=' . $requirements->profileId . PHP_EOL;
+echo 'PPAM_CI_EVALUATION_INSTANT=' . $evaluationInstant . PHP_EOL;
