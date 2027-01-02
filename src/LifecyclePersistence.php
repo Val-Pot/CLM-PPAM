@@ -674,13 +674,10 @@ SQL);
             $candidateResults[$participantId] = $matching;
         }
         try {
-            error_log('PPAM ranking diagnostic: before-engine-rank');
             $result = $engine->rankPilot($runId, $createdAt, $profile, $candidateResults);
-            error_log('PPAM ranking diagnostic: after-engine-rank');
         } catch (Throwable $error) {
             throw $error;
         }
-        error_log('PPAM ranking diagnostic: before-persist-payload');
         $payload = [
             'runId' => $result->runId,
             'createdAt' => $result->createdAt,
@@ -714,7 +711,6 @@ SQL);
             ], $result->candidates),
         ];
         $json = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
-        error_log('PPAM ranking diagnostic: after-persist-json');
         $hash = hash('sha256', $json);
         $existingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_persisted_ranking_runs WHERE run_id=?');
         $existingQuery->execute([$runId]);
@@ -733,22 +729,15 @@ SQL);
         RankingProfile $profile, RankingEngine $engine, string $runId, string $createdAt,
         array $candidateRunIds, callable $beforePersist, callable $afterPersist,
     ): mixed {
-        error_log('PPAM ranking diagnostic: enter-profile-transaction');
         return $this->transaction(function () use (
             $profile, $engine, $runId, $createdAt, $candidateRunIds, $beforePersist, $afterPersist,
         ): mixed {
-            error_log('PPAM ranking diagnostic: before-replay');
             $replay = $beforePersist();
-            error_log('PPAM ranking diagnostic: after-replay');
             if ($replay !== null) return $replay;
-            error_log('PPAM ranking diagnostic: before-save-profile');
             $this->saveRankingProfileInTransaction($profile);
-            error_log('PPAM ranking diagnostic: after-save-profile');
-            error_log('PPAM ranking diagnostic: before-rank-persist');
             $ranked = $this->rankAndPersistInTransaction(
                 $engine, $runId, $createdAt, $profile->profileId, $profile->version, $candidateRunIds,
             );
-            error_log('PPAM ranking diagnostic: after-rank-persist');
             return $afterPersist($ranked);
         });
     }

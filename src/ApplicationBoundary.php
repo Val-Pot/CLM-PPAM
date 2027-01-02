@@ -946,7 +946,6 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
         foreach ($results as $participantId => $matching) {
             $candidateRunIds[$participantId] = $matching->runId;
         }
-        error_log('PPAM ranking diagnostic: before-lifecycle-transaction');
         return $this->lifecycle->rankAndPersistWithProfileAndThen(
             $profile,
             new RankingEngine(),
@@ -972,7 +971,6 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
             function (RankingRunResult $ranked) use (
                 $runId, $issuer, $subject, $idempotencyKey, $inputHash, $createdAt, $requestId,
             ): array {
-                error_log('PPAM ranking diagnostic: before-response-serialize');
                 $result = $ranked->jsonSerialize();
                 self::assertRankingResponseFits($result, $requestId);
                 $insert = $this->pdo->prepare(

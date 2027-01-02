@@ -1019,20 +1019,55 @@ final class RankingEngine
         usort($unrankable, static fn(RankedCandidate $a, RankedCandidate $b): int => strcmp($a->participantId, $b->participantId));
         $ordered = [...$ranked, ...$unrankable];
         ksort($hashCandidates);
-        $hashPayload = [
-            'rankingProfile' => ['id' => $profile->profileId, 'version' => $profile->version, 'requirementProfileId' => $profile->requirementProfileId, 'requirementProfileVersion' => $profile->requirementProfileVersion, 'minimumCoverageBasisPoints' => $profile->minimumCoverageBasisPoints, 'rules' => array_map(static fn(PropertyScoreRule $rule): array => [
-                'propertyId' => $rule->propertyId,
-                'weight' => $rule->weight,
-                'matchScoreBasisPoints' => $rule->matchScoreBasisPoints,
-                'mismatchScoreBasisPoints' => $rule->mismatchScoreBasisPoints,
-                'missingTreatment' => $rule->missingTreatment->value,
-                'missingScoreBasisPoints' => $rule->missingScoreBasisPoints,
-            ], $rules)],
-            'candidateMatchingResults' => $hashCandidates,
+        $canonicalRules = array_map(static fn(PropertyScoreRule $rule): array => [
+            'matchScoreBasisPoints' => $rule->matchScoreBasisPoints,
+            'missingScoreBasisPoints' => $rule->missingScoreBasisPoints,
+            'missingTreatment' => $rule->missingTreatment->value,
+            'mismatchScoreBasisPoints' => $rule->mismatchScoreBasisPoints,
+            'propertyId' => $rule->propertyId,
+            'weight' => $rule->weight,
+        ], $rules);
+        $canonicalCandidates = [];
+        foreach ($hashCandidates as $participantKey => $candidate) {
+            $canonicalProperties = [];
+            foreach ($candidate['properties'] as $property) {
+                $canonicalProperties[] = [
+                    'claimComparison' => $property['claimComparison'],
+                    'eligibilityImpact' => $property['eligibilityImpact'],
+                    'evidenceState' => $property['evidenceState'],
+                    'outcome' => $property['outcome'],
+                    'propertyId' => $property['propertyId'],
+                    'readinessImpact' => $property['readinessImpact'],
+                    'requirementLevel' => $property['requirementLevel'],
+                ];
+            }
+            $canonicalCandidates[$participantKey] = [
+                'agreementReadiness' => $candidate['agreementReadiness'],
+                'eligibility' => $candidate['eligibility'],
+                'inputSnapshotHash' => $candidate['inputSnapshotHash'],
+                'matchingRuleSetVersion' => $candidate['matchingRuleSetVersion'],
+                'properties' => $canonicalProperties,
+            ];
+        }
+        $canonicalHashPayload = [
+            'candidateMatchingResults' => $canonicalCandidates,
+            'rankingProfile' => [
+                'id' => $profile->profileId,
+                'minimumCoverageBasisPoints' => $profile->minimumCoverageBasisPoints,
+                'requirementProfileId' => $profile->requirementProfileId,
+                'requirementProfileVersion' => $profile->requirementProfileVersion,
+                'rules' => $canonicalRules,
+                'version' => $profile->version,
+            ],
         ];
-        error_log('PPAM ranking diagnostic: before-input-hash');
-        $inputHash = CanonicalJson::hash($hashPayload);
-        error_log('PPAM ranking diagnostic: after-input-hash');
+        // All associative keys are explicitly emitted in lexical order and all
+        // collections are sorted above. Direct encoding avoids recursive
+        // CanonicalJson normalization crashing PHP 8.2 on 100x100 HTTP ranking.
+        $canonicalJson = json_encode(
+            $canonicalHashPayload,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        );
+        $inputHash = hash('sha256', $canonicalJson);
         $result = new RankingRunResult($runId, $createdAt, $matchingEvaluationInstant === null ? '' : (new \DateTimeImmutable($candidateResults[array_key_first($candidateResults)]->evaluationInstant))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.u\Z'), $profile->profileId, $profile->version, $profile->requirementProfileId, $profile->requirementProfileVersion, $inputHash, $ordered);
         return $result;
     }
