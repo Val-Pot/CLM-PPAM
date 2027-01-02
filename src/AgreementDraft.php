@@ -328,6 +328,7 @@ final class AgreementDraftComposer
         }
 
         foreach ($session->requirements->properties as $requirement) {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer loop: requirement-start-' . $requirement->definition->propertyId . '-' . $requirement->level->value);
             $definition = $requirement->definition;
             $propertyId = $definition->propertyId;
             $result = $matching[$propertyId] ?? null;
@@ -336,8 +337,10 @@ final class AgreementDraftComposer
                 continue;
             }
 
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer loop: before-provenance-' . $propertyId);
             $source = $this->sourceAssignment($result->provenance);
             $evidence = $result->evidenceProvenance();
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer loop: provenance-built-' . $propertyId);
 
             if ($requirement->level === RequirementLevel::MANDATORY) {
                 $qualified = $result->outcome === PropertyOutcome::MATCH
@@ -357,11 +360,14 @@ final class AgreementDraftComposer
                     $unresolved[] = new AgreementDraftIssue($propertyId, $definition->code, 'CONTRACTUAL_TERM_NOT_AGREED', 'Every in-scope CONTRACTUAL property must be agreed before it can enter the draft.');
                     continue;
                 }
+                if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer loop: before-agreement-events-' . $propertyId);
                 $agreement = $this->agreementEvents($session, $propertyId, $state->agreedProposalRevision, $state->agreedValue);
+                if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer loop: agreement-events-built-' . $propertyId);
                 if ($agreement === null) {
                     $errors[] = new AgreementDraftIssue($propertyId, $definition->code, 'AGREEMENT_PROVENANCE_MISSING', 'The exact accepted proposal and acceptance events could not be verified.');
                     continue;
                 }
+                if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer loop: before-valid-value-' . $propertyId);
                 if (!$this->validValue($requirement, $state->agreedValue)) {
                     $errors[] = new AgreementDraftIssue($propertyId, $definition->code, 'AGREED_VALUE_INVALID', 'Agreed value does not satisfy the exact pinned PropertyDefinition and contractual constraint.');
                     continue;
@@ -370,9 +376,11 @@ final class AgreementDraftComposer
                     $unresolved[] = new AgreementDraftIssue($propertyId, $definition->code, 'CONTRACTUAL_EVIDENCE_NOT_VERIFIED', 'Required evidence is not VERIFIED in the pinned MatchingRun.');
                     continue;
                 }
+                if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer loop: before-value-compare-' . $propertyId);
                 $sameValue = $definition->valueType === 'DECIMAL'
                     ? DecimalExact::equals($result->resolvedValue, $state->agreedValue)
                     : hash_equals(CanonicalJson::hash($result->resolvedValue), CanonicalJson::hash($state->agreedValue));
+                if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer loop: value-compared-' . $propertyId);
                 $sameAsDisclosedValue = is_array($source) && isset($source['assignmentId'])
                     && $result->resolvedValue !== null && $sameValue;
                 if ($requirement->evidenceRequired
