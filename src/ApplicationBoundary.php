@@ -868,6 +868,10 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
         );
         $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
         $existing = $lookup->fetch(PDO::FETCH_ASSOC);
+        // Release the read cursor before entering the write transaction. Reusing
+        // this PDOStatement inside the transaction with an active SQLite cursor
+        // can crash the PHP SQLite driver under the large replay scenario.
+        $lookup->closeCursor();
         if (is_array($existing)) {
             if (!hash_equals((string) $existing['input_hash'], $inputHash)) {
                 throw new DomainException('IDEMPOTENCY_CONFLICT');
@@ -958,6 +962,7 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
             function () use ($lookup, $issuer, $subject, $idempotencyKey, $inputHash, $requestId): ?array {
                 $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
                 $existing = $lookup->fetch(PDO::FETCH_ASSOC);
+                $lookup->closeCursor();
                 if (!is_array($existing)) return null;
                 if (!hash_equals((string) $existing['input_hash'], $inputHash)) {
                     throw new DomainException('IDEMPOTENCY_CONFLICT');
