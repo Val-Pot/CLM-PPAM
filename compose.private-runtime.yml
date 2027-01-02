@@ -17,12 +17,14 @@ services:
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m
+      - /var/run:rw,noexec,nosuid,size=4m
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
 
   ppam:
     image: nginx:1.27-alpine
+    user: "101:101"
     restart: unless-stopped
     depends_on:
       ppam-php:
