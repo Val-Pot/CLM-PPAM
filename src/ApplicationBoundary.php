@@ -1428,18 +1428,25 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
         self::assertKeys($payload, ['sessionId','draftId','draftVersion']);
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
         $sessionId = self::requiredString($payload, 'sessionId');
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose application: before-session-load');
         $session = $this->lifecycle->loadNegotiationSession($sessionId);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose application: session-loaded');
         $this->sessionMembership($issuer, $subject, $session);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose application: membership-checked');
         // Snapshot selection, composition, draft persistence and the receipt
         // share one BEGIN IMMEDIATE unit; inclusion cannot race with compose.
         return $this->lifecycle->transactional(function () use ($issuer, $subject, $payload, $idempotencyKey, $sessionId, $session): array {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose application: transaction-open');
             if ($replay = $this->idempotentReplay($issuer, $subject, 'drafts.compose', $idempotencyKey, $payload)) return $replay;
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose application: replay-checked');
             $draftId = self::requiredString($payload, 'draftId');
             $version = self::requiredInt($payload, 'draftVersion');
             if ($version < 1) throw new DomainException('INVALID_REQUEST');
             $snapshot = $this->lifecycle->loadDraftInclusionSnapshot($sessionId, $version);
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose application: snapshot-loaded');
             $draft = (new AgreementDraftComposer())->compose($draftId, $version, $session, $snapshot,
                 new CompositionRuleSet(getenv('PPAM_COMPOSITION_RULESET') ?: 'PPAM-COMPOSITION-1', 1));
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose application: draft-composed');
             return $this->lifecycle->saveDraftAndThen($draft,
                 fn(): array => $this->rememberIdempotentResponse($issuer, $subject, 'drafts.compose', $idempotencyKey, $payload, $draft->jsonSerialize()));
         });
