@@ -267,6 +267,28 @@ try {
 } catch (PDOException $error) {
     appAssert(str_contains($error->getMessage(), 'immutable'), 'Idempotency receipt deletion must be rejected by SQLite.');
 }
+// Receipt insertion failure must roll back the MatchingRun written earlier
+// in the same transaction, not leave an orphaned side effect.
+$failedReceiptKey = 'matching-receipt-failure';
+$failedReceiptRunId = 'matching-' . substr(hash('sha256', $projectIdentity['issuer'] . "\\0" . $projectIdentity['subject'] . "\\0" . $failedReceiptKey), 0, 32);
+$beforeFailedReceipt = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn();
+$pdo->exec("CREATE TRIGGER ppam_test_fail_matching_receipt BEFORE INSERT ON ppam_application_idempotency WHEN NEW.operation='matching.run' AND NEW.idempotency_key='matching-receipt-failure' BEGIN SELECT RAISE(ABORT, 'test receipt failure'); END");
+try {
+    $app->createMatchingRun($projectIdentity['issuer'], $projectIdentity['subject'], [
+        'roleAssignmentId' => $role->roleAssignmentId,
+        'requirementProfileId' => $requirements->profileId,
+        'requirementProfileVersion' => 1,
+        'evaluationInstant' => $evaluationInstant,
+    ], $failedReceiptKey);
+    throw new RuntimeException('MatchingRun unexpectedly committed without its idempotency receipt.');
+} catch (PDOException $error) {
+    appAssert(str_contains($error->getMessage(), 'test receipt failure'), 'Injected receipt failure must reach the transaction boundary.');
+}
+$pdo->exec('DROP TRIGGER ppam_test_fail_matching_receipt');
+appAssert((int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn() === $beforeFailedReceipt
+    && (int) $pdo->query("SELECT COUNT(*) FROM ppam_matching_runs WHERE run_id='" . $failedReceiptRunId . "'")->fetchColumn() === 0,
+    'MatchingRun persistence must roll back when its idempotency receipt cannot be committed.');
+
 // A privileged out-of-band corruption must still be detected on replay.
 $pdo->exec('DROP TRIGGER ppam_application_idempotency_no_update');
 $pdo->prepare("UPDATE ppam_application_idempotency SET response_json='{}' WHERE issuer=? AND subject=? AND operation='matching.run' AND idempotency_key=?")
@@ -281,6 +303,11 @@ appThrows(fn() => $app->createMatchingRun(
     ],
     'matching-command-1',
 ), 'IDEMPOTENCY_RESPONSE_INTEGRITY_FAILURE');
+$pdo->exec(<<<'SQL'
+CREATE TRIGGER ppam_application_idempotency_no_update
+BEFORE UPDATE ON ppam_application_idempotency
+BEGIN SELECT RAISE(ABORT, 'PPAM idempotency receipts are immutable'); END
+SQL);
 $matchingRowsBeforeInvalidDates = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn();
 $batchRowsBeforeInvalidDates = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_batches')->fetchColumn();
 foreach (['2025-02-29T00:00:00Z', '2025-13-01T00:00:00Z', 'now'] as $index => $invalidInstant) {
