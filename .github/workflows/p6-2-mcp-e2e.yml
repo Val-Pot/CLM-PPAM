@@ -23,12 +23,12 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Val-Pot/CLM
-          ref: 70ff57f8787fa8365cb0082a0b1216ad54a79461
+          ref: 430a3a89c7194e8bdb8fc6834387d60c3890a9b5
           path: clm
           fetch-depth: 0
 
       - name: Verify pinned shared CLM adapter revision
-        run: git -C clm merge-base --is-ancestor 70ff57f8787fa8365cb0082a0b1216ad54a79461 HEAD
+        run: git -C clm merge-base --is-ancestor 430a3a89c7194e8bdb8fc6834387d60c3890a9b5 HEAD
 
       - name: Set up PHP 8.2
         uses: shivammathur/setup-php@v2
