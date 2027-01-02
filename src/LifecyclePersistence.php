@@ -269,7 +269,6 @@ final class SqliteLifecycleRepository
         if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM persistence stage: ' . $stage);
     }
 
-{
     private int $transactionSequence = 0;
     private int $transactionDepth = 0;
 
