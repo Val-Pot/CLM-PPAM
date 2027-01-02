@@ -927,7 +927,6 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
             $results[$participantId] = $matching;
         }
         if (count($results) !== count($runIds)) throw new DomainException('INVALID_REQUEST');
-        $diagnostic('matching-runs-loaded-' . count($results));
 
         $runId = 'ranking-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
         $createdAt = $results[array_key_first($results)]->createdAt;
