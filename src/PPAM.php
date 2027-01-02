@@ -502,6 +502,46 @@ final class CanonicalJson
         ));
     }
 
+    /**
+     * Canonically encode an already-materialized scalar/array DTO.
+     * This avoids object reflection and uses an explicit recursive closure for
+     * large persistence payloads while preserving canonical array rules.
+     *
+     * @throws \\JsonException
+     */
+    public static function encodeArray(array $value): string
+    {
+        $normalize = static function (mixed $item, ?string $key = null) use (&$normalize): mixed {
+            if (is_array($item)) {
+                if (array_is_list($item)) {
+                    if (in_array($key, ['value', 'values'], true)
+                        && array_reduce($item, static fn(bool $ok, mixed $entry): bool => $ok && is_string($entry), true)) {
+                        sort($item, SORT_STRING);
+                    }
+                    return array_map(static fn(mixed $entry): mixed => $normalize($entry), $item);
+                }
+                $result = [];
+                foreach ($item as $childKey => $child) $result[$childKey] = $normalize($child, (string) $childKey);
+                ksort($result);
+                return $result;
+            }
+            if (is_object($item) || is_resource($item)) {
+                throw new DomainException('Canonical array encoding accepts scalar and array values only.');
+            }
+            if (is_float($item) && is_finite($item) && floor($item) === $item) {
+                if (abs($item) > 9007199254740991) {
+                    throw new DomainException('Float integer exceeds the exact JSON integer range.');
+                }
+                return (int) $item;
+            }
+            return $item;
+        };
+        return json_encode(
+            $normalize($value),
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        );
+    }
+
     /** @throws \JsonException */
     public static function encode(mixed $value): string
     {
