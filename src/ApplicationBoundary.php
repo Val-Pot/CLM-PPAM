@@ -147,6 +147,62 @@ SQL);
         } catch (Throwable $e) { if($this->pdo->inTransaction())$this->pdo->rollBack(); throw $e; }
     }
 
+
+    /**
+     * Atomically create the external identity binding and its initial project
+     * membership. A failed membership insert must not leave an authenticated
+     * but unprovisioned actor behind.
+     */
+    public function bindProjectMembershipByOperator(
+        string $issuer, string $subject, string $actorId, string $projectId,
+        string $principalId, string $membershipRole, string $recordedAt,
+        string $operatorId, string $reason,
+    ): void {
+        foreach ([$issuer, $subject, $actorId, $projectId, $principalId, $operatorId, $reason] as $value) {
+            if (trim($value) === '') throw new DomainException('Invalid PPAM identity provisioning.');
+        }
+        if (!in_array($membershipRole, ['PROJECT_PRINCIPAL', 'PARTICIPANT'], true)) {
+            throw new DomainException('Invalid PPAM project membership role.');
+        }
+        if ($actorId !== $principalId) {
+            throw new DomainException('Direct-principal provisioning only; delegated authority requires a separate grant.');
+        }
+        new DateTimeImmutable($recordedAt);
+        $this->pdo->beginTransaction();
+        try {
+            $q = $this->pdo->prepare('SELECT actor_id,status FROM ppam_identity_binding_current WHERE issuer=? AND subject=?');
+            $q->execute([$issuer, $subject]);
+            $binding = $q->fetch(PDO::FETCH_ASSOC);
+            if (is_array($binding)) {
+                if ($binding['status'] !== 'ACTIVE' || !hash_equals((string)$binding['actor_id'], $actorId)) {
+                    throw new DomainException('IDENTITY_BINDING_REQUIRES_EXPLICIT_REBIND');
+                }
+                $m = $this->pdo->prepare("SELECT 1 FROM ppam_project_memberships WHERE project_id=? AND actor_id=? AND principal_id=? AND membership_role=? AND status='ACTIVE'");
+                $m->execute([$projectId, $actorId, $principalId, $membershipRole]);
+                if ($m->fetchColumn()) {
+                    $this->pdo->commit();
+                    return;
+                }
+                throw new DomainException('IDENTITY_BINDING_ALREADY_EXISTS_WITHOUT_REQUESTED_MEMBERSHIP');
+            }
+            $existingMembership = $this->pdo->prepare('SELECT status,membership_role FROM ppam_project_memberships WHERE project_id=? AND actor_id=? AND principal_id=?');
+            $existingMembership->execute([$projectId, $actorId, $principalId]);
+            if ($existingMembership->fetch(PDO::FETCH_ASSOC)) {
+                throw new DomainException('PPAM_PROJECT_MEMBERSHIP_ALREADY_EXISTS');
+            }
+            $bindingId = 'binding-' . bin2hex(random_bytes(12));
+            $this->pdo->prepare("INSERT INTO ppam_identity_binding_current VALUES(?,?,?,?, 'ACTIVE',?)")
+                ->execute([$issuer, $subject, $actorId, $bindingId, $recordedAt]);
+            $this->event($bindingId, $issuer, $subject, $actorId, 'BOUND', $operatorId, $reason, $recordedAt);
+            $this->pdo->prepare("INSERT INTO ppam_project_memberships(project_id,actor_id,principal_id,membership_role,status,created_at) VALUES(?,?,?,?, 'ACTIVE',?)")
+                ->execute([$projectId, $actorId, $principalId, $membershipRole, $recordedAt]);
+            $this->pdo->commit();
+        } catch (Throwable $e) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $e;
+        }
+    }
+
     public function revokeBinding(string $issuer,string $subject,string $recordedAt,string $operatorId,string $reason): void
     {
         if(trim($issuer)===''||trim($subject)===''||trim($operatorId)===''||trim($reason)==='') throw new DomainException('Invalid identity revocation.');

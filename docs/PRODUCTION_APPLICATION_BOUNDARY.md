@@ -67,7 +67,7 @@ Provisioning is an operator/deployment task. Identity bindings are resolved from
 an append-only event history and a current-state projection. The operator CLI
 supports initial binding, revocation and explicitly confirmed rebinding:
 
-- \`php bin/provision-identity.php bind ...\` creates an initial binding and project membership.
+- \`php bin/provision-identity.php bind <issuer> <subject> <actor-id> <project-id> <principal-id> <PROJECT_PRINCIPAL|PARTICIPANT> <operator-id> <reason>\` creates an initial binding and project membership atomically. The operator identifier and reason are mandatory and recorded in the immutable BOUND event.
 - \`php bin/provision-identity.php revoke <issuer> <subject> <operator-id> <reason>\` revokes the active binding.
 - \`php bin/provision-identity.php rebind <issuer> <subject> <new-actor-id> <operator-id> <reason> --confirm\` creates a new binding identity after revocation.
 
