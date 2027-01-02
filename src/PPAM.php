@@ -1092,14 +1092,32 @@ final class MatchingEngine
         $inputHash = CanonicalJson::hash($hashPayload);
         if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM engine stage: canonical-hash-complete');
         if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM engine stage: requirement-hash-start');
-        $requirementProfileHash = CanonicalJson::hash([
+        $requirementProfilePayload = [
             'profileId' => $input->requirements->profileId,
             'version' => $input->requirements->version,
             'projectId' => $input->requirements->projectId,
             'roleTemplateId' => $input->requirements->roleTemplateId,
             'roleTemplateVersion' => $input->requirements->roleTemplateVersion,
-            'properties' => $sortedRequirements,
-        ]);
+            'properties' => array_map(static fn(RequirementProperty $property): array => [
+                'definition' => [
+                    'propertyId' => $property->definition->propertyId,
+                    'version' => $property->definition->version,
+                    'code' => $property->definition->code,
+                    'valueType' => $property->definition->valueType,
+                    'cardinality' => $property->definition->cardinality,
+                    'allowedValues' => $property->definition->allowedValues,
+                ],
+                'level' => $property->level->value,
+                'comparator' => $property->comparator->value,
+                'constraint' => $property->constraint,
+                'evidenceRequired' => $property->evidenceRequired,
+                'negotiable' => $property->negotiable,
+                'missingEligibility' => $property->missingEligibility->value,
+                'unverifiedEligibility' => $property->unverifiedEligibility->value,
+                'rejectedEligibility' => $property->rejectedEligibility->value,
+            ], $sortedRequirements),
+        ];
+        $requirementProfileHash = CanonicalJson::hash($requirementProfilePayload);
         if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM engine stage: requirement-hash-complete');
         $result = new MatchingResult($input->runId, $input->createdAt, $input->evaluationInstant, $inputHash, $input->matchingRuleSetVersion, $eligibility, $readiness, $results, $auditTrace, [
             'requirementProfile' => ['id' => $input->requirements->profileId, 'version' => $input->requirements->version],
