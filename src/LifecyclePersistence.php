@@ -595,6 +595,10 @@ SQL);
 
     private function saveRankingProfileInTransaction(RankingProfile $profile): void
     {
+        $diagnostic = static function (string $stage): void {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM ranking profile save: ' . $stage);
+        };
+        $diagnostic('payload-start');
         $payload = [
             'profileId' => $profile->profileId,
             'version' => $profile->version,
@@ -610,18 +614,27 @@ SQL);
             ], $profile->rules),
             'minimumCoverageBasisPoints' => $profile->minimumCoverageBasisPoints,
         ];
+        $diagnostic('payload-built-' . count($payload['rules']));
         $json = CanonicalJson::encode($payload);
+        $diagnostic('json-encoded-' . strlen($json));
         $hash = hash('sha256', $json);
-        
-            $q = $this->pdo->prepare('SELECT content_hash FROM ppam_ranking_profiles WHERE profile_id=? AND version=?');
-            $q->execute([$profile->profileId, $profile->version]);
-            $existing = $q->fetchColumn();
-            if (is_string($existing)) {
-                if (!hash_equals($existing, $hash)) throw new DomainException('RankingProfile revision is immutable.');
-                return;
-            }
-            $this->pdo->prepare('INSERT INTO ppam_ranking_profiles(profile_id,version,payload_json,content_hash) VALUES(?,?,?,?)')
-                ->execute([$profile->profileId, $profile->version, $json, $hash]);
+        $diagnostic('hash-computed');
+        $q = $this->pdo->prepare('SELECT content_hash FROM ppam_ranking_profiles WHERE profile_id=? AND version=?');
+        $diagnostic('select-prepared');
+        $q->execute([$profile->profileId, $profile->version]);
+        $diagnostic('select-executed');
+        $existing = $q->fetchColumn();
+        $q->closeCursor();
+        $diagnostic('select-fetched');
+        if (is_string($existing)) {
+            if (!hash_equals($existing, $hash)) throw new DomainException('RankingProfile revision is immutable.');
+            $diagnostic('existing-identical');
+            return;
+        }
+        $insert = $this->pdo->prepare('INSERT INTO ppam_ranking_profiles(profile_id,version,payload_json,content_hash) VALUES(?,?,?,?)');
+        $diagnostic('insert-prepared');
+        $insert->execute([$profile->profileId, $profile->version, $json, $hash]);
+        $diagnostic('insert-executed');
     }
 
     public function loadRankingProfile(string $profileId, int $version): RankingProfile
