@@ -541,21 +541,6 @@ SQL);
 
     public function createMatchingRun(string $issuer, string $subject, array $payload, string $idempotencyKey, ?string $batchCreatedAt = null): array
     {
-        // MatchingRun creation, its immutable snapshot and the application
-        // idempotency receipt share one write transaction. Concurrent retries
-        // serialize before any expensive matching work is repeated.
-        return $this->lifecycle->transactional(fn(): array =>
-            $this->createMatchingRunWithinTransaction($issuer, $subject, $payload, $idempotencyKey, $batchCreatedAt)
-        );
-    }
-
-    private function createMatchingRunWithinTransaction(
-        string $issuer,
-        string $subject,
-        array $payload,
-        string $idempotencyKey,
-        ?string $batchCreatedAt,
-    ): array {
         self::assertKeys($payload, ['roleAssignmentId', 'requirementProfileId', 'requirementProfileVersion', 'evaluationInstant']);
         $roleId = self::requiredString($payload, 'roleAssignmentId');
         $requirementId = self::requiredString($payload, 'requirementProfileId');
@@ -572,25 +557,6 @@ SQL);
         $profiles = $this->profileSnapshotsFor($role);
         $createdAt = $batchCreatedAt ?? $this->now();
         $runId = 'matching-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
-
-        try {
-            $existing = $this->lifecycle->loadMatchingRun($runId);
-            if ($existing->evaluationInstant !== (new DateTimeImmutable($evaluationInstant))->format('Y-m-d\\TH:i:s.uP')
-                && (new DateTimeImmutable($existing->evaluationInstant))->format('U.u') !== (new DateTimeImmutable($evaluationInstant))->format('U.u')) {
-                throw new DomainException('IDEMPOTENCY_CONFLICT');
-            }
-            if (($existing->inputRefs['roleAssignmentId'] ?? null) !== $roleId
-                || ($existing->inputRefs['requirementProfile']['id'] ?? null) !== $requirementId
-                || ($existing->inputRefs['requirementProfile']['version'] ?? null) !== $requirementVersion) {
-                throw new DomainException('IDEMPOTENCY_CONFLICT');
-            }
-            return $this->rememberIdempotentResponse(
-                $issuer, $subject, 'matching.run', $idempotencyKey, $payload, $this->matchingSummary($existing),
-            );
-        } catch (DomainException $e) {
-            if ($e->getMessage() !== 'MatchingRun not found.') throw $e;
-        }
-
         $propertyIds = array_map(
             static fn(RequirementProperty $property): string => $property->definition->propertyId,
             $requirements->properties,
@@ -602,10 +568,40 @@ SQL);
             $runId, $createdAt, $evaluationInstant, $requirements, $role,
             $resolved['projection'], $resolved['disclosureSnapshot'], [],
         ));
-        $this->lifecycle->saveMatchingRun($matching);
-        return $this->rememberIdempotentResponse(
-            $issuer, $subject, 'matching.run', $idempotencyKey, $payload, $this->matchingSummary($matching),
-        );
+
+        // Keep expensive, read-only resolution outside the SQLite write lock.
+        // The final receipt check, immutable MatchingRun insert and response
+        // receipt remain one transaction. A concurrent retry is resolved by
+        // the second receipt check after acquiring the write transaction.
+        return $this->lifecycle->transactional(function () use (
+            $issuer, $subject, $payload, $idempotencyKey, $roleId,
+            $requirementId, $requirementVersion, $evaluationInstant, $runId, $matching,
+        ): array {
+            if ($replay = $this->idempotentReplay($issuer, $subject, 'matching.run', $idempotencyKey, $payload)) {
+                return $replay;
+            }
+
+            try {
+                $existing = $this->lifecycle->loadMatchingRun($runId);
+                if ((new DateTimeImmutable($existing->evaluationInstant))->format('U.u')
+                    !== (new DateTimeImmutable($evaluationInstant))->format('U.u')
+                    || ($existing->inputRefs['roleAssignmentId'] ?? null) !== $roleId
+                    || ($existing->inputRefs['requirementProfile']['id'] ?? null) !== $requirementId
+                    || ($existing->inputRefs['requirementProfile']['version'] ?? null) !== $requirementVersion) {
+                    throw new DomainException('IDEMPOTENCY_CONFLICT');
+                }
+                return $this->rememberIdempotentResponse(
+                    $issuer, $subject, 'matching.run', $idempotencyKey, $payload, $this->matchingSummary($existing),
+                );
+            } catch (DomainException $error) {
+                if ($error->getMessage() !== 'MatchingRun not found.') throw $error;
+            }
+
+            $this->lifecycle->saveMatchingRun($matching);
+            return $this->rememberIdempotentResponse(
+                $issuer, $subject, 'matching.run', $idempotencyKey, $payload, $this->matchingSummary($matching),
+            );
+        });
     }
 
     public function createMatchingBatch(string $issuer, string $subject, array $payload, string $idempotencyKey): array
