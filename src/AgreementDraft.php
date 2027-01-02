@@ -262,18 +262,24 @@ final class AgreementDraftComposer
         DraftInclusionSnapshot $inclusionSnapshot,
         CompositionRuleSet $rules,
     ): AgreementDraftResult {
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer stage: entered');
         if ($draftId === '' || $draftVersion < 1) throw new DomainException('Draft ID and positive version are required.');
         if ($inclusionSnapshot->sessionId !== $session->sessionId || $inclusionSnapshot->draftVersion !== $draftVersion) throw new DomainException('Draft inclusion snapshot belongs to another negotiation session or draft version.');
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer stage: snapshot-identity-checked');
 
         $requirements = [];
         foreach ($session->requirements->properties as $requirement) $requirements[$requirement->definition->propertyId] = $requirement;
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer stage: requirements-indexed-' . count($requirements));
         $matching = [];
         foreach ($session->matchingResult->properties as $result) {
             if (!$result instanceof PropertyMatchResult || isset($matching[$result->propertyId])) throw new DomainException('Matching result contains invalid or duplicate property results.');
             $matching[$result->propertyId] = $result;
         }
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer stage: matching-indexed-' . count($matching));
 
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer stage: before-session-replay');
         $replay = $session->replay();
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer stage: session-replayed');
         $terms = [];
         $supplemental = [];
         $qualifications = [];
