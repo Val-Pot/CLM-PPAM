@@ -388,6 +388,23 @@ final class NegotiationProjector
 
 final class NegotiationEngine
 {
+    /**
+     * Negotiated term values are validated scalars or SET lists. Hash their
+     * canonical JSON directly; reflecting over arbitrary runtime values is
+     * unnecessary at this domain boundary.
+     */
+    private static function termValueHash(mixed $value): string
+    {
+        if (!(is_string($value) || is_int($value) || is_float($value) || is_bool($value))
+            && !(is_array($value) && array_is_list($value))) {
+            throw new DomainException('Negotiated term value is not a scalar or list.');
+        }
+        return hash('sha256', json_encode(
+            $value,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        ));
+    }
+
     public function __construct(
         private readonly NegotiationClock $clock,
         private readonly NegotiationDisclosureGuard $disclosureGuard,
@@ -644,7 +661,7 @@ final class NegotiationEngine
             $diagnostic('term-validated');
             $proposal = $state->lastProposalRevision + 1;
             $eventValue = $value;
-            $valueHash = CanonicalJson::hash($value);
+            $valueHash = self::termValueHash($value);
             $diagnostic('value-hash-done');
             $stateAfter = NegotiationPropertyStatus::PROPOSED->value;
         } elseif ($action === NegotiationAction::COUNTERPROPOSE) {
@@ -652,7 +669,7 @@ final class NegotiationEngine
             $this->validateTerm($property, $value);
             $proposal = $state->lastProposalRevision + 1;
             $eventValue = $value;
-            $valueHash = CanonicalJson::hash($value);
+            $valueHash = self::termValueHash($value);
             $target = $state->activeProposalSequence;
             $stateAfter = NegotiationPropertyStatus::COUNTERPROPOSED->value;
         } elseif ($action === NegotiationAction::ACCEPT) {
@@ -684,7 +701,7 @@ final class NegotiationEngine
             $this->validateTerm($property, $value);
             $proposal = $state->lastProposalRevision + 1;
             $eventValue = $value;
-            $valueHash = CanonicalJson::hash($value);
+            $valueHash = self::termValueHash($value);
             $stateAfter = NegotiationPropertyStatus::PROPOSED->value;
         } else {
             throw new DomainException('Unsupported property negotiation action.');
