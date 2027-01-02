@@ -1184,8 +1184,11 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
         // well as the caller's opaque key; the same key may be used by both sides.
         $engineIdempotencyKey = hash('sha256', $issuer . "\0" . $subject . "\0" . $route . "\0" . $idempotencyKey);
         $sessionId = self::requiredString($payload, 'sessionId');
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation boundary: load-session-start-' . $route);
         $session = $this->lifecycle->loadNegotiationSession($sessionId);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation boundary: load-session-done-' . $route);
         $membership = $this->sessionMembership($issuer, $subject, $session);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation boundary: membership-done-' . $route);
         if ($replay = $this->idempotentReplay($issuer, $subject, $operation, $idempotencyKey, $payload)) return $replay;
         $actorId = $membership->actorId;
         $principalId = $membership->principalId;
