@@ -488,6 +488,12 @@ final class CanonicalJson
             if (is_object($item) || is_resource($item)) {
                 throw new DomainException('Canonical array hash accepts scalar and array values only.');
             }
+            if (is_float($item) && is_finite($item) && floor($item) === $item) {
+                if (abs($item) > 9007199254740991) {
+                    throw new DomainException('Float integer exceeds the exact JSON integer range.');
+                }
+                return (int) $item;
+            }
             return $item;
         };
         return hash('sha256', json_encode(
