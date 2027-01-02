@@ -264,6 +264,12 @@ final class LifecycleJsonCodec
  */
 final class SqliteLifecycleRepository
 {
+    private static function persistenceDiagnostic(string $stage): void
+    {
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM persistence stage: ' . $stage);
+    }
+
+{
     private int $transactionSequence = 0;
     private int $transactionDepth = 0;
 
@@ -426,12 +432,16 @@ SQL);
     private function transaction(callable $operation): mixed
     {
         $nested = $this->transactionDepth > 0 || $this->pdo->inTransaction();
+        self::persistenceDiagnostic('transaction-begin-' . ($nested ? 'nested' : 'outer'));
         $savepoint = 'ppam_lifecycle_' . (++$this->transactionSequence);
         $this->pdo->exec($nested ? 'SAVEPOINT ' . $savepoint : 'BEGIN IMMEDIATE');
+        self::persistenceDiagnostic('transaction-opened');
         $this->transactionDepth++;
         try {
             $result = $operation();
+            self::persistenceDiagnostic('transaction-operation-complete');
             $this->pdo->exec($nested ? 'RELEASE SAVEPOINT ' . $savepoint : 'COMMIT');
+            self::persistenceDiagnostic('transaction-committed');
             return $result;
         } catch (Throwable $error) {
             try {
@@ -457,6 +467,7 @@ SQL);
             $q = $this->pdo->prepare('SELECT content_hash FROM ppam_profile_snapshots WHERE profile_id=? AND version=?');
             $q->execute([$snapshot->profileId, $snapshot->version]);
             $existing = $q->fetchColumn();
+            self::persistenceDiagnostic('matching-select-complete');
             if (is_string($existing)) {
                 if (!hash_equals($existing, $hash)) throw new DomainException('Profile snapshot revision is immutable.');
                 return;
@@ -530,8 +541,12 @@ SQL);
     public function saveMatchingRun(MatchingResult $result): void
     {
         $json = LifecycleJsonCodec::encode($result);
+        self::persistenceDiagnostic('matching-json-encoded');
         $hash = hash('sha256', $json);
+        self::persistenceDiagnostic('matching-save-transaction-call');
         $this->transaction(function () use ($result, $json, $hash): void {
+            self::persistenceDiagnostic('matching-save-transaction-enter');
+            self::persistenceDiagnostic('matching-select-prepare');
             $q = $this->pdo->prepare('SELECT content_hash FROM ppam_matching_runs WHERE run_id=?');
             $q->execute([$result->runId]);
             $existing = $q->fetchColumn();
@@ -539,8 +554,10 @@ SQL);
                 if (!hash_equals($existing, $hash)) throw new DomainException('MatchingRun ID already exists with different immutable content.');
                 return;
             }
+            self::persistenceDiagnostic('matching-insert-start');
             $this->pdo->prepare('INSERT INTO ppam_matching_runs(run_id,created_at,payload_json,content_hash) VALUES(?,?,?,?)')
                 ->execute([$result->runId, $result->createdAt, $json, $hash]);
+            self::persistenceDiagnostic('matching-insert-complete');
         });
     }
 
