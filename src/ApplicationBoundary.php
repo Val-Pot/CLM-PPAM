@@ -951,7 +951,7 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
             $runId,
             $createdAt,
             $candidateRunIds,
-            function () use ($lookup, $issuer, $subject, $idempotencyKey, $inputHash, $requestId): ?array {
+            function () use ($lookup, $issuer, $subject, $idempotencyKey, $inputHash, $requestId, $diagnostic): ?array {
                 $lookup->execute(['issuer' => $issuer, 'subject' => $subject, 'key' => $idempotencyKey]);
                 $existing = $lookup->fetch(PDO::FETCH_ASSOC);
                 $lookup->closeCursor();
