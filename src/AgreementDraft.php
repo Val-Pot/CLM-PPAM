@@ -609,10 +609,34 @@ final class AgreementDraftComposer
                 if ($target !== null && $target->propertyId === $propertyId && $target->proposalRevision === $revision) $acceptance = $event;
             }
         }
-        if ($proposal === null || $acceptance === null || $proposal->principalId === $acceptance->principalId
-            || !hash_equals((string) $proposal->valueHash, CanonicalJson::hashLegacy($value))
-            || !hash_equals((string) $acceptance->valueHash, CanonicalJson::hashLegacy($value))) return null;
+        if ($proposal === null || $acceptance === null || $proposal->principalId === $acceptance->principalId) return null;
+
+        // Negotiated values are restricted by PropertyDefinition to JSON scalar
+        // values or SET lists. Hash their wire value directly: CanonicalJson's
+        // reflective object normalizer is not needed here and has caused native
+        // PHP 8.2 crashes in the bridge process.
+        $valueHash = self::negotiatedValueHash($value);
+        if (!hash_equals((string) $proposal->valueHash, $valueHash)
+            || !hash_equals((string) $acceptance->valueHash, $valueHash)) return null;
+        if (self::negotiatedValueHash($proposal->value) !== $valueHash
+            || self::negotiatedValueHash($acceptance->value) !== $valueHash) return null;
         return ['proposal' => $proposal, 'acceptance' => $acceptance];
+    }
+
+    private static function negotiatedValueHash(mixed $value): string
+    {
+        if (is_array($value)) {
+            if (!array_is_list($value)) throw new DomainException('Negotiated SET value must be a JSON list.');
+            foreach ($value as $item) {
+                if (!is_string($item)) throw new DomainException('Negotiated SET values must contain strings only.');
+            }
+        } elseif (!is_scalar($value) && $value !== null) {
+            throw new DomainException('Negotiated value must be a JSON scalar or SET list.');
+        }
+        return hash('sha256', json_encode(
+            $value,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        ));
     }
 
     private static function sameStringSet(array $left, array $right): bool
