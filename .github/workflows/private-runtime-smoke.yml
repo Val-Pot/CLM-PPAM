@@ -1,0 +1,47 @@
+name: PPAM Private Runtime Smoke
+
+on:
+  push:
+    branches:
+      - main
+      - fix/ppam-ci-inclusion-lifecycle-e2e
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  private-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout PPAM
+        uses: actions/checkout@v4
+
+      - name: Set up PHP 8.2
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_sqlite, sqlite3
+          coverage: none
+
+      - name: Validate private runtime contract and lifecycle HTTP tests
+        run: |
+          php -l public/index.php
+          php -l tests/private_runtime_contract.php
+          php tests/private_runtime_contract.php
+          php tests/application_boundary.php
+          php tests/lifecycle_persistence.php
+          php tests/http_boundary.php
+
+      - name: Build private PHP-FPM runtime image
+        run: docker build -f Dockerfile.private-runtime -t ppam-private-runtime:ci .
+
+      - name: Validate private Compose topology
+        env:
+          PPAM_SERVICE_TOKEN: ci-service-token-not-for-deployment-000000000000
+          PPAM_IDENTITY_HMAC_SECRET: ci-hmac-secret-not-for-deployment-000000000000
+        run: docker compose -f compose.private-runtime.yml config --quiet
