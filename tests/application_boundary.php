@@ -273,17 +273,12 @@ $failedReceiptKey = 'matching-receipt-failure';
 $failedReceiptRunId = 'matching-' . substr(hash('sha256', $projectIdentity['issuer'] . "\0" . $projectIdentity['subject'] . "\0" . $failedReceiptKey), 0, 32);
 $beforeFailedReceipt = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn();
 $pdo->exec("CREATE TRIGGER ppam_test_fail_matching_receipt BEFORE INSERT ON ppam_application_idempotency WHEN NEW.operation='matching.run' AND NEW.idempotency_key='matching-receipt-failure' BEGIN SELECT RAISE(ABORT, 'test receipt failure'); END");
-try {
-    $app->createMatchingRun($projectIdentity['issuer'], $projectIdentity['subject'], [
-        'roleAssignmentId' => $role->roleAssignmentId,
-        'requirementProfileId' => $requirements->profileId,
-        'requirementProfileVersion' => 1,
-        'evaluationInstant' => $evaluationInstant,
-    ], $failedReceiptKey);
-    throw new RuntimeException('MatchingRun unexpectedly committed without its idempotency receipt.');
-} catch (PDOException $error) {
-    appAssert(str_contains($error->getMessage(), 'test receipt failure'), 'Injected receipt failure must reach the transaction boundary.');
-}
+appThrows(fn() => $app->createMatchingRun($projectIdentity['issuer'], $projectIdentity['subject'], [
+    'roleAssignmentId' => $role->roleAssignmentId,
+    'requirementProfileId' => $requirements->profileId,
+    'requirementProfileVersion' => 1,
+    'evaluationInstant' => $evaluationInstant,
+], $failedReceiptKey), 'PPAM lifecycle persistence conflict.');
 $pdo->exec('DROP TRIGGER ppam_test_fail_matching_receipt');
 appAssert((int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn() === $beforeFailedReceipt
     && (int) $pdo->query("SELECT COUNT(*) FROM ppam_matching_runs WHERE run_id='" . $failedReceiptRunId . "'")->fetchColumn() === 0,
