@@ -1042,9 +1042,7 @@ final class MatchingEngine
 
     public function match(MatchingInput $input): MatchingResult
     {
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM engine stage: evidence-validation-start');
         $this->validateEvidenceSnapshot($input);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM engine stage: evidence-validation-complete');
         $results = [];
         $auditTrace = [];
         $eligibility = Eligibility::ELIGIBLE;
@@ -1053,7 +1051,6 @@ final class MatchingEngine
         usort($requirements, static fn(RequirementProperty $a, RequirementProperty $b): int => $a->definition->code <=> $b->definition->code);
 
         foreach ($requirements as $requirement) {
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM engine stage: property-resolution-start');
             $definition = $requirement->definition;
             $resolution = $this->resolver->resolve($definition->propertyId, $input);
             foreach ($resolution->auditTrace as $entry) $auditTrace[] = $entry + ['propertyId' => $definition->propertyId];
@@ -1070,7 +1067,6 @@ final class MatchingEngine
             }
             $results[] = $result;
             [$eligibility, $readiness] = $this->aggregate($eligibility, $readiness, $requirement, $result);
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM engine stage: property-resolution-complete');
         }
 
         $sortedRequirements = $input->requirements->properties;
@@ -1079,7 +1075,6 @@ final class MatchingEngine
         usort($sortedEvidence, static fn(EvidenceRecord $a, EvidenceRecord $b): int => strcmp($a->evidenceId, $b->evidenceId) ?: ($a->revision <=> $b->revision));
         $sortedGrants = $input->disclosureSnapshot->grants;
         usort($sortedGrants, static fn(DisclosureGrant $a, DisclosureGrant $b): int => strcmp($a->grantId, $b->grantId) ?: ($a->revision <=> $b->revision));
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM engine stage: canonical-hash-start');
         $hashPayload = [
             'requirements' => ['profileId' => $input->requirements->profileId, 'version' => $input->requirements->version, 'projectId' => $input->requirements->projectId, 'roleTemplateId' => $input->requirements->roleTemplateId, 'roleTemplateVersion' => $input->requirements->roleTemplateVersion, 'properties' => $sortedRequirements],
             'roleAssignment' => $input->roleAssignment,
@@ -1090,8 +1085,6 @@ final class MatchingEngine
             'matchingRuleSetVersion' => $input->matchingRuleSetVersion,
         ];
         $inputHash = CanonicalJson::hash($hashPayload);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM engine stage: canonical-hash-complete');
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM engine stage: requirement-hash-start');
         $requirementProfilePayload = [
             'profileId' => $input->requirements->profileId,
             'version' => $input->requirements->version,
@@ -1126,7 +1119,6 @@ final class MatchingEngine
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
         );
         $requirementProfileHash = hash('sha256', $requirementProfileJson);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM engine stage: requirement-hash-complete');
         $result = new MatchingResult($input->runId, $input->createdAt, $input->evaluationInstant, $inputHash, $input->matchingRuleSetVersion, $eligibility, $readiness, $results, $auditTrace, [
             'requirementProfile' => ['id' => $input->requirements->profileId, 'version' => $input->requirements->version],
             'requirementProfileHash' => $requirementProfileHash,
@@ -1136,7 +1128,6 @@ final class MatchingEngine
             'disclosureSnapshotId' => $input->disclosureSnapshot->snapshotId,
             'disclosureGrantRevisions' => $input->projection->grantRefs,
         ]);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM engine stage: result-constructed');
         return $result;
     }
 
