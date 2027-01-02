@@ -41,7 +41,7 @@ function ppam_public_error(Throwable $error, string $requestId): never
         in_array($message, ['SERVICE_UNAUTHENTICATED'], true) => 401,
         in_array($message, ['FORBIDDEN', 'PPAM_IDENTITY_NOT_MAPPED'], true) => 403,
         $message === 'NOT_FOUND' || str_ends_with($message, 'not found.') => 404,
-        str_contains($message, 'STALE_') || $message === 'IDEMPOTENCY_CONFLICT' => 409,
+        str_contains($message, 'STALE_') || in_array($message, ['STATE_CONFLICT', 'IDEMPOTENCY_CONFLICT'], true) => 409,
         $message === 'IDEMPOTENCY_RESPONSE_INTEGRITY_FAILURE' => 500,
         default => $error instanceof DomainException ? 422 : 500,
     };

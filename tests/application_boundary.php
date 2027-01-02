@@ -884,6 +884,16 @@ try {
         'HTTP retry of start must replay the original OPEN/0 response after session progress.');
     appAssert($httpStarted['status'] === 'OPEN' && $httpStarted['rankingRunId'] === $httpRanking['runId'], 'HTTP negotiation must pin the selected RankingRun.');
 
+    try {
+        $httpCall('negotiations/propose', [
+            'sessionId' => $httpSessionId, 'propertyId' => 'p-rate',
+            'value' => 31, 'expectedPropertyRevision' => 9,
+        ], 'http-propose-stale-001', $candidateIdentity);
+        throw new RuntimeException('A stale negotiation property revision must be rejected.');
+    } catch (RuntimeException $error) {
+        appAssert(str_contains($error->getMessage(), 'STATE_CONFLICT'),
+            'A stale expected revision must be exposed through HTTP as STATE_CONFLICT, not DOMAIN_REJECTED.');
+    }
     $httpProposalPayload = ['sessionId' => $httpSessionId, 'propertyId' => 'p-rate', 'value' => 30, 'expectedPropertyRevision' => 0];
     $httpProposalResponse = $httpCall('negotiations/propose', $httpProposalPayload, 'http-propose-rate-001', $candidateIdentity);
     // Restart the actual public HTTP process after a committed command. The
