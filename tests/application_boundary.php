@@ -60,6 +60,32 @@ appAssert((int)$legacyIdentityPdo->query("SELECT COUNT(*) FROM ppam_identity_bin
     'Legacy disabled binding migration must record both original binding and preserved revocation.');
 $identityLifecyclePdo = new PDO('sqlite::memory:');
 $identityLifecycle = new SqliteIdentityRepository($identityLifecyclePdo);
+
+$atomicProvisionPdo = new PDO('sqlite::memory:');
+$atomicProvision = new SqliteIdentityRepository($atomicProvisionPdo);
+$provisionedAt = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d\\TH:i:s.u\\Z');
+$atomicProvision->bindProjectMembershipByOperator(
+    'https://operator.example/', 'subject-atomic', 'actor-atomic', 'project-atomic',
+    'actor-atomic', 'PROJECT_PRINCIPAL', $provisionedAt, 'operator-real-7', 'Approved pilot principal',
+);
+$boundEvent = $atomicProvisionPdo->query("SELECT operator_id,reason FROM ppam_identity_binding_events WHERE issuer='https://operator.example/'")->fetch(PDO::FETCH_ASSOC);
+appAssert(is_array($boundEvent) && $boundEvent['operator_id'] === 'operator-real-7' && $boundEvent['reason'] === 'Approved pilot principal',
+    'Initial provisioning must persist the supplied operator identity and reason in its immutable audit event.');
+appAssert($atomicProvision->resolveMembership('https://operator.example/', 'subject-atomic', 'project-atomic')->actorId === 'actor-atomic',
+    'Atomic provisioning must create both identity binding and project membership.');
+appThrows(fn() => $atomicProvision->bindProjectMembershipByOperator(
+    'https://operator.example/', 'subject-atomic', 'actor-other', 'project-atomic',
+    'actor-other', 'PROJECT_PRINCIPAL', $provisionedAt, 'operator-real-7', 'Attempted reassignment',
+), 'IDENTITY_BINDING_REQUIRES_EXPLICIT_REBIND');
+$atomicProvisionPdo->prepare("INSERT INTO ppam_project_memberships(project_id,actor_id,principal_id,membership_role,status,created_at) VALUES(?,?,?,?, 'ACTIVE',?)")
+    ->execute(['project-rollback', 'actor-rollback', 'actor-rollback', 'PROJECT_PRINCIPAL', $provisionedAt]);
+appThrows(fn() => $atomicProvision->bindProjectMembershipByOperator(
+    'https://operator.example/', 'subject-rollback', 'actor-rollback', 'project-rollback',
+    'actor-rollback', 'PROJECT_PRINCIPAL', $provisionedAt, 'operator-real-7', 'Must roll back on duplicate membership',
+), 'UNIQUE constraint failed');
+appAssert((int)$atomicProvisionPdo->query("SELECT COUNT(*) FROM ppam_identity_binding_current WHERE issuer='https://operator.example/' AND subject='subject-rollback'")->fetchColumn() === 0,
+    'A failed membership insert must roll back the new identity binding and its audit event.');
+
 $identityLifecycle->bindByOperator('https://identity.lifecycle/', 'subject-1', 'actor-old', $recordedAt = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d\\TH:i:s.u\\Z'), 'operator-1', 'Initial verified binding');
 $identityLifecycle->grantMembership('project-lifecycle', 'actor-old', 'actor-old', 'PROJECT_PRINCIPAL', $recordedAt);
 $identityLifecycle->grantProjectAdmin('https://identity.lifecycle/', 'subject-1', 'project-lifecycle', 'operator-1', 'Initial project admin grant', $recordedAt);
