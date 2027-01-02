@@ -593,7 +593,9 @@ final class NegotiationEngine
         $commandHash = self::commandPayloadHash($payload);
         if ($existing = $this->idempotentReplay($session, $idempotencyKey, $commandHash)) return $existing;
         $this->assertOpen($session);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete stage: session-open');
         $replay = $session->replay();
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete stage: session-replayed');
         if ($expectedSessionRevision !== $replay->sessionRevision) {
             throw new DomainException('STALE_SESSION_REVISION: reload the session before retrying.');
         }
@@ -681,14 +683,17 @@ final class NegotiationEngine
 
     private function sessionCommand(NegotiationSession $session, NegotiationAction $action, string $actorId, string $principalId, int $expectedRevision, string $idempotencyKey, ?string $reason): NegotiationSession
     {
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete stage: payload-start');
         $payload = compact('action', 'actorId', 'principalId', 'expectedRevision', 'reason');
         $commandHash = self::commandPayloadHash($payload);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete stage: payload-hashed');
         if ($existing = $this->idempotentReplay($session, $idempotencyKey, $commandHash)) return $existing;
         $this->assertOpen($session);
         $replay = $session->replay();
         if ($expectedRevision !== $replay->sessionRevision) throw new DomainException('STALE_SESSION_REVISION: reload the session before retrying.');
         $now = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'));
         $authority = $this->authorize($session, $actorId, $principalId, $action, null, $now);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete stage: authorized');
         if ($action === NegotiationAction::COMPLETE) {
             if ($session->matchingResult->eligibility !== Eligibility::ELIGIBLE) throw new DomainException('Session cannot complete until all mandatory qualifications are ELIGIBLE.');
             $matchingByProperty = [];
@@ -709,12 +714,15 @@ final class NegotiationEngine
                 }
             }
         }
-        return $this->append($session, $action, null, null, null, null, $actorId, $principalId, $authority, $reason, null, null, null, 0, $idempotencyKey, $commandHash, $replay->sessionStatus->value, match ($action) {
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete stage: before-append');
+        $next = $this->append($session, $action, null, null, null, null, $actorId, $principalId, $authority, $reason, null, null, null, 0, $idempotencyKey, $commandHash, $replay->sessionStatus->value, match ($action) {
             NegotiationAction::COMPLETE => NegotiationSessionStatus::COMPLETE->value,
             NegotiationAction::CANCEL => NegotiationSessionStatus::CANCELLED->value,
             NegotiationAction::CLOSE => NegotiationSessionStatus::CLOSED->value,
             default => throw new DomainException('Unsupported session action.'),
         }, $now);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete stage: append-built');
+        return $next;
     }
 
     private function append(
