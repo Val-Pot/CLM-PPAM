@@ -17,6 +17,7 @@ on:
       - fix/review-domain-bridge-2026-12-28
       - fix/third-review-upgrade-compat-2026-12-29
       - fix/review-7-complete
+      - fix/matching-finalization-transaction
   pull_request:
     branches:
       - main
