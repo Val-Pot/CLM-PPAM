@@ -681,20 +681,27 @@ final class NegotiationEngine
 
     private function sessionCommand(NegotiationSession $session, NegotiationAction $action, string $actorId, string $principalId, int $expectedRevision, string $idempotencyKey, ?string $reason): NegotiationSession
     {
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete boundary: payload-start');
         $payload = compact('action', 'actorId', 'principalId', 'expectedRevision', 'reason');
         $commandHash = self::commandPayloadHash($payload);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete boundary: payload-hashed');
         if ($existing = $this->idempotentReplay($session, $idempotencyKey, $commandHash)) return $existing;
         $this->assertOpen($session);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete boundary: session-open');
         $replay = $session->replay();
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete boundary: session-replayed');
         if ($expectedRevision !== $replay->sessionRevision) throw new DomainException('STALE_SESSION_REVISION: reload the session before retrying.');
         $now = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'));
         $authority = $this->authorize($session, $actorId, $principalId, $action, null, $now);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete boundary: authorized');
         if ($action === NegotiationAction::COMPLETE) {
             if ($session->matchingResult->eligibility !== Eligibility::ELIGIBLE) throw new DomainException('Session cannot complete until all mandatory qualifications are ELIGIBLE.');
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete boundary: eligibility-ok');
             $matchingByProperty = [];
             foreach ($session->matchingResult->properties as $matchingProperty) {
                 $matchingByProperty[$matchingProperty->propertyId] = $matchingProperty;
             }
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete boundary: matching-indexed');
             foreach ($session->requirements->properties as $property) {
                 if ($property->level !== RequirementLevel::CONTRACTUAL) continue;
                 $propertyId = $property->definition->propertyId;
@@ -702,6 +709,7 @@ final class NegotiationEngine
                 if ($state === null || $state->status !== NegotiationPropertyStatus::AGREED) {
                     throw new DomainException('Session cannot complete while a contractual property is not AGREED.');
                 }
+                if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete boundary: property-agreed-' . $propertyId);
                 $matchingProperty = $matchingByProperty[$propertyId] ?? null;
                 if ($property->evidenceRequired
                     && ($matchingProperty === null || $matchingProperty->evidenceState !== EvidenceState::VERIFIED)) {
@@ -709,6 +717,7 @@ final class NegotiationEngine
                 }
             }
         }
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM complete boundary: before-append');
         return $this->append($session, $action, null, null, null, null, $actorId, $principalId, $authority, $reason, null, null, null, 0, $idempotencyKey, $commandHash, $replay->sessionStatus->value, match ($action) {
             NegotiationAction::COMPLETE => NegotiationSessionStatus::COMPLETE->value,
             NegotiationAction::CANCEL => NegotiationSessionStatus::CANCELLED->value,
