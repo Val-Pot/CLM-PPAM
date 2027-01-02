@@ -262,24 +262,18 @@ final class AgreementDraftComposer
         DraftInclusionSnapshot $inclusionSnapshot,
         CompositionRuleSet $rules,
     ): AgreementDraftResult {
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer stage: entered');
         if ($draftId === '' || $draftVersion < 1) throw new DomainException('Draft ID and positive version are required.');
         if ($inclusionSnapshot->sessionId !== $session->sessionId || $inclusionSnapshot->draftVersion !== $draftVersion) throw new DomainException('Draft inclusion snapshot belongs to another negotiation session or draft version.');
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer stage: snapshot-identity-checked');
 
         $requirements = [];
         foreach ($session->requirements->properties as $requirement) $requirements[$requirement->definition->propertyId] = $requirement;
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer stage: requirements-indexed-' . count($requirements));
         $matching = [];
         foreach ($session->matchingResult->properties as $result) {
             if (!$result instanceof PropertyMatchResult || isset($matching[$result->propertyId])) throw new DomainException('Matching result contains invalid or duplicate property results.');
             $matching[$result->propertyId] = $result;
         }
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer stage: matching-indexed-' . count($matching));
 
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer stage: before-session-replay');
         $replay = $session->replay();
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer stage: session-replayed');
         $terms = [];
         $supplemental = [];
         $qualifications = [];
@@ -328,7 +322,6 @@ final class AgreementDraftComposer
         }
 
         foreach ($session->requirements->properties as $requirement) {
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer loop: requirement-start-' . $requirement->definition->propertyId . '-' . $requirement->level->value);
             $definition = $requirement->definition;
             $propertyId = $definition->propertyId;
             $result = $matching[$propertyId] ?? null;
@@ -337,10 +330,8 @@ final class AgreementDraftComposer
                 continue;
             }
 
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer loop: before-provenance-' . $propertyId);
             $source = $this->sourceAssignment($result->provenance);
             $evidence = $result->evidenceProvenance();
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer loop: provenance-built-' . $propertyId);
 
             if ($requirement->level === RequirementLevel::MANDATORY) {
                 $qualified = $result->outcome === PropertyOutcome::MATCH
@@ -360,14 +351,11 @@ final class AgreementDraftComposer
                     $unresolved[] = new AgreementDraftIssue($propertyId, $definition->code, 'CONTRACTUAL_TERM_NOT_AGREED', 'Every in-scope CONTRACTUAL property must be agreed before it can enter the draft.');
                     continue;
                 }
-                if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer loop: before-agreement-events-' . $propertyId);
                 $agreement = $this->agreementEvents($session, $propertyId, $state->agreedProposalRevision, $state->agreedValue);
-                if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer loop: agreement-events-built-' . $propertyId);
                 if ($agreement === null) {
                     $errors[] = new AgreementDraftIssue($propertyId, $definition->code, 'AGREEMENT_PROVENANCE_MISSING', 'The exact accepted proposal and acceptance events could not be verified.');
                     continue;
                 }
-                if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer loop: before-valid-value-' . $propertyId);
                 if (!$this->validValue($requirement, $state->agreedValue)) {
                     $errors[] = new AgreementDraftIssue($propertyId, $definition->code, 'AGREED_VALUE_INVALID', 'Agreed value does not satisfy the exact pinned PropertyDefinition and contractual constraint.');
                     continue;
@@ -376,11 +364,9 @@ final class AgreementDraftComposer
                     $unresolved[] = new AgreementDraftIssue($propertyId, $definition->code, 'CONTRACTUAL_EVIDENCE_NOT_VERIFIED', 'Required evidence is not VERIFIED in the pinned MatchingRun.');
                     continue;
                 }
-                if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer loop: before-value-compare-' . $propertyId);
                 $sameValue = $definition->valueType === 'DECIMAL'
                     ? DecimalExact::equals($result->resolvedValue, $state->agreedValue)
                     : hash_equals(CanonicalJson::hash($result->resolvedValue), CanonicalJson::hash($state->agreedValue));
-                if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM composer loop: value-compared-' . $propertyId);
                 $sameAsDisclosedValue = is_array($source) && isset($source['assignmentId'])
                     && $result->resolvedValue !== null && $sameValue;
                 if ($requirement->evidenceRequired
@@ -466,12 +452,8 @@ final class AgreementDraftComposer
         $sortIssues($unresolved); $sortIssues($errors); $sortIssues($warnings);
 
         $status = $unresolved === [] && $errors === [] ? AgreementDraftStatus::COMPLETE : AgreementDraftStatus::INCOMPLETE;
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: before-inclusion-hash');
         $inclusionHash = $inclusionSnapshot->hash();
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: inclusion-hash-built');
         $rulesHash = $rules->hash();
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: rules-hash-built');
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: before-event-projection');
         $eventProjection = array_map(static fn(NegotiationEvent $event): array => [
             'sequence' => $event->sequence,
             'eventId' => $event->eventId,
@@ -493,7 +475,6 @@ final class AgreementDraftComposer
             'stateBefore' => $event->stateBefore,
             'stateAfter' => $event->stateAfter,
         ], $session->events);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: event-projection-built');
         $termProjection = array_map(static fn(AgreementDraftTerm $term): array => [
             'propertyId' => $term->propertyId,
             'propertyCode' => $term->propertyCode,
@@ -514,7 +495,6 @@ final class AgreementDraftComposer
             'inclusionPolicy' => $term->inclusionPolicy,
             'inclusionDecision' => $term->inclusionDecision,
         ], $terms);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: term-projection-built');
         $supplementalProjection = array_map(static fn(AgreementDraftSupplemental $item): array => [
             'propertyId' => $item->propertyId,
             'propertyCode' => $item->propertyCode,
@@ -527,7 +507,6 @@ final class AgreementDraftComposer
             'evidence' => $item->evidence,
             'inclusionDecision' => $item->inclusionDecision,
         ], $supplemental);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: supplemental-projection-built');
         $qualificationProjection = array_map(static fn(AgreementDraftQualification $item): array => [
             'propertyId' => $item->propertyId,
             'propertyCode' => $item->propertyCode,
@@ -563,13 +542,11 @@ final class AgreementDraftComposer
             'validationErrors' => $issueProjection($errors),
             'warnings' => $issueProjection($warnings),
         ];
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: projections-built');
         $contentHash = hash('sha256', json_encode(
             $contentPayload,
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
         ));
 
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM compose boundary: content-hash-built');
         return new AgreementDraftResult(
             $draftId, $draftVersion, $status, $session->sessionId, $session->matchingRunId,
             $session->requirementProfileId, $session->requirementProfileVersion, $session->requirementProfileHash,
