@@ -450,23 +450,14 @@ SQL);
 
     private function transaction(callable $operation): mixed
     {
-        $diagnostic = static function (string $stage): void {
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM transaction: ' . $stage);
-        };
-        $diagnostic('entry');
         $nested = $this->transactionDepth > 0 || $this->pdo->inTransaction();
         $diagnostic($nested ? 'state-checked-nested' : 'state-checked-root');
         $savepoint = 'ppam_lifecycle_' . (++$this->transactionSequence);
-        $diagnostic('begin-start');
         $this->pdo->exec($nested ? 'SAVEPOINT ' . $savepoint : 'BEGIN IMMEDIATE');
-        $diagnostic('begin-done');
         $this->transactionDepth++;
         try {
-            $diagnostic('operation-start');
             $result = $operation();
-            $diagnostic('operation-done');
             $this->pdo->exec($nested ? 'RELEASE SAVEPOINT ' . $savepoint : 'COMMIT');
-            $diagnostic('commit-done');
             return $result;
         } catch (Throwable $error) {
             try {
@@ -595,10 +586,6 @@ SQL);
 
     private function saveRankingProfileInTransaction(RankingProfile $profile): void
     {
-        $diagnostic = static function (string $stage): void {
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM ranking profile save: ' . $stage);
-        };
-        $diagnostic('payload-start');
         $payload = [
             'profileId' => $profile->profileId,
             'version' => $profile->version,
@@ -618,23 +605,16 @@ SQL);
         $json = CanonicalJson::encodeArray($payload);
         $diagnostic('json-encoded-' . strlen($json));
         $hash = hash('sha256', $json);
-        $diagnostic('hash-computed');
         $q = $this->pdo->prepare('SELECT content_hash FROM ppam_ranking_profiles WHERE profile_id=? AND version=?');
-        $diagnostic('select-prepared');
         $q->execute([$profile->profileId, $profile->version]);
-        $diagnostic('select-executed');
         $existing = $q->fetchColumn();
         $q->closeCursor();
-        $diagnostic('select-fetched');
         if (is_string($existing)) {
             if (!hash_equals($existing, $hash)) throw new DomainException('RankingProfile revision is immutable.');
-            $diagnostic('existing-identical');
             return;
         }
         $insert = $this->pdo->prepare('INSERT INTO ppam_ranking_profiles(profile_id,version,payload_json,content_hash) VALUES(?,?,?,?)');
-        $diagnostic('insert-prepared');
         $insert->execute([$profile->profileId, $profile->version, $json, $hash]);
-        $diagnostic('insert-executed');
     }
 
     public function loadRankingProfile(string $profileId, int $version): RankingProfile
@@ -673,15 +653,11 @@ SQL);
         RankingEngine $engine, string $runId, string $createdAt,
         string $rankingProfileId, int $rankingProfileVersion, array $candidateRunIds,
     ): RankingRunResult {
-        $diagnostic = static function (string $stage): void {
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM ranking persistence: ' . $stage);
-        };
         $diagnostic('start-' . count($candidateRunIds));
         if ($runId === '' || $candidateRunIds === []) {
             throw new DomainException('Ranking run identity and persisted candidate mapping are required.');
         }
         $profile = $this->loadRankingProfile($rankingProfileId, $rankingProfileVersion);
-        $diagnostic('profile-loaded');
         $candidateResults = [];
         foreach ($candidateRunIds as $participantKey => $matchingRunId) {
             $participantId = is_int($participantKey) ? (string) $participantKey : $participantKey;
@@ -696,9 +672,7 @@ SQL);
         }
         $diagnostic('matching-loaded-' . count($candidateResults));
         try {
-            $diagnostic('engine-start');
             $result = $engine->rankPilot($runId, $createdAt, $profile, $candidateResults);
-            $diagnostic('engine-done');
         } catch (Throwable $error) {
             throw $error;
         }
@@ -734,7 +708,6 @@ SQL);
                 ], $candidate->contributions),
             ], $result->candidates),
         ];
-        $diagnostic('serialize-start');
         $json = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
         $diagnostic('serialize-done-' . strlen($json));
         $hash = hash('sha256', $json);
@@ -755,27 +728,17 @@ SQL);
         RankingProfile $profile, RankingEngine $engine, string $runId, string $createdAt,
         array $candidateRunIds, callable $beforePersist, callable $afterPersist,
     ): mixed {
-        $diagnostic = static function (string $stage): void {
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM ranking transaction: ' . $stage);
-        };
         return $this->transaction(function () use (
-            $profile, $engine, $runId, $createdAt, $candidateRunIds, $beforePersist, $afterPersist, $diagnostic,
+            $profile, $engine, $runId, $createdAt, $candidateRunIds, $beforePersist, $afterPersist,
         ): mixed {
-            $diagnostic('before-replay-callback');
             $replay = $beforePersist();
             $diagnostic('after-replay-callback-' . ($replay === null ? 'miss' : 'hit'));
             if ($replay !== null) return $replay;
-            $diagnostic('before-save-profile');
             $this->saveRankingProfileInTransaction($profile);
-            $diagnostic('after-save-profile');
-            $diagnostic('before-rank-persist');
             $ranked = $this->rankAndPersistInTransaction(
                 $engine, $runId, $createdAt, $profile->profileId, $profile->version, $candidateRunIds,
             );
-            $diagnostic('after-rank-persist');
-            $diagnostic('before-response-persist');
             $response = $afterPersist($ranked);
-            $diagnostic('after-response-persist');
             return $response;
         });
     }
