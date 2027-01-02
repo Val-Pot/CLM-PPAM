@@ -29,6 +29,9 @@ function ppam_response(int $status, array $body): never
 function ppam_public_error(Throwable $error, string $requestId): never
 {
     $message = $error instanceof DomainException ? $error->getMessage() : '';
+    if (getenv('PPAM_DIAGNOSTICS') === '1' && $error instanceof DomainException) {
+        error_log('PPAM domain rejection [' . $requestId . ']: ' . $message);
+    }
     if (!$error instanceof DomainException || $message === 'IDEMPOTENCY_RESPONSE_INTEGRITY_FAILURE') {
         error_log('PPAM internal failure [' . $requestId . ']: ' . get_class($error) . ': ' . $error->getMessage());
     }
