@@ -550,19 +550,13 @@ SQL);
         if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
 
         $diagnostic = static function (string $stage): void {
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM matching boundary: ' . $stage);
         };
-        $diagnostic('load-role-start');
         $role = $this->lifecycle->loadRoleAssignment($roleId);
-        $diagnostic('load-role-done');
         $this->assertProjectPrincipal($issuer, $subject, $role);
-        $diagnostic('membership-done');
         if ($replay = $this->idempotentReplay($issuer, $subject, 'matching.run', $idempotencyKey, $payload)) return $replay;
 
         $requirements = $this->lifecycle->loadRequirementProfile($requirementId, $requirementVersion);
-        $diagnostic('requirements-loaded');
         $profiles = $this->profileSnapshotsFor($role);
-        $diagnostic('profiles-loaded');
         $createdAt = $batchCreatedAt ?? $this->now();
         $runId = 'matching-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
         $propertyIds = array_map(
@@ -572,13 +566,10 @@ SQL);
         $resolved = (new DisclosureResolver($this->disclosures))->resolve(
             $role, $profiles, $propertyIds, $evaluationInstant, $createdAt,
         );
-        $diagnostic('disclosure-resolved');
-        $diagnostic('matching-engine-start');
         $matching = (new MatchingEngine())->match(new MatchingInput(
             $runId, $createdAt, $evaluationInstant, $requirements, $role,
             $resolved['projection'], $resolved['disclosureSnapshot'], [],
         ));
-        $diagnostic('matching-engine-done');
 
 
         // Keep expensive, read-only resolution outside the SQLite write lock.
@@ -846,9 +837,7 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
     ): array
     {
         $diagnostic = static function (string $stage): void {
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM ranking boundary: ' . $stage);
         };
-        $diagnostic('start');
         self::assertKeys($payload, ['matchingRunIds', 'rankingProfile']);
         $runIds = $payload['matchingRunIds'] ?? null;
         $profileData = $payload['rankingProfile'] ?? null;
@@ -926,7 +915,6 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
             self::requiredInt($profileData, 'minimumCoverageBasisPoints'),
         );
         $profile->assertPilotSafe();
-        $diagnostic('profile-validated');
 
         $results = [];
         $projectId = null;
@@ -944,7 +932,6 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
             $results[$participantId] = $matching;
         }
         if (count($results) !== count($runIds)) throw new DomainException('INVALID_REQUEST');
-        $diagnostic('matching-runs-loaded-' . count($results));
 
         $runId = 'ranking-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
         $createdAt = $results[array_key_first($results)]->createdAt;
@@ -952,7 +939,6 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
         foreach ($results as $participantId => $matching) {
             $candidateRunIds[$participantId] = $matching->runId;
         }
-        $diagnostic('rank-persist-start');
         return $this->lifecycle->rankAndPersistWithProfileAndThen(
             $profile,
             new RankingEngine(),
@@ -1059,9 +1045,7 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
         }
 
         $rankingRunId = self::requiredString($payload, 'rankingRunId');
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: before-ranking-load');
         $rankingRun = $this->lifecycle->loadRankingRun($rankingRunId);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: after-ranking-load');
         $rankedCandidate = null;
         foreach ($rankingRun->candidates as $candidate) {
             if ($candidate->matchingRunId === $matchingRunId) {
@@ -1073,30 +1057,23 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
             || $rankedCandidate->eligibility !== Eligibility::ELIGIBLE) {
             throw new DomainException('RANKING_CANDIDATE_NOT_SELECTABLE');
         }
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: before-matching-load');
         $matching = $this->lifecycle->loadMatchingRun($matchingRunId);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: after-matching-load');
         if ($rankedCandidate->participantId !== ($matching->inputRefs['participantId'] ?? null)
             || !hash_equals($rankedCandidate->matchingInputSnapshotHash, $matching->inputSnapshotHash)) {
             throw new DomainException('RANKING_CANDIDATE_PROVENANCE_MISMATCH');
         }
         $role = $this->lifecycle->loadRoleAssignment((string) ($matching->inputRefs['roleAssignmentId'] ?? ''));
         $requirementsRef = $matching->inputRefs['requirementProfile'] ?? [];
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: before-requirement-load');
         $requirements = $this->lifecycle->loadRequirementProfile(
             (string) ($requirementsRef['id'] ?? ''),
             (int) ($requirementsRef['version'] ?? 0),
         );
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: after-requirement-load');
         $membership = $this->assertProjectPrincipal($issuer, $subject, $role);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: membership-checked');
         if ($replay = $this->idempotentReplay($issuer, $subject, 'negotiations.start', $idempotencyKey, $payload)) return $replay;
         $sessionId = 'negotiation-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
 
         try {
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: before-session-idempotency-load');
             $existing = $this->lifecycle->loadNegotiationSession($sessionId);
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation start: after-session-idempotency-load');
             if ($existing->matchingRunId !== $matchingRunId || $existing->rankingRunId !== $rankingRunId
                 || $existing->projectPrincipalId !== $membership->principalId) {
                 throw new DomainException('IDEMPOTENCY_CONFLICT');
@@ -1230,11 +1207,8 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
         // well as the caller's opaque key; the same key may be used by both sides.
         $engineIdempotencyKey = hash('sha256', $issuer . "\0" . $subject . "\0" . $route . "\0" . $idempotencyKey);
         $sessionId = self::requiredString($payload, 'sessionId');
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation boundary: load-session-start-' . $route);
         $session = $this->lifecycle->loadNegotiationSession($sessionId);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation boundary: load-session-done-' . $route);
         $membership = $this->sessionMembership($issuer, $subject, $session);
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation boundary: membership-done-' . $route);
         if ($replay = $this->idempotentReplay($issuer, $subject, $operation, $idempotencyKey, $payload)) return $replay;
         $actorId = $membership->actorId;
         $principalId = $membership->principalId;
@@ -1247,7 +1221,6 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
         $expectedProperty = $payload['expectedPropertyRevision'] ?? null;
         $propertyId = $payload['propertyId'] ?? null;
 
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation boundary: before-command-' . $route);
         $next = match ($route) {
             'propose' => (function () use ($payload, $session, $actorId, $principalId, $expectedProperty, $propertyId, $engineIdempotencyKey) {
                 self::assertKeys($payload, ['sessionId','propertyId','value','expectedPropertyRevision']);
@@ -1276,9 +1249,7 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
             default => throw new DomainException('NOT_FOUND'),
         };
 
-        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation boundary: command-built-' . $route);
         if (count($next->events) > $before) {
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation boundary: persistence-start-' . $route);
             $response = $this->lifecycle->appendNegotiationSessionAndThen(
                 $next,
                 $before,
@@ -1287,7 +1258,6 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
                     $issuer, $subject, $operation, $idempotencyKey, $payload, $this->sessionSummary($persisted),
                 ),
             );
-            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation boundary: persistence-complete-' . $route);
             return $response;
         }
         if (count($next->events) !== $before) {
