@@ -25,7 +25,11 @@ final class LifecycleJsonCodec
             'evidenceDecision' => $property->evidenceProvenance(),
         ], $result->properties);
 
-        return CanonicalJson::encode([
+        // This payload is an explicit scalar/array DTO. Encode it directly:
+        // CanonicalJson::normalize() reflects arbitrary objects recursively and
+        // has triggered a PHP 8.2 process crash in the HTTP matching path.
+        // Fixed key insertion order keeps the persisted representation stable.
+        return json_encode([
             'runId' => $result->runId,
             'createdAt' => $result->createdAt,
             'evaluationInstant' => $result->evaluationInstant,
@@ -36,7 +40,7 @@ final class LifecycleJsonCodec
             'properties' => $properties,
             'auditTrace' => $result->auditTrace,
             'inputRefs' => $result->inputRefs,
-        ]);
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
     }
 
     public static function encodeNegotiationContext(NegotiationSession $session): string
