@@ -18,6 +18,27 @@ final class LifecycleJsonCodec
         return CanonicalJson::encode($value);
     }
 
+    public static function encodeMatchingResult(MatchingResult $result): string
+    {
+        $properties = array_map(static fn(PropertyMatchResult $property): array => [
+            ...$property->toArray(),
+            'evidenceDecision' => $property->evidenceProvenance(),
+        ], $result->properties);
+
+        return CanonicalJson::encode([
+            'runId' => $result->runId,
+            'createdAt' => $result->createdAt,
+            'evaluationInstant' => $result->evaluationInstant,
+            'inputSnapshotHash' => $result->inputSnapshotHash,
+            'matchingRuleSetVersion' => $result->matchingRuleSetVersion,
+            'eligibility' => $result->eligibility->value,
+            'agreementReadiness' => $result->agreementReadiness->value,
+            'properties' => $properties,
+            'auditTrace' => $result->auditTrace,
+            'inputRefs' => $result->inputRefs,
+        ]);
+    }
+
     public static function encodeNegotiationContext(NegotiationSession $session): string
     {
         $requirements = $session->requirements;
@@ -538,7 +559,7 @@ SQL);
 
     public function saveMatchingRun(MatchingResult $result): void
     {
-        $json = LifecycleJsonCodec::encode($result);
+        $json = LifecycleJsonCodec::encodeMatchingResult($result);
         self::persistenceDiagnostic('matching-json-encoded');
         $hash = hash('sha256', $json);
         self::persistenceDiagnostic('matching-save-transaction-call');
