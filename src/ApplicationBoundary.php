@@ -1308,6 +1308,87 @@ SQL);
         ];
     }
 
+    public function getDraftInclusionSnapshot(string $issuer, string $subject, string $sessionId, int $draftVersion): array
+    {
+        if ($draftVersion < 1) throw new DomainException('INVALID_REQUEST');
+        $session = $this->lifecycle->loadNegotiationSession($sessionId);
+        $this->sessionMembership($issuer, $subject, $session);
+        return $this->draftInclusionSnapshotSummary($this->lifecycle->loadDraftInclusionSnapshot($sessionId, $draftVersion));
+    }
+
+    public function decideDraftInclusion(string $issuer, string $subject, array $payload, string $idempotencyKey): array
+    {
+        self::assertKeys($payload, ['sessionId','draftVersion','propertyId','decision','expectedRevision','reason']);
+        if (trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
+        $sessionId = self::requiredString($payload, 'sessionId');
+        $draftVersion = self::requiredInt($payload, 'draftVersion');
+        $propertyId = self::requiredString($payload, 'propertyId');
+        $decisionValue = self::requiredString($payload, 'decision');
+        $expectedRevision = self::requiredInt($payload, 'expectedRevision');
+        $reason = $payload['reason'] ?? null;
+        if ($draftVersion < 1 || $expectedRevision < 1 || ($reason !== null && !is_string($reason))) throw new DomainException('INVALID_REQUEST');
+        try { $decisionAction = DraftInclusionAction::from($decisionValue); }
+        catch (\ValueError) { throw new DomainException('INVALID_REQUEST'); }
+        $session = $this->lifecycle->loadNegotiationSession($sessionId);
+        $membership = $this->sessionMembership($issuer, $subject, $session);
+        if ($membership->membershipRole !== 'PROJECT_PRINCIPAL'
+            || $membership->principalId !== $session->projectPrincipalId
+            || $membership->actorId !== $session->projectPrincipalId) throw new DomainException('FORBIDDEN');
+
+        return $this->lifecycle->transactional(function () use (
+            $issuer, $subject, $payload, $idempotencyKey, $session, $sessionId, $draftVersion,
+            $propertyId, $decisionAction, $expectedRevision, $reason, $membership
+        ): array {
+            if ($replay = $this->idempotentReplay($issuer, $subject, 'drafts.inclusion.decide', $idempotencyKey, $payload)) return $replay;
+            $snapshot = $this->lifecycle->loadDraftInclusionSnapshot($sessionId, $draftVersion);
+            if ($snapshot->revision !== $expectedRevision) throw new DomainException('STATE_CONFLICT');
+            $requirement = null;
+            foreach ($session->requirements->properties as $candidate) {
+                if ($candidate->definition->propertyId === $propertyId) { $requirement = $candidate; break; }
+            }
+            if ($requirement === null) throw new DomainException('NOT_FOUND');
+            if (in_array($requirement->level, [RequirementLevel::CONTRACTUAL, RequirementLevel::MANDATORY], true)) {
+                throw new DomainException('DRAFT_INCLUSION_POLICY_FORBIDS_OVERRIDE');
+            }
+            $previous = $snapshot->decisionFor($propertyId);
+            $decision = new DraftInclusionDecision(
+                $sessionId, $propertyId, $requirement->definition->version, $decisionAction,
+                $previous === null ? 1 : $previous->decisionRevision + 1,
+                $membership->actorId, $membership->principalId, null,
+                (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.uP'),
+                $reason, 'EXPLICIT_PROJECT_SIDE_DECISION', $draftVersion,
+            );
+            $decisions = [];
+            foreach ($snapshot->decisions as $existing) if ($existing->propertyId !== $propertyId) $decisions[] = $existing;
+            $decisions[] = $decision;
+            usort($decisions, static fn(DraftInclusionDecision $a, DraftInclusionDecision $b): int => $a->propertyId <=> $b->propertyId);
+            $next = new DraftInclusionSnapshot(
+                'inclusion-' . substr(hash('sha256', $sessionId . ':' . $draftVersion . ':' . ($expectedRevision + 1)), 0, 24),
+                $sessionId, $expectedRevision + 1, $decisions,
+            );
+            $this->lifecycle->saveDraftInclusionSnapshot($next, $draftVersion, $expectedRevision,
+                (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.uP'));
+            return $this->rememberIdempotentResponse($issuer, $subject, 'drafts.inclusion.decide', $idempotencyKey, $payload,
+                $this->draftInclusionSnapshotSummary($next));
+        });
+    }
+
+    private function draftInclusionSnapshotSummary(DraftInclusionSnapshot $snapshot): array
+    {
+        return [
+            'snapshotId' => $snapshot->snapshotId, 'sessionId' => $snapshot->sessionId,
+            'revision' => $snapshot->revision, 'hash' => $snapshot->hash(),
+            'decisions' => array_map(static fn(DraftInclusionDecision $decision): array => [
+                'propertyId' => $decision->propertyId, 'definitionVersion' => $decision->definitionVersion,
+                'decision' => $decision->decision->value, 'decisionRevision' => $decision->decisionRevision,
+                'actorId' => $decision->actorId, 'principalId' => $decision->principalId,
+                'authorityReference' => $decision->authorityReference, 'decidedAt' => $decision->decidedAt,
+                'reason' => $decision->reason, 'sourcePolicy' => $decision->sourcePolicy,
+                'draftRevision' => $decision->draftRevision,
+            ], $snapshot->decisions),
+        ];
+    }
+
     public function composeDraft(string $issuer, string $subject, array $payload, string $idempotencyKey): array
     {
         self::assertKeys($payload, ['sessionId','draftId','draftVersion']);
@@ -1319,12 +1400,7 @@ SQL);
         $draftId = self::requiredString($payload, 'draftId');
         $version = self::requiredInt($payload, 'draftVersion');
         if ($version < 1 || trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200) throw new DomainException('INVALID_REQUEST');
-        $snapshot = new DraftInclusionSnapshot(
-            'inclusion-' . substr(hash('sha256', $sessionId . ':' . $version), 0, 24),
-            $sessionId,
-            $version,
-            [],
-        );
+        $snapshot = $this->lifecycle->loadDraftInclusionSnapshot($sessionId, $version);
         $draft = (new AgreementDraftComposer())->compose(
             $draftId, $version, $session, $snapshot,
             new CompositionRuleSet(getenv('PPAM_COMPOSITION_RULESET') ?: 'PPAM-COMPOSITION-1', 1),

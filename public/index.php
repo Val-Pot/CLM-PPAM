@@ -171,7 +171,7 @@ try {
     $identity = $body['verified_identity'];
     $payload = $body['payload'];
     $idempotencyKey = $body['idempotency_key'] ?? null;
-    $queryRoutes = ['/internal/v1/matching/get', '/internal/v1/ranking/get', '/internal/v1/negotiations/get', '/internal/v1/drafts/get'];
+    $queryRoutes = ['/internal/v1/matching/get', '/internal/v1/ranking/get', '/internal/v1/negotiations/get', '/internal/v1/drafts/get', '/internal/v1/drafts/inclusion/get'];
     if (!in_array($route, $queryRoutes, true)
         && (!is_string($idempotencyKey) || trim($idempotencyKey) === '' || strlen($idempotencyKey) > 200)) {
         throw new DomainException('INVALID_REQUEST');
@@ -240,6 +240,14 @@ try {
             return $application->getNegotiation(
             $identity['issuer'], $identity['subject'], ppam_required_string($payload, 'sessionId'),
             );
+        })(),
+        '/internal/v1/drafts/inclusion/decide' => $application->decideDraftInclusion(
+            $identity['issuer'], $identity['subject'], $payload, $idempotencyKey,
+        ),
+        '/internal/v1/drafts/inclusion/get' => (function () use ($application, $identity, $payload): array {
+            ppam_assert_keys($payload, ['sessionId', 'draftVersion']);
+            return $application->getDraftInclusionSnapshot($identity['issuer'], $identity['subject'],
+                ppam_required_string($payload, 'sessionId'), ppam_required_int($payload, 'draftVersion'));
         })(),
         '/internal/v1/drafts/compose' => $application->composeDraft(
             $identity['issuer'], $identity['subject'], $payload, $idempotencyKey,

@@ -345,6 +345,13 @@ CREATE TABLE IF NOT EXISTS ppam_negotiation_events (
     UNIQUE(session_id, idempotency_key),
     FOREIGN KEY(session_id) REFERENCES ppam_negotiation_sessions(session_id)
 );
+CREATE TABLE IF NOT EXISTS ppam_draft_inclusion_snapshots (
+ session_id TEXT NOT NULL, draft_version INTEGER NOT NULL CHECK(draft_version > 0),
+ revision INTEGER NOT NULL CHECK(revision >= 2), snapshot_id TEXT NOT NULL UNIQUE,
+ snapshot_hash TEXT NOT NULL, payload_json TEXT NOT NULL, payload_hash TEXT NOT NULL, created_at TEXT NOT NULL,
+ PRIMARY KEY(session_id,draft_version,revision),
+ FOREIGN KEY(session_id) REFERENCES ppam_negotiation_sessions(session_id)
+);
 CREATE TABLE IF NOT EXISTS ppam_agreement_drafts (
     draft_id TEXT NOT NULL,
     draft_version INTEGER NOT NULL CHECK(draft_version > 0),
@@ -398,7 +405,7 @@ SQL);
         foreach ([
             'ppam_profile_snapshots', 'ppam_requirement_profiles', 'ppam_role_assignments',
             'ppam_matching_runs', 'ppam_ranking_profiles', 'ppam_persisted_ranking_runs', 'ppam_negotiation_sessions', 'ppam_negotiation_events',
-            'ppam_agreement_drafts',
+            'ppam_agreement_drafts', 'ppam_draft_inclusion_snapshots',
         ] as $table) {
             $this->pdo->exec("CREATE TRIGGER IF NOT EXISTS {$table}_no_update BEFORE UPDATE ON {$table} BEGIN SELECT RAISE(ABORT, 'PPAM lifecycle history is immutable'); END");
             $this->pdo->exec("CREATE TRIGGER IF NOT EXISTS {$table}_no_delete BEFORE DELETE ON {$table} BEGIN SELECT RAISE(ABORT, 'PPAM lifecycle history is immutable'); END");
@@ -900,6 +907,76 @@ SQL);
         $eventsQuery->execute([$sessionId]);
         $events = array_map(static fn(string $json): NegotiationEvent => LifecycleJsonCodec::negotiationEvent($json), $eventsQuery->fetchAll(PDO::FETCH_COLUMN));
         return LifecycleJsonCodec::negotiationContext($context, $events);
+    }
+
+    public function loadDraftInclusionSnapshot(string $sessionId, int $draftVersion): DraftInclusionSnapshot
+    {
+        $q = $this->pdo->prepare('SELECT snapshot_id,revision,snapshot_hash,payload_json,payload_hash FROM ppam_draft_inclusion_snapshots WHERE session_id=? AND draft_version=? ORDER BY revision DESC LIMIT 1');
+        $q->execute([$sessionId, $draftVersion]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        $q->closeCursor();
+        if (!is_array($row)) {
+            return new DraftInclusionSnapshot('inclusion-' . substr(hash('sha256', $sessionId . ':' . $draftVersion . ':1'), 0, 24), $sessionId, 1, []);
+        }
+        $json = $row['payload_json'];
+        if (!is_string($json) || !is_string($row['payload_hash']) || !hash_equals((string) $row['payload_hash'], hash('sha256', $json))) {
+            throw new DomainException('Persisted draft inclusion snapshot integrity check failed.');
+        }
+        $payload = json_decode($json, true, 128, JSON_THROW_ON_ERROR);
+        if (!is_array($payload) || ($payload['snapshotId'] ?? null) !== $row['snapshot_id']
+            || ($payload['sessionId'] ?? null) !== $sessionId || ($payload['revision'] ?? null) !== (int) $row['revision']
+            || !is_array($payload['decisions'] ?? null)) {
+            throw new DomainException('Persisted draft inclusion snapshot metadata is inconsistent.');
+        }
+        $decisions = [];
+        foreach ($payload['decisions'] as $item) {
+            if (!is_array($item)) throw new DomainException('Persisted draft inclusion decision is invalid.');
+            try {
+                $decisions[] = new DraftInclusionDecision(
+                    (string) ($item['sessionId'] ?? ''), (string) ($item['propertyId'] ?? ''),
+                    (int) ($item['definitionVersion'] ?? 0), DraftInclusionAction::from((string) ($item['decision'] ?? '')),
+                    (int) ($item['decisionRevision'] ?? 0), (string) ($item['actorId'] ?? ''),
+                    (string) ($item['principalId'] ?? ''), isset($item['authorityReference']) ? (string) $item['authorityReference'] : null,
+                    (string) ($item['decidedAt'] ?? ''), isset($item['reason']) ? (string) $item['reason'] : null,
+                    (string) ($item['sourcePolicy'] ?? 'EXPLICIT_PROJECT_SIDE_DECISION'), (int) ($item['draftRevision'] ?? 0),
+                );
+            } catch (\ValueError) {
+                throw new DomainException('Persisted draft inclusion decision has an unknown action.');
+            }
+        }
+        $snapshot = new DraftInclusionSnapshot((string) $row['snapshot_id'], $sessionId, (int) $row['revision'], $decisions);
+        if (!hash_equals((string) $row['snapshot_hash'], $snapshot->hash())) throw new DomainException('Persisted draft inclusion snapshot semantic hash is invalid.');
+        return $snapshot;
+    }
+
+    public function saveDraftInclusionSnapshot(DraftInclusionSnapshot $snapshot, int $draftVersion, int $expectedRevision, string $createdAt): void
+    {
+        $this->transaction(function () use ($snapshot, $draftVersion, $expectedRevision, $createdAt): void {
+            if ($draftVersion < 1 || $snapshot->revision !== $expectedRevision + 1 || $snapshot->decisions === []) {
+                throw new DomainException('INVALID_REQUEST');
+            }
+            foreach ($snapshot->decisions as $decision) {
+                if ($decision->draftRevision !== $draftVersion || $decision->sessionId !== $snapshot->sessionId) {
+                    throw new DomainException('Draft inclusion snapshot scope is inconsistent.');
+                }
+            }
+            $existingDraft = $this->pdo->prepare('SELECT 1 FROM ppam_agreement_drafts WHERE session_id=? AND draft_version=?');
+            $existingDraft->execute([$snapshot->sessionId, $draftVersion]);
+            $alreadyComposed = $existingDraft->fetchColumn();
+            $existingDraft->closeCursor();
+            if ($alreadyComposed) throw new DomainException('DRAFT_REVISION_ALREADY_COMPOSED');
+            $current = $this->pdo->prepare('SELECT COALESCE(MAX(revision),1) FROM ppam_draft_inclusion_snapshots WHERE session_id=? AND draft_version=?');
+            $current->execute([$snapshot->sessionId, $draftVersion]);
+            $currentRevision = (int) $current->fetchColumn();
+            $current->closeCursor();
+            if ($currentRevision !== $expectedRevision) throw new DomainException('STATE_CONFLICT');
+            $payload = ['snapshotId' => $snapshot->snapshotId, 'sessionId' => $snapshot->sessionId,
+                'revision' => $snapshot->revision, 'decisions' => $snapshot->decisions];
+            $json = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $this->pdo->prepare('INSERT INTO ppam_draft_inclusion_snapshots(session_id,draft_version,revision,snapshot_id,snapshot_hash,payload_json,payload_hash,created_at) VALUES(?,?,?,?,?,?,?,?)')
+                ->execute([$snapshot->sessionId, $draftVersion, $snapshot->revision, $snapshot->snapshotId,
+                    $snapshot->hash(), $json, hash('sha256', $json), $createdAt]);
+        });
     }
 
     public function saveDraft(AgreementDraftResult $draft): void
