@@ -85,3 +85,53 @@ jobs:
           name: ppam-test-report-php-8.2
           path: build/ppam-test-report.json
           if-no-files-found: ignore
+
+  mcp-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout PPAM
+        uses: actions/checkout@v4
+        with:
+          path: CLM-PPAM
+      - name: Checkout shared CLM MCP runtime and E2E client
+        uses: actions/checkout@v4
+        with:
+          repository: Val-Pot/CLM
+          ref: 3ff0a214fd7f3ea8b2f16c17363bc85ffb896f86
+          path: CLM
+          fetch-depth: 0
+      - name: Set up PHP 8.2
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_sqlite, sqlite3
+          coverage: none
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install shared CLM MCP runtime dependencies
+        run: python -m pip install -r CLM/requirements-mcp-pilot.txt httpx
+      - name: Validate PPAM production application boundary syntax
+        run: php -l CLM-PPAM/public/index.php && php -l CLM-PPAM/src/ApplicationBoundary.php
+      - name: Run durable PPAM application, signed HTTP and persistence contracts
+        working-directory: CLM-PPAM
+        run: |
+          php tests/application_boundary.php
+          php tests/lifecycle_persistence.php
+          php tests/http_boundary.php
+          php tests/ranking_persistence.php
+          php -l tests/mcp_e2e_fixture.php
+      - name: Run full CLM MCP to PPAM private HTTP integration lifecycle
+        env:
+          PYTHONPATH: CLM
+          NO_PROXY: 127.0.0.1,localhost
+          no_proxy: 127.0.0.1,localhost
+        run: python CLM/tests/review/check_bridge.py
+      - name: Validate 100x100 PPAM ranking through the default CLM client
+        env:
+          PYTHONPATH: CLM
+          NO_PROXY: 127.0.0.1,localhost
+          no_proxy: 127.0.0.1,localhost
+        run: python CLM/tests/review7/check_large_ranking_http.py
