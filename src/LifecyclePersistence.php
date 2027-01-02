@@ -966,14 +966,20 @@ SQL);
 
     public function loadNegotiationSession(string $sessionId): NegotiationSession
     {
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle load-session: start');
         $q = $this->pdo->prepare('SELECT context_json FROM ppam_negotiation_sessions WHERE session_id=?');
         $q->execute([$sessionId]);
         $context = $q->fetchColumn();
         if (!is_string($context)) throw new DomainException('Negotiation session not found.');
         $eventsQuery = $this->pdo->prepare('SELECT payload_json FROM ppam_negotiation_events WHERE session_id=? ORDER BY sequence');
         $eventsQuery->execute([$sessionId]);
-        $events = array_map(static fn(string $json): NegotiationEvent => LifecycleJsonCodec::negotiationEvent($json), $eventsQuery->fetchAll(PDO::FETCH_COLUMN));
-        return LifecycleJsonCodec::negotiationContext($context, $events);
+        $eventRows = $eventsQuery->fetchAll(PDO::FETCH_COLUMN);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle load-session: event-rows-' . count($eventRows));
+        $events = array_map(static fn(string $json): NegotiationEvent => LifecycleJsonCodec::negotiationEvent($json), $eventRows);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle load-session: events-decoded');
+        $session = LifecycleJsonCodec::negotiationContext($context, $events);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle load-session: context-decoded');
+        return $session;
     }
 
     public function loadDraftInclusionSnapshot(string $sessionId, int $draftVersion): DraftInclusionSnapshot
