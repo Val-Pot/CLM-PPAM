@@ -475,7 +475,14 @@ final class AgreementDraftComposer
         self::diagnostic('compose-before-snapshot-hash');
         $inclusionHash = $inclusionSnapshot->hash();
         self::diagnostic('compose-after-snapshot-hash');
-        $rulesHash = $rules->hash();
+        $rulesHash = hash('sha256', json_encode([
+            'contractual' => 'REQUIRED_INCLUDE',
+            'mandatory' => 'QUALIFICATION_ONLY',
+            'other' => 'EXPLICIT_INCLUDE_ONLY',
+            'ruleSetId' => $rules->ruleSetId,
+            'version' => $rules->version,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION));
+        self::diagnostic('compose-after-rules-hash');
         $eventProjection = array_map(static fn(NegotiationEvent $event): array => [
             'sequence' => $event->sequence,
             'eventId' => $event->eventId,
@@ -497,6 +504,7 @@ final class AgreementDraftComposer
             'stateBefore' => $event->stateBefore,
             'stateAfter' => $event->stateAfter,
         ], $session->events);
+        self::diagnostic('compose-after-event-projection');
         $termProjection = array_map(static fn(AgreementDraftTerm $term): array => [
             'propertyId' => $term->propertyId,
             'propertyCode' => $term->propertyCode,
@@ -517,6 +525,7 @@ final class AgreementDraftComposer
             'inclusionPolicy' => $term->inclusionPolicy,
             'inclusionDecision' => $term->inclusionDecision,
         ], $terms);
+        self::diagnostic('compose-after-term-projection');
         $supplementalProjection = array_map(static fn(AgreementDraftSupplemental $item): array => [
             'propertyId' => $item->propertyId,
             'propertyCode' => $item->propertyCode,
@@ -529,6 +538,7 @@ final class AgreementDraftComposer
             'evidence' => $item->evidence,
             'inclusionDecision' => $item->inclusionDecision,
         ], $supplemental);
+        self::diagnostic('compose-after-supplemental-projection');
         $qualificationProjection = array_map(static fn(AgreementDraftQualification $item): array => [
             'propertyId' => $item->propertyId,
             'propertyCode' => $item->propertyCode,
@@ -542,6 +552,7 @@ final class AgreementDraftComposer
             'reasonCodes' => $item->reasonCodes,
             'explanation' => $item->explanation,
         ], $qualifications);
+        self::diagnostic('compose-after-qualification-projection');
         $issueProjection = static fn(array $items): array => array_map(static fn(AgreementDraftIssue $issue): array => [
             'propertyId' => $issue->propertyId,
             'propertyCode' => $issue->propertyCode,
@@ -549,6 +560,7 @@ final class AgreementDraftComposer
             'message' => $issue->message,
             'severity' => $issue->severity,
         ], $items);
+        self::diagnostic('compose-after-issue-projection');
         self::diagnostic('compose-before-content-payload');
         $contentPayload = [
             'sessionContextHash' => $session->contextSnapshotHash(),
