@@ -444,7 +444,9 @@ SQL);
 
     private function rememberIdempotentResponse(string $issuer, string $subject, string $operation, string $key, array $payload, array $response): array
     {
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM ranking boundary: payload-validated');
         $inputHash = self::idempotencyPayloadHash($payload);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM ranking boundary: input-hash-built');
         $json = json_encode($response, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
         $responseHash = hash('sha256', $json);
         $q = $this->pdo->prepare('INSERT OR IGNORE INTO ppam_application_idempotency(issuer,subject,operation,idempotency_key,input_hash,response_json,response_hash,created_at) VALUES(?,?,?,?,?,?,?,?)');
@@ -885,6 +887,7 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
             self::assertRankingResponseFits($replayedResult, $requestId);
             return $replayedResult;
         }
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM ranking boundary: idempotency-lookup-complete');
         self::assertKeys($profileData, [
             'profileId', 'version', 'requirementProfileId',
             'requirementProfileVersion', 'minimumCoverageBasisPoints', 'rules',
@@ -922,7 +925,9 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
             self::requiredInt($profileData, 'minimumCoverageBasisPoints'),
         );
         $profile->assertPilotSafe();
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM ranking boundary: profile-built');
 
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM ranking boundary: rules-built');
         $results = [];
         $projectId = null;
         foreach ($runIds as $runId) {
@@ -939,6 +944,7 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
             $results[$participantId] = $matching;
         }
         if (count($results) !== count($runIds)) throw new DomainException('INVALID_REQUEST');
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM ranking boundary: matching-runs-loaded-' . count($results));
 
         $runId = 'ranking-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
         $createdAt = $results[array_key_first($results)]->createdAt;
@@ -946,6 +952,7 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
         foreach ($results as $participantId => $matching) {
             $candidateRunIds[$participantId] = $matching->runId;
         }
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM ranking boundary: before-rank-persist');
         return $this->lifecycle->rankAndPersistWithProfileAndThen(
             $profile,
             new RankingEngine(),
