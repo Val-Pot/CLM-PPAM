@@ -273,7 +273,9 @@ final class AgreementDraftComposer
             $matching[$result->propertyId] = $result;
         }
 
+        self::diagnostic('compose-before-session-replay');
         $replay = $session->replay();
+        self::diagnostic('compose-after-session-replay');
         $terms = [];
         $supplemental = [];
         $qualifications = [];
@@ -281,6 +283,7 @@ final class AgreementDraftComposer
         $errors = [];
         $warnings = [];
 
+        self::diagnostic('compose-before-inclusion-decisions');
         foreach ($inclusionSnapshot->decisions as $decision) {
             $requirement = $requirements[$decision->propertyId] ?? null;
             if ($requirement === null) {
@@ -321,6 +324,7 @@ final class AgreementDraftComposer
             }
         }
 
+        self::diagnostic('compose-before-requirement-loop');
         foreach ($session->requirements->properties as $requirement) {
             $definition = $requirement->definition;
             $propertyId = $definition->propertyId;
@@ -443,6 +447,7 @@ final class AgreementDraftComposer
             $unresolved[] = new AgreementDraftIssue('', '', 'CANDIDATE_NOT_ELIGIBLE', 'The pinned MatchingRun does not establish ELIGIBLE status.');
         }
 
+        self::diagnostic('compose-after-requirement-loop');
         usort($terms, static fn(AgreementDraftTerm $a, AgreementDraftTerm $b): int => $a->propertyId <=> $b->propertyId);
         usort($supplemental, static fn(AgreementDraftSupplemental $a, AgreementDraftSupplemental $b): int => $a->propertyId <=> $b->propertyId);
         usort($qualifications, static fn(AgreementDraftQualification $a, AgreementDraftQualification $b): int => $a->propertyId <=> $b->propertyId);
@@ -452,7 +457,9 @@ final class AgreementDraftComposer
         $sortIssues($unresolved); $sortIssues($errors); $sortIssues($warnings);
 
         $status = $unresolved === [] && $errors === [] ? AgreementDraftStatus::COMPLETE : AgreementDraftStatus::INCOMPLETE;
+        self::diagnostic('compose-before-snapshot-hash');
         $inclusionHash = $inclusionSnapshot->hash();
+        self::diagnostic('compose-after-snapshot-hash');
         $rulesHash = $rules->hash();
         $eventProjection = array_map(static fn(NegotiationEvent $event): array => [
             'sequence' => $event->sequence,
@@ -527,6 +534,7 @@ final class AgreementDraftComposer
             'message' => $issue->message,
             'severity' => $issue->severity,
         ], $items);
+        self::diagnostic('compose-before-content-payload');
         $contentPayload = [
             'sessionContextHash' => $session->contextSnapshotHash(),
             'sessionEvents' => $eventProjection,
@@ -542,11 +550,13 @@ final class AgreementDraftComposer
             'validationErrors' => $issueProjection($errors),
             'warnings' => $issueProjection($warnings),
         ];
+        self::diagnostic('compose-before-content-hash');
         $contentHash = hash('sha256', json_encode(
             $contentPayload,
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
         ));
 
+        self::diagnostic('compose-after-content-hash');
         return new AgreementDraftResult(
             $draftId, $draftVersion, $status, $session->sessionId, $session->matchingRunId,
             $session->requirementProfileId, $session->requirementProfileVersion, $session->requirementProfileHash,
@@ -556,6 +566,11 @@ final class AgreementDraftComposer
             $session->projectId, $session->roleAssignmentId, $session->projectPrincipalId, $session->candidatePrincipalId,
             $contentHash, $terms, $supplemental, $qualifications, $unresolved, $errors, $warnings
         );
+    }
+
+    private static function diagnostic(string $stage): void
+    {
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM AgreementDraft stage: ' . $stage);
     }
 
     private function sourceAssignment(array $provenance): ?array
