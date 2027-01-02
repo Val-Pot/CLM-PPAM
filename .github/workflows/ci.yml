@@ -132,8 +132,15 @@ jobs:
           PYTHONPATH: CLM
           NO_PROXY: 127.0.0.1,localhost
         run: python CLM/tests/review/check_bridge.py
-      - name: Validate 100x100 PPAM ranking through the default CLM client
+      - name: Repeat 100x100 PPAM ranking five times with diagnostics
         env:
           PYTHONPATH: CLM
           NO_PROXY: 127.0.0.1,localhost
-        run: python CLM/tests/review7/check_large_ranking_http.py
+          PPAM_DIAGNOSTICS: '1'
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3 4 5; do
+            echo "::group::100x100 ranking diagnostic attempt ${attempt}/5"
+            python CLM/tests/review7/check_large_ranking_http.py
+            echo "::endgroup::"
+          done
