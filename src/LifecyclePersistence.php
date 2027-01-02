@@ -451,7 +451,6 @@ SQL);
     private function transaction(callable $operation): mixed
     {
         $nested = $this->transactionDepth > 0 || $this->pdo->inTransaction();
-        $diagnostic($nested ? 'state-checked-nested' : 'state-checked-root');
         $savepoint = 'ppam_lifecycle_' . (++$this->transactionSequence);
         $this->pdo->exec($nested ? 'SAVEPOINT ' . $savepoint : 'BEGIN IMMEDIATE');
         $this->transactionDepth++;
@@ -601,9 +600,7 @@ SQL);
             ], $profile->rules),
             'minimumCoverageBasisPoints' => $profile->minimumCoverageBasisPoints,
         ];
-        $diagnostic('payload-built-' . count($payload['rules']));
         $json = CanonicalJson::encodeArray($payload);
-        $diagnostic('json-encoded-' . strlen($json));
         $hash = hash('sha256', $json);
         $q = $this->pdo->prepare('SELECT content_hash FROM ppam_ranking_profiles WHERE profile_id=? AND version=?');
         $q->execute([$profile->profileId, $profile->version]);
@@ -653,7 +650,6 @@ SQL);
         RankingEngine $engine, string $runId, string $createdAt,
         string $rankingProfileId, int $rankingProfileVersion, array $candidateRunIds,
     ): RankingRunResult {
-        $diagnostic('start-' . count($candidateRunIds));
         if ($runId === '' || $candidateRunIds === []) {
             throw new DomainException('Ranking run identity and persisted candidate mapping are required.');
         }
@@ -670,7 +666,6 @@ SQL);
             }
             $candidateResults[$participantId] = $matching;
         }
-        $diagnostic('matching-loaded-' . count($candidateResults));
         try {
             $result = $engine->rankPilot($runId, $createdAt, $profile, $candidateResults);
         } catch (Throwable $error) {
@@ -709,7 +704,6 @@ SQL);
             ], $result->candidates),
         ];
         $json = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
-        $diagnostic('serialize-done-' . strlen($json));
         $hash = hash('sha256', $json);
         $existingQuery = $this->pdo->prepare('SELECT content_hash FROM ppam_persisted_ranking_runs WHERE run_id=?');
         $existingQuery->execute([$runId]);
@@ -732,7 +726,6 @@ SQL);
             $profile, $engine, $runId, $createdAt, $candidateRunIds, $beforePersist, $afterPersist,
         ): mixed {
             $replay = $beforePersist();
-            $diagnostic('after-replay-callback-' . ($replay === null ? 'miss' : 'hit'));
             if ($replay !== null) return $replay;
             $this->saveRankingProfileInTransaction($profile);
             $ranked = $this->rankAndPersistInTransaction(
