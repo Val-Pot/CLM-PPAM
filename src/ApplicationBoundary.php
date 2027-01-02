@@ -1198,6 +1198,7 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
         $expectedProperty = $payload['expectedPropertyRevision'] ?? null;
         $propertyId = $payload['propertyId'] ?? null;
 
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation boundary: before-command-' . $route);
         $next = match ($route) {
             'propose' => (function () use ($payload, $session, $actorId, $principalId, $expectedProperty, $propertyId, $engineIdempotencyKey) {
                 self::assertKeys($payload, ['sessionId','propertyId','value','expectedPropertyRevision']);
@@ -1226,7 +1227,9 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
             default => throw new DomainException('NOT_FOUND'),
         };
 
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation boundary: command-built-' . $route);
         if (count($next->events) > $before) {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation boundary: persistence-start-' . $route);
             $response = $this->lifecycle->appendNegotiationSessionAndThen(
                 $next,
                 $before,
@@ -1235,6 +1238,7 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
                     $issuer, $subject, $operation, $idempotencyKey, $payload, $this->sessionSummary($persisted),
                 ),
             );
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM negotiation boundary: persistence-complete-' . $route);
             return $response;
         }
         if (count($next->events) !== $before) {
