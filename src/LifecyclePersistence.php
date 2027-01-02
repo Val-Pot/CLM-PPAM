@@ -18,6 +18,27 @@ final class LifecycleJsonCodec
         return CanonicalJson::encode($value);
     }
 
+    public static function encodeMatchingResult(MatchingResult $result): string
+    {
+        $properties = array_map(static fn(PropertyMatchResult $property): array => [
+            ...$property->toArray(),
+            'evidenceDecision' => $property->evidenceProvenance(),
+        ], $result->properties);
+
+        return CanonicalJson::encode([
+            'runId' => $result->runId,
+            'createdAt' => $result->createdAt,
+            'evaluationInstant' => $result->evaluationInstant,
+            'inputSnapshotHash' => $result->inputSnapshotHash,
+            'matchingRuleSetVersion' => $result->matchingRuleSetVersion,
+            'eligibility' => $result->eligibility->value,
+            'agreementReadiness' => $result->agreementReadiness->value,
+            'properties' => $properties,
+            'auditTrace' => $result->auditTrace,
+            'inputRefs' => $result->inputRefs,
+        ]);
+    }
+
     public static function encodeNegotiationContext(NegotiationSession $session): string
     {
         $requirements = $session->requirements;
@@ -264,7 +285,7 @@ final class LifecycleJsonCodec
  */
 final class SqliteLifecycleRepository
 {
-    private int $transactionSequence = 0;
+private int $transactionSequence = 0;
     private int $transactionDepth = 0;
 
     public function __construct(private readonly PDO $pdo)
@@ -529,9 +550,14 @@ SQL);
 
     public function saveMatchingRun(MatchingResult $result): void
     {
-        $json = LifecycleJsonCodec::encode($result);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: before-encode');
+        $json = LifecycleJsonCodec::encodeMatchingResult($result);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: after-encode bytes=' . strlen($json));
         $hash = hash('sha256', $json);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: after-hash');
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: before-transaction');
         $this->transaction(function () use ($result, $json, $hash): void {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: transaction-enter');
             $q = $this->pdo->prepare('SELECT content_hash FROM ppam_matching_runs WHERE run_id=?');
             $q->execute([$result->runId]);
             $existing = $q->fetchColumn();
@@ -539,8 +565,10 @@ SQL);
                 if (!hash_equals($existing, $hash)) throw new DomainException('MatchingRun ID already exists with different immutable content.');
                 return;
             }
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: before-insert');
             $this->pdo->prepare('INSERT INTO ppam_matching_runs(run_id,created_at,payload_json,content_hash) VALUES(?,?,?,?)')
                 ->execute([$result->runId, $result->createdAt, $json, $hash]);
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM saveMatchingRun: after-insert');
         });
     }
 
@@ -911,7 +939,7 @@ SQL);
 
     public function loadDraftInclusionSnapshot(string $sessionId, int $draftVersion): DraftInclusionSnapshot
     {
-        $q = $this->pdo->prepare('SELECT snapshot_id,revision,snapshot_hash,payload_json,payload_hash FROM ppam_draft_inclusion_snapshots WHERE session_id=? AND draft_version=? ORDER BY revision DESC LIMIT 1');
+        $q = $this->pdo->prepare('SELECT snapshot_id,draft_version,revision,snapshot_hash,payload_json,payload_hash FROM ppam_draft_inclusion_snapshots WHERE session_id=? AND draft_version=? ORDER BY revision DESC LIMIT 1');
         $q->execute([$sessionId, $draftVersion]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         $q->closeCursor();

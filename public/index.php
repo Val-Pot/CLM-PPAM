@@ -9,6 +9,14 @@ use PPAM\SqliteDisclosureGrantRepository;
 use PPAM\SqliteIdentityRepository;
 use PPAM\SqliteLifecycleRepository;
 
+register_shutdown_function(static function (): void {
+    $error = error_get_last();
+    if (is_array($error) && in_array($error['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true)) {
+        error_log('PPAM fatal shutdown: ' . ($error['message'] ?? 'unknown error')
+            . ' at ' . ($error['file'] ?? 'unknown') . ':' . ($error['line'] ?? 0));
+    }
+});
+
 function ppam_diagnostic(string $stage, string $requestId): void
 {
     if (getenv('PPAM_DIAGNOSTICS') === '1') {
@@ -29,7 +37,7 @@ function ppam_response(int $status, array $body): never
 function ppam_public_error(Throwable $error, string $requestId): never
 {
     $message = $error instanceof DomainException ? $error->getMessage() : '';
-    if (!$error instanceof DomainException || $message === 'IDEMPOTENCY_RESPONSE_INTEGRITY_FAILURE') {
+if (!$error instanceof DomainException || $message === 'IDEMPOTENCY_RESPONSE_INTEGRITY_FAILURE') {
         error_log('PPAM internal failure [' . $requestId . ']: ' . get_class($error) . ': ' . $error->getMessage());
     }
     $status = match (true) {
@@ -38,7 +46,7 @@ function ppam_public_error(Throwable $error, string $requestId): never
         in_array($message, ['SERVICE_UNAUTHENTICATED'], true) => 401,
         in_array($message, ['FORBIDDEN', 'PPAM_IDENTITY_NOT_MAPPED'], true) => 403,
         $message === 'NOT_FOUND' || str_ends_with($message, 'not found.') => 404,
-        str_contains($message, 'STALE_') || $message === 'IDEMPOTENCY_CONFLICT' => 409,
+        str_contains($message, 'STALE_') || in_array($message, ['STATE_CONFLICT', 'IDEMPOTENCY_CONFLICT'], true) => 409,
         $message === 'IDEMPOTENCY_RESPONSE_INTEGRITY_FAILURE' => 500,
         default => $error instanceof DomainException ? 422 : 500,
     };

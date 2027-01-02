@@ -595,6 +595,9 @@ $inclusion = $app->decideDraftInclusion($projectIdentity['issuer'], $projectIden
 appAssert($inclusion['revision'] === 2 && count($inclusion['decisions']) === 1
     && $inclusion['decisions'][0]['decision'] === 'INCLUDE' && $inclusion['decisions'][0]['decisionRevision'] === 1,
     'Project-side inclusion must append a provenance-bearing snapshot revision.');
+$persistedInclusion = $app->getDraftInclusionSnapshot($projectIdentity['issuer'], $projectIdentity['subject'], $sessionId, 1);
+appAssert($persistedInclusion === $inclusion,
+    'Persisted draft inclusion snapshot must round-trip its selected draft version, revision, identity and decisions.');
 appAssert($app->decideDraftInclusion($projectIdentity['issuer'], $projectIdentity['subject'], $inclusionPayload, 'draft-inclusion-language-1') === $inclusion,
     'Draft inclusion retry must replay the original immutable snapshot.');
 $changedInclusionPayload = $inclusionPayload; $changedInclusionPayload['reason'] = 'Different intent';
@@ -624,7 +627,7 @@ $pdo->exec("CREATE TRIGGER ppam_test_fail_inclusion_receipt BEFORE INSERT ON ppa
 try {
     appThrows(fn() => $app->decideDraftInclusion($projectIdentity['issuer'], $projectIdentity['subject'],
         ['sessionId' => $sessionId, 'draftVersion' => 3, 'propertyId' => 'p-language', 'decision' => 'INCLUDE', 'expectedRevision' => 1],
-        'draft-inclusion-atomic-fail'), 'forced inclusion receipt failure');
+        'draft-inclusion-atomic-fail'), 'PPAM lifecycle persistence conflict.');
     $rolledBackInclusion = $app->getDraftInclusionSnapshot($projectIdentity['issuer'], $projectIdentity['subject'], $sessionId, 3);
     appAssert($rolledBackInclusion['revision'] === 1 && $rolledBackInclusion['decisions'] === [],
         'Inclusion snapshot must roll back when its idempotency receipt cannot be persisted.');
@@ -881,6 +884,16 @@ try {
         'HTTP retry of start must replay the original OPEN/0 response after session progress.');
     appAssert($httpStarted['status'] === 'OPEN' && $httpStarted['rankingRunId'] === $httpRanking['runId'], 'HTTP negotiation must pin the selected RankingRun.');
 
+    try {
+        $httpCall('negotiations/propose', [
+            'sessionId' => $httpSessionId, 'propertyId' => 'p-rate',
+            'value' => 31, 'expectedPropertyRevision' => 9,
+        ], 'http-propose-stale-001', $candidateIdentity);
+        throw new RuntimeException('A stale negotiation property revision must be rejected.');
+    } catch (RuntimeException $error) {
+        appAssert(str_contains($error->getMessage(), 'STATE_CONFLICT'),
+            'A stale expected revision must be exposed through HTTP as STATE_CONFLICT, not DOMAIN_REJECTED.');
+    }
     $httpProposalPayload = ['sessionId' => $httpSessionId, 'propertyId' => 'p-rate', 'value' => 30, 'expectedPropertyRevision' => 0];
     $httpProposalResponse = $httpCall('negotiations/propose', $httpProposalPayload, 'http-propose-rate-001', $candidateIdentity);
     // Restart the actual public HTTP process after a committed command. The

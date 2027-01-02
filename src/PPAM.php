@@ -1084,15 +1084,51 @@ final class MatchingEngine
             'evaluationInstant' => $input->evaluationInstant,
             'matchingRuleSetVersion' => $input->matchingRuleSetVersion,
         ];
-        return new MatchingResult($input->runId, $input->createdAt, $input->evaluationInstant, CanonicalJson::hash($hashPayload), $input->matchingRuleSetVersion, $eligibility, $readiness, $results, $auditTrace, [
+        $inputHash = CanonicalJson::hash($hashPayload);
+        $requirementProfilePayload = [
+            'profileId' => $input->requirements->profileId,
+            'version' => $input->requirements->version,
+            'projectId' => $input->requirements->projectId,
+            'roleTemplateId' => $input->requirements->roleTemplateId,
+            'roleTemplateVersion' => $input->requirements->roleTemplateVersion,
+            'properties' => array_map(static fn(RequirementProperty $property): array => [
+                'definition' => [
+                    'propertyId' => $property->definition->propertyId,
+                    'version' => $property->definition->version,
+                    'code' => $property->definition->code,
+                    'valueType' => $property->definition->valueType,
+                    'cardinality' => $property->definition->cardinality,
+                    'allowedValues' => $property->definition->allowedValues,
+                ],
+                'level' => $property->level->value,
+                'comparator' => $property->comparator->value,
+                'constraint' => $property->constraint,
+                'evidenceRequired' => $property->evidenceRequired,
+                'negotiable' => $property->negotiable,
+                'missingEligibility' => $property->missingEligibility->value,
+                'unverifiedEligibility' => $property->unverifiedEligibility->value,
+                'rejectedEligibility' => $property->rejectedEligibility->value,
+            ], $sortedRequirements),
+        ];
+        // The payload is already an explicit scalar/array DTO, and the
+        // persisted RequirementProfile codec stores associative keys in
+        // canonical order. Hash its JSON directly rather than reflecting over
+        // domain objects a second time in the matching request.
+        $requirementProfileJson = json_encode(
+            $requirementProfilePayload,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+        );
+        $requirementProfileHash = hash('sha256', $requirementProfileJson);
+        $result = new MatchingResult($input->runId, $input->createdAt, $input->evaluationInstant, $inputHash, $input->matchingRuleSetVersion, $eligibility, $readiness, $results, $auditTrace, [
             'requirementProfile' => ['id' => $input->requirements->profileId, 'version' => $input->requirements->version],
-            'requirementProfileHash' => CanonicalJson::hash(['profileId' => $input->requirements->profileId, 'version' => $input->requirements->version, 'projectId' => $input->requirements->projectId, 'roleTemplateId' => $input->requirements->roleTemplateId, 'roleTemplateVersion' => $input->requirements->roleTemplateVersion, 'properties' => $sortedRequirements]),
+            'requirementProfileHash' => $requirementProfileHash,
             'participantId' => $input->roleAssignment->participantId,
             'roleAssignmentId' => $input->roleAssignment->roleAssignmentId,
             'profileSnapshots' => $input->projection->profileRefs,
             'disclosureSnapshotId' => $input->disclosureSnapshot->snapshotId,
             'disclosureGrantRevisions' => $input->projection->grantRefs,
         ]);
+        return $result;
     }
 
     private function evaluateAssignment(RequirementProperty $requirement, PropertyAssignment $assignment, MatchingInput $input): PropertyMatchResult
