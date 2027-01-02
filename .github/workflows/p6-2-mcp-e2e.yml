@@ -8,6 +8,7 @@ on:
     branches:
       - feat/p6-2-ppam-ci-http-service
       - feat/ppam-draft-persistence-integrity
+      - debug/negotiation-complete-crash-boundary
 
 permissions:
   contents: read
