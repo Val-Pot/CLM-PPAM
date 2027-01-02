@@ -73,9 +73,24 @@ final readonly class DraftInclusionSnapshot
 
     public function hash(): string
     {
-        $decisions = $this->decisions;
-        usort($decisions, static fn(DraftInclusionDecision $a, DraftInclusionDecision $b): int => $a->propertyId <=> $b->propertyId);
-        return CanonicalJson::hash(['snapshotId' => $this->snapshotId, 'sessionId' => $this->sessionId,
+        $decisions = array_map(static fn(DraftInclusionDecision $decision): array => [
+            'sessionId' => $decision->sessionId,
+            'propertyId' => $decision->propertyId,
+            'definitionVersion' => $decision->definitionVersion,
+            'decision' => $decision->decision->value,
+            'decisionRevision' => $decision->decisionRevision,
+            'actorId' => $decision->actorId,
+            'principalId' => $decision->principalId,
+            'authorityReference' => $decision->authorityReference,
+            'decidedAt' => $decision->decidedAt,
+            'reason' => $decision->reason,
+            'sourcePolicy' => $decision->sourcePolicy,
+            'draftRevision' => $decision->draftRevision,
+        ], $this->decisions);
+        usort($decisions, static fn(array $a, array $b): int => $a['propertyId'] <=> $b['propertyId']);
+        // Hash only the explicit wire representation. Reflecting readonly decision
+        // objects here can recurse through enum/DateTime internals under PHP 8.2.
+        return CanonicalJson::hashLegacy(['snapshotId' => $this->snapshotId, 'sessionId' => $this->sessionId,
             'revision' => $this->revision, 'draftVersion' => $this->draftVersion, 'decisions' => $decisions]);
     }
 
