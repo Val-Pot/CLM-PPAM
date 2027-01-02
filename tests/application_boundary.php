@@ -270,7 +270,7 @@ try {
 // Receipt insertion failure must roll back the MatchingRun written earlier
 // in the same transaction, not leave an orphaned side effect.
 $failedReceiptKey = 'matching-receipt-failure';
-$failedReceiptRunId = 'matching-' . substr(hash('sha256', $projectIdentity['issuer'] . "\\0" . $projectIdentity['subject'] . "\\0" . $failedReceiptKey), 0, 32);
+$failedReceiptRunId = 'matching-' . substr(hash('sha256', $projectIdentity['issuer'] . "\0" . $projectIdentity['subject'] . "\0" . $failedReceiptKey), 0, 32);
 $beforeFailedReceipt = (int) $pdo->query('SELECT COUNT(*) FROM ppam_matching_runs')->fetchColumn();
 $pdo->exec("CREATE TRIGGER ppam_test_fail_matching_receipt BEFORE INSERT ON ppam_application_idempotency WHEN NEW.operation='matching.run' AND NEW.idempotency_key='matching-receipt-failure' BEGIN SELECT RAISE(ABORT, 'test receipt failure'); END");
 try {
@@ -528,7 +528,7 @@ try {
 $atomicRankingProfile = $directRankingProfile;
 $atomicRankingProfile['profileId'] = 'atomic-ranking-profile-rollback';
 $atomicPayload = ['matchingRunIds' => [$matching['runId']], 'rankingProfile' => $atomicRankingProfile];
-$atomicRunId = 'ranking-' . substr(hash('sha256', $projectIdentity['issuer'] . "\\0" . $projectIdentity['subject'] . "\\0atomic-ranking-failure"), 0, 32);
+$atomicRunId = 'ranking-' . substr(hash('sha256', $projectIdentity['issuer'] . "\0" . $projectIdentity['subject'] . "\\0atomic-ranking-failure"), 0, 32);
 $pdo->exec("CREATE TRIGGER ppam_test_fail_ranking_response BEFORE INSERT ON ppam_ranking_runs BEGIN SELECT RAISE(ABORT, 'forced response persistence failure'); END");
 try {
     appThrows(fn() => $app->rankMatchingRuns(

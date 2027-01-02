@@ -103,7 +103,7 @@ SQL);
             $q->execute([$row['issuer'],$row['subject']]);
             if ($q->fetchColumn()) continue;
             $status = $row['status'] === 'DISABLED' ? 'DISABLED' : 'ACTIVE';
-            $id='binding-'.substr(hash('sha256',$row['issuer']."\\0".$row['subject']."\\0".$row['actor_id']),0,28);
+            $id='binding-'.substr(hash('sha256',$row['issuer']."\0".$row['subject']."\0".$row['actor_id']),0,28);
             $pdo->prepare("INSERT INTO ppam_identity_binding_current VALUES(?,?,?,?,?,?)")
                 ->execute([$row['issuer'],$row['subject'],$row['actor_id'],$id,$status,$row['created_at']]);
             $pdo->prepare("INSERT OR IGNORE INTO ppam_identity_binding_events VALUES(?,?,?,?,?,'BOUND','legacy-migration','Imported existing immutable binding',?,NULL)")
@@ -571,7 +571,7 @@ SQL);
         $requirements = $this->lifecycle->loadRequirementProfile($requirementId, $requirementVersion);
         $profiles = $this->profileSnapshotsFor($role);
         $createdAt = $batchCreatedAt ?? $this->now();
-        $runId = 'matching-' . substr(hash('sha256', $issuer . "\\0" . $subject . "\\0" . $idempotencyKey), 0, 32);
+        $runId = 'matching-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
 
         try {
             $existing = $this->lifecycle->loadMatchingRun($runId);
@@ -1260,7 +1260,7 @@ SQL);
         if($replay=$this->idempotentReplay($issuer,$subject,$operation,$idempotencyKey,$payload)) return $replay;
         $before=$session->replay()->sessionRevision;
         $next=$this->negotiation->closeByAdministrator($session,$admin->actorId,$expectedRevision,$reason,
-            hash('sha256',$issuer."\\0".$subject."\\0admin-close\\0".$idempotencyKey));
+            hash('sha256',$issuer."\0".$subject."\\0admin-close\\0".$idempotencyKey));
         if(count($next->events)!==$before+1) throw new DomainException('STATE_CONFLICT');
         return $this->lifecycle->appendNegotiationSessionAndThen(
             $next,$before,
