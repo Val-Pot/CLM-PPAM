@@ -953,11 +953,14 @@ SQL);
                 }
             }
             for ($i = $expectedRevision; $i < count($session->events); $i++) {
+                if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle append: before-event-insert-' . $session->events[$i]->type->value);
                 $this->insertEvent($session->sessionId, $session->events[$i]);
+                if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle append: after-event-insert-' . $session->events[$i]->type->value);
             }
             $update = $this->pdo->prepare('UPDATE ppam_negotiation_session_heads SET revision=? WHERE session_id=? AND revision=?');
             $update->execute([count($session->events), $session->sessionId, $expectedRevision]);
             if ($update->rowCount() !== 1) throw new DomainException('STALE_SESSION_REVISION: concurrent command won the session revision.');
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM lifecycle append: head-updated');
             return $session;
     }
 
