@@ -102,6 +102,8 @@ All operations use POST so that filters and command DTOs have one bounded, valid
 | `POST /negotiations/get` | Query | Read session state and event provenance |
 | `POST /drafts/compose` | Command | Compose a deterministic non-binding draft from trusted snapshots |
 | `POST /drafts/get` | Query | Read a bounded draft and validation state |
+| `POST /drafts/inclusion/decide` | Command | Append a project-side INCLUDE or EXCLUDE decision for a non-CONTRACTUAL, non-MANDATORY property |
+| `POST /drafts/inclusion/get` | Query | Read the latest immutable inclusion snapshot for a session and draft version |
 
 The route table is a candidate fixed vocabulary for the adapter. An operation is not considered implemented merely because its route exists. Each route must have a strict request DTO, response DTO, authorization rule and acceptance tests before registration in the CLM CI MCP adapter.
 
@@ -209,3 +211,8 @@ CI-only tools use a separate test registry. No PPAM tool is added to the product
 This contract does not provide production readiness. It does not implement provider-backed identity mapping for PPAM, persistent authorization, durable storage, trusted MatchingRun orchestration, live disclosure revalidation, multi-process atomicity, legal signatures, a binding agreement, or any CLM economic effect.
 
 PPAM remains a separate domain service. It creates no CLM Agreement, AgreementVersion, ACL, reserve, obligation, principal, repayment, settlement or LedgerEntry.
+
+
+### Draft inclusion lifecycle
+
+The private boundary exposes `drafts/inclusion/decide` and `drafts/inclusion/get`. Only the active project-side principal may issue an inclusion decision in this pilot. The candidate may read the resulting snapshot but cannot set project-side draft scope. CONTRACTUAL properties are mandatory by policy and MANDATORY properties remain qualification records; neither may be overridden. Each command carries a draft version and expected snapshot revision. PPAM validates the exact property definition version pinned by the session, appends an immutable snapshot revision, and stores its idempotency receipt in the same SQLite transaction. Stale revisions and changed idempotency payloads fail closed. A composed draft version is frozen; changes require a new draft version. Draft composition consumes and pins the exact snapshot revision and hash.

@@ -588,10 +588,49 @@ $lateProposalReplay = $app->negotiationCommand($candidateIdentity['issuer'], $ca
 appAssert($lateProposalReplay === $proposalResponse && $lateProposalReplay['revision'] === 1,
     'A delayed retry after later events must replay the original proposal response, not the current session.');
 
+$initialInclusion = $app->getDraftInclusionSnapshot($projectIdentity['issuer'], $projectIdentity['subject'], $sessionId, 1);
+appAssert($initialInclusion['revision'] === 1 && $initialInclusion['decisions'] === [], 'New draft version must begin with an empty inclusion snapshot.');
+$inclusionPayload = ['sessionId' => $sessionId, 'draftVersion' => 1, 'propertyId' => 'p-language', 'decision' => 'INCLUDE', 'expectedRevision' => 1];
+$inclusion = $app->decideDraftInclusion($projectIdentity['issuer'], $projectIdentity['subject'], $inclusionPayload, 'draft-inclusion-language-1');
+appAssert($inclusion['revision'] === 2 && count($inclusion['decisions']) === 1
+    && $inclusion['decisions'][0]['decision'] === 'INCLUDE' && $inclusion['decisions'][0]['decisionRevision'] === 1,
+    'Project-side inclusion must append a provenance-bearing snapshot revision.');
+appAssert($app->decideDraftInclusion($projectIdentity['issuer'], $projectIdentity['subject'], $inclusionPayload, 'draft-inclusion-language-1') === $inclusion,
+    'Draft inclusion retry must replay the original immutable snapshot.');
+$changedInclusionPayload = $inclusionPayload; $changedInclusionPayload['reason'] = 'Different intent';
+appThrows(fn() => $app->decideDraftInclusion($projectIdentity['issuer'], $projectIdentity['subject'], $changedInclusionPayload, 'draft-inclusion-language-1'), 'IDEMPOTENCY_CONFLICT');
+appThrows(fn() => $app->decideDraftInclusion($candidateIdentity['issuer'], $candidateIdentity['subject'], $inclusionPayload, 'candidate-inclusion-denied'), 'FORBIDDEN');
+$staleInclusionPayload = $inclusionPayload; $staleInclusionPayload['expectedRevision'] = 1;
+appThrows(fn() => $app->decideDraftInclusion($projectIdentity['issuer'], $projectIdentity['subject'], $staleInclusionPayload, 'draft-inclusion-stale-revision'), 'STATE_CONFLICT');
 $draft = $app->composeDraft($projectIdentity['issuer'], $projectIdentity['subject'],
     ['sessionId' => $sessionId, 'draftId' => 'application-draft-1', 'draftVersion' => 1], 'draft-compose-1');
 appAssert(($draft['status'] ?? null) === 'COMPLETE', 'Agreement Draft must compose from the persisted negotiation session.');
 appAssert(count($draft['terms'] ?? []) === 2, 'Draft must contain both agreed contractual terms.');
+appAssert(count($draft['supplemental'] ?? []) === 1 && $draft['supplemental'][0]['propertyId'] === 'p-language'
+    && ($draft['draftInclusionSnapshot']['revision'] ?? null) === 2, 'Draft must consume and pin its durable inclusion snapshot.');
+appThrows(fn() => $app->decideDraftInclusion($projectIdentity['issuer'], $projectIdentity['subject'],
+    ['sessionId' => $sessionId, 'draftVersion' => 1, 'propertyId' => 'p-language', 'decision' => 'EXCLUDE', 'expectedRevision' => 2, 'reason' => 'No longer needed'],
+    'draft-inclusion-after-compose'), 'DRAFT_REVISION_ALREADY_COMPOSED');
+$versionTwoExclusion = $app->decideDraftInclusion($projectIdentity['issuer'], $projectIdentity['subject'],
+    ['sessionId' => $sessionId, 'draftVersion' => 2, 'propertyId' => 'p-language', 'decision' => 'EXCLUDE', 'expectedRevision' => 1, 'reason' => 'Keep outside this draft'],
+    'draft-inclusion-language-v2');
+appAssert($versionTwoExclusion['revision'] === 2 && $versionTwoExclusion['decisions'][0]['decision'] === 'EXCLUDE',
+    'A new draft version must have an independent inclusion lifecycle and explicit exclusion reason.');
+$draftV2 = $app->composeDraft($projectIdentity['issuer'], $projectIdentity['subject'],
+    ['sessionId' => $sessionId, 'draftId' => 'application-draft-1', 'draftVersion' => 2], 'draft-compose-2');
+appAssert(($draftV2['status'] ?? null) === 'COMPLETE' && ($draftV2['supplemental'] ?? []) === [],
+    'Explicit exclusion must keep the optional property outside the next draft version.');
+$pdo->exec("CREATE TRIGGER ppam_test_fail_inclusion_receipt BEFORE INSERT ON ppam_application_idempotency WHEN NEW.operation='drafts.inclusion.decide' AND NEW.idempotency_key='draft-inclusion-atomic-fail' BEGIN SELECT RAISE(ABORT, 'forced inclusion receipt failure'); END");
+try {
+    appThrows(fn() => $app->decideDraftInclusion($projectIdentity['issuer'], $projectIdentity['subject'],
+        ['sessionId' => $sessionId, 'draftVersion' => 3, 'propertyId' => 'p-language', 'decision' => 'INCLUDE', 'expectedRevision' => 1],
+        'draft-inclusion-atomic-fail'), 'forced inclusion receipt failure');
+    $rolledBackInclusion = $app->getDraftInclusionSnapshot($projectIdentity['issuer'], $projectIdentity['subject'], $sessionId, 3);
+    appAssert($rolledBackInclusion['revision'] === 1 && $rolledBackInclusion['decisions'] === [],
+        'Inclusion snapshot must roll back when its idempotency receipt cannot be persisted.');
+} finally {
+    $pdo->exec('DROP TRIGGER IF EXISTS ppam_test_fail_inclusion_receipt');
+}
 $draftReplay = $app->composeDraft($projectIdentity['issuer'], $projectIdentity['subject'],
     ['sessionId' => $sessionId, 'draftId' => 'application-draft-1', 'draftVersion' => 1], 'draft-compose-1');
 appAssert($draftReplay === $draft, 'A repeated draft compose must replay the original immutable draft response.');
@@ -902,6 +941,15 @@ try {
     appAssert($httpProposalReplay === $httpProposalResponse && $httpProposalReplay['revision'] === 1,
         'HTTP delayed retry must replay the original proposal response after later events.');
 
+    $httpInclusion = $httpCall('drafts/inclusion/decide', [
+        'sessionId' => $httpSessionId, 'draftVersion' => 1, 'propertyId' => 'p-language',
+        'decision' => 'INCLUDE', 'expectedRevision' => 1,
+    ], 'http-draft-inclusion-001', $projectIdentity);
+    appAssert(($httpInclusion['revision'] ?? null) === 2 && ($httpInclusion['decisions'][0]['decision'] ?? null) === 'INCLUDE',
+        'Signed HTTP inclusion command must persist the project-side decision.');
+    $httpInclusionRead = $httpCall('drafts/inclusion/get', ['sessionId' => $httpSessionId, 'draftVersion' => 1], '', $candidateIdentity);
+    appAssert(($httpInclusionRead['hash'] ?? null) === ($httpInclusion['hash'] ?? null),
+        'Both authorized principals must read the same immutable inclusion snapshot.');
     $httpDraft = $httpCall('drafts/compose', [
         'sessionId' => $httpSessionId,
         'draftId' => 'http-application-draft-001',
@@ -911,6 +959,10 @@ try {
         'HTTP Agreement Draft must be composed from persisted negotiation state.');
     appAssert(count($httpDraft['terms'] ?? []) === 2,
         'HTTP Agreement Draft must include both accepted contractual terms.');
+    appAssert(count($httpDraft['supplemental'] ?? []) === 1
+        && ($httpDraft['supplemental'][0]['propertyId'] ?? null) === 'p-language'
+        && ($httpDraft['draftInclusionSnapshot']['revision'] ?? null) === 2,
+        'HTTP draft must pin the durable inclusion snapshot.');
     $httpDraftReplay = $httpCall('drafts/compose', [
         'sessionId' => $httpSessionId,
         'draftId' => 'http-application-draft-001',

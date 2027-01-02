@@ -103,3 +103,6 @@ The adapter is a private application boundary, not a complete hosting
 configuration. Production deployment must still provide TLS/private ingress,
 secret management and rotation, SQLite file permissions, backups, monitoring,
 rate limiting, and a controlled identity-provisioning procedure.
+
+
+Draft inclusion is a separate project-side command lifecycle. The private `drafts/inclusion/decide` command accepts a session, draft version, property, INCLUDE/EXCLUDE decision, expected snapshot revision, and optional reason. PPAM derives actor and principal from its own active membership; the caller cannot supply identity or authority. Both authorized negotiation principals can read the snapshot. Each revision is append-only and transactionally paired with the command idempotency receipt.

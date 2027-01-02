@@ -72,3 +72,10 @@ CI runs this test on the single declared PHP 8.2 target. The same workflow also 
 PPAM command responses are stored in `ppam_application_idempotency`, scoped by exact verified issuer, subject, operation and idempotency key. The ledger is append-only: SQLite rejects update and delete attempts. Each response is sealed with SHA-256 over the exact stored JSON bytes; replay validates the input hash and response seal before decoding or returning the prior result. Legacy receipts are checked for valid JSON and a valid input hash, then sealed during an atomic schema upgrade.
 
 Single MatchingRun creation now holds one SQLite write transaction across idempotency lookup, authorization, trusted input resolution, immutable MatchingRun persistence and response receipt insertion. Concurrent retries therefore serialize and return the original receipt; a conflicting payload or corrupted response fails closed. MatchingBatch calls use nested savepoints on the same connection, preserving the batch-level atomic unit.
+
+
+### Draft inclusion snapshots
+
+Draft inclusion is persisted independently from negotiation acceptance. Each `(session_id, draft_version)` has an immutable sequence of snapshot revisions. A command checks the expected revision under `BEGIN IMMEDIATE`, validates that the property is in the pinned requirement profile and is neither CONTRACTUAL nor MANDATORY, then appends a snapshot containing the effective decision per property. Each decision records its revision, actor, principal, timestamp, action and required exclusion reason. The snapshot has a semantic hash and a SHA-256 seal over the exact stored JSON.
+
+The project-side principal is the only decision-maker in this pilot; the candidate has read access but cannot set draft scope. A composed draft pins the exact inclusion snapshot ID, revision and hash. Once a draft version is composed, its inclusion snapshot is frozen; changes require a new draft version. The decision, snapshot append and application idempotency receipt share one SQLite transaction. Stale revisions and changed idempotency payloads fail closed.
