@@ -237,6 +237,50 @@ final readonly class AgreementDraftResult implements \JsonSerializable
 
     public function jsonSerialize(): array
     {
+        // Return an explicit wire DTO. Do not let json_encode recursively reflect
+        // readonly domain objects/enums in the long-lived PHP 8.2 HTTP worker.
+        $terms = array_map(static fn(AgreementDraftTerm $term): array => [
+            'propertyId' => $term->propertyId,
+            'propertyCode' => $term->propertyCode,
+            'definitionVersion' => $term->definitionVersion,
+            'value' => $term->value,
+            'displayValue' => $term->displayValue,
+            'requirementLevel' => $term->requirementLevel->value,
+            'acceptedProposalRevision' => $term->acceptedProposalRevision,
+            'valueHash' => $term->valueHash,
+            'proposalEventSequence' => $term->proposalEventSequence,
+            'proposalEventId' => $term->proposalEventId,
+            'acceptanceEventSequence' => $term->acceptanceEventSequence,
+            'acceptanceEventId' => $term->acceptanceEventId,
+            'proposerPrincipalId' => $term->proposerPrincipalId,
+            'acceptingPrincipalId' => $term->acceptingPrincipalId,
+            'valueOrigin' => $term->valueOrigin,
+            'sourceAssignment' => $term->sourceAssignment,
+            'evidence' => $term->evidence,
+            'inclusionPolicy' => $term->inclusionPolicy,
+            'inclusionDecision' => $term->inclusionDecision,
+        ], $this->terms);
+        $qualifications = array_map(static fn(AgreementDraftQualification $item): array => [
+            'propertyId' => $item->propertyId,
+            'propertyCode' => $item->propertyCode,
+            'definitionVersion' => $item->definitionVersion,
+            'outcome' => $item->outcome->value,
+            'status' => $item->status,
+            'resolvedValue' => $item->resolvedValue,
+            'evidenceState' => $item->evidenceState->value,
+            'sourceAssignment' => $item->sourceAssignment,
+            'evidence' => $item->evidence,
+            'reasonCodes' => $item->reasonCodes,
+            'explanation' => $item->explanation,
+        ], $this->qualifications);
+        $issues = static fn(array $items): array => array_map(static fn(AgreementDraftIssue $issue): array => [
+            'propertyId' => $issue->propertyId,
+            'propertyCode' => $issue->propertyCode,
+            'code' => $issue->code,
+            'message' => $issue->message,
+            'severity' => $issue->severity,
+        ], $items);
+
         return [
             'draftId' => $this->draftId, 'draftVersion' => $this->draftVersion, 'status' => $this->status->value,
             'sessionId' => $this->sessionId, 'matchingRunId' => $this->matchingRunId,
@@ -246,8 +290,8 @@ final readonly class AgreementDraftResult implements \JsonSerializable
             'compositionRuleSet' => ['id' => $this->compositionRuleSetId, 'version' => $this->compositionRuleSetVersion, 'hash' => $this->compositionRuleSetHash],
             'projectId' => $this->projectId, 'roleAssignmentId' => $this->roleAssignmentId,
             'projectPrincipalId' => $this->projectPrincipalId, 'candidatePrincipalId' => $this->candidatePrincipalId,
-            'contentHash' => $this->contentHash, 'terms' => $this->terms, 'supplemental' => $this->supplemental, 'qualifications' => $this->qualifications,
-            'unresolved' => $this->unresolved, 'validationErrors' => $this->validationErrors, 'warnings' => $this->warnings,
+            'contentHash' => $this->contentHash, 'terms' => $terms, 'supplemental' => $this->supplemental, 'qualifications' => $qualifications,
+            'unresolved' => $issues($this->unresolved), 'validationErrors' => $issues($this->validationErrors), 'warnings' => $issues($this->warnings),
             'bindingNotice' => 'Non-binding PPAM draft. Not signed, legally validated, or registered in CLM.',
         ];
     }
