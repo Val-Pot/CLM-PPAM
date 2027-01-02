@@ -1364,7 +1364,7 @@ SQL);
             usort($decisions, static fn(DraftInclusionDecision $a, DraftInclusionDecision $b): int => $a->propertyId <=> $b->propertyId);
             $next = new DraftInclusionSnapshot(
                 'inclusion-' . substr(hash('sha256', $sessionId . ':' . $draftVersion . ':' . ($expectedRevision + 1)), 0, 24),
-                $sessionId, $expectedRevision + 1, $decisions,
+                $sessionId, $expectedRevision + 1, $decisions, $draftVersion,
             );
             $this->lifecycle->saveDraftInclusionSnapshot($next, $draftVersion, $expectedRevision,
                 (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.uP'));

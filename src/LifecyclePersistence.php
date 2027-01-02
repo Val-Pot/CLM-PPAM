@@ -916,7 +916,7 @@ SQL);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         $q->closeCursor();
         if (!is_array($row)) {
-            return new DraftInclusionSnapshot('inclusion-' . substr(hash('sha256', $sessionId . ':' . $draftVersion . ':1'), 0, 24), $sessionId, 1, []);
+            return new DraftInclusionSnapshot('inclusion-' . substr(hash('sha256', $sessionId . ':' . $draftVersion . ':1'), 0, 24), $sessionId, 1, [], $draftVersion);
         }
         $json = $row['payload_json'];
         if (!is_string($json) || !is_string($row['payload_hash']) || !hash_equals((string) $row['payload_hash'], hash('sha256', $json))) {
@@ -925,7 +925,7 @@ SQL);
         $payload = json_decode($json, true, 128, JSON_THROW_ON_ERROR);
         if (!is_array($payload) || ($payload['snapshotId'] ?? null) !== $row['snapshot_id']
             || ($payload['sessionId'] ?? null) !== $sessionId || ($payload['revision'] ?? null) !== (int) $row['revision']
-            || !is_array($payload['decisions'] ?? null)) {
+            || ($payload['draftVersion'] ?? null) !== (int) $row['draft_version'] || !is_array($payload['decisions'] ?? null)) {
             throw new DomainException('Persisted draft inclusion snapshot metadata is inconsistent.');
         }
         $decisions = [];
@@ -944,7 +944,7 @@ SQL);
                 throw new DomainException('Persisted draft inclusion decision has an unknown action.');
             }
         }
-        $snapshot = new DraftInclusionSnapshot((string) $row['snapshot_id'], $sessionId, (int) $row['revision'], $decisions);
+        $snapshot = new DraftInclusionSnapshot((string) $row['snapshot_id'], $sessionId, (int) $row['revision'], $decisions, (int) $row['draft_version']);
         if (!hash_equals((string) $row['snapshot_hash'], $snapshot->hash())) throw new DomainException('Persisted draft inclusion snapshot semantic hash is invalid.');
         return $snapshot;
     }
@@ -952,7 +952,7 @@ SQL);
     public function saveDraftInclusionSnapshot(DraftInclusionSnapshot $snapshot, int $draftVersion, int $expectedRevision, string $createdAt): void
     {
         $this->transaction(function () use ($snapshot, $draftVersion, $expectedRevision, $createdAt): void {
-            if ($draftVersion < 1 || $snapshot->revision !== $expectedRevision + 1 || $snapshot->decisions === []) {
+            if ($draftVersion < 1 || $snapshot->draftVersion !== $draftVersion || $snapshot->revision !== $expectedRevision + 1 || $snapshot->decisions === []) {
                 throw new DomainException('INVALID_REQUEST');
             }
             foreach ($snapshot->decisions as $decision) {
@@ -971,7 +971,7 @@ SQL);
             $current->closeCursor();
             if ($currentRevision !== $expectedRevision) throw new DomainException('STATE_CONFLICT');
             $payload = ['snapshotId' => $snapshot->snapshotId, 'sessionId' => $snapshot->sessionId,
-                'revision' => $snapshot->revision, 'decisions' => $snapshot->decisions];
+                'revision' => $snapshot->revision, 'draftVersion' => $snapshot->draftVersion, 'decisions' => $snapshot->decisions];
             $json = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
             $this->pdo->prepare('INSERT INTO ppam_draft_inclusion_snapshots(session_id,draft_version,revision,snapshot_id,snapshot_hash,payload_json,payload_hash,created_at) VALUES(?,?,?,?,?,?,?,?)')
                 ->execute([$snapshot->sessionId, $draftVersion, $snapshot->revision, $snapshot->snapshotId,

@@ -47,20 +47,24 @@ final readonly class DraftInclusionDecision
 
 final readonly class DraftInclusionSnapshot
 {
+    public int $draftVersion;
+
     /** @param list<DraftInclusionDecision> $decisions */
     public function __construct(
         public string $snapshotId,
         public string $sessionId,
         public int $revision,
         public array $decisions,
+        ?int $draftVersion = null,
     ) {
-        if ($snapshotId === '' || $sessionId === '' || $revision < 1 || !array_is_list($decisions)) {
+        $this->draftVersion = $draftVersion ?? $revision;
+        if ($snapshotId === '' || $sessionId === '' || $revision < 1 || $this->draftVersion < 1 || !array_is_list($decisions)) {
             throw new DomainException('Invalid draft inclusion snapshot.');
         }
         $seen = [];
         foreach ($decisions as $decision) {
-            if (!$decision instanceof DraftInclusionDecision || $decision->sessionId !== $sessionId || $decision->draftRevision !== $revision) {
-                throw new DomainException('Draft inclusion decision is outside the pinned session or snapshot revision.');
+            if (!$decision instanceof DraftInclusionDecision || $decision->sessionId !== $sessionId || $decision->draftRevision !== $this->draftVersion) {
+                throw new DomainException('Draft inclusion decision is outside the pinned session or draft version.');
             }
             if (isset($seen[$decision->propertyId])) throw new DomainException('A draft inclusion snapshot may contain only one effective decision per property.');
             $seen[$decision->propertyId] = true;
@@ -71,7 +75,8 @@ final readonly class DraftInclusionSnapshot
     {
         $decisions = $this->decisions;
         usort($decisions, static fn(DraftInclusionDecision $a, DraftInclusionDecision $b): int => $a->propertyId <=> $b->propertyId);
-        return CanonicalJson::hash(['snapshotId' => $this->snapshotId, 'sessionId' => $this->sessionId, 'revision' => $this->revision, 'decisions' => $decisions]);
+        return CanonicalJson::hash(['snapshotId' => $this->snapshotId, 'sessionId' => $this->sessionId,
+            'revision' => $this->revision, 'draftVersion' => $this->draftVersion, 'decisions' => $decisions]);
     }
 
     public function decisionFor(string $propertyId): ?DraftInclusionDecision
@@ -243,7 +248,7 @@ final class AgreementDraftComposer
         CompositionRuleSet $rules,
     ): AgreementDraftResult {
         if ($draftId === '' || $draftVersion < 1) throw new DomainException('Draft ID and positive version are required.');
-        if ($inclusionSnapshot->sessionId !== $session->sessionId) throw new DomainException('Draft inclusion snapshot belongs to another negotiation session.');
+        if ($inclusionSnapshot->sessionId !== $session->sessionId || $inclusionSnapshot->draftVersion !== $draftVersion) throw new DomainException('Draft inclusion snapshot belongs to another negotiation session or draft version.');
 
         $requirements = [];
         foreach ($session->requirements->properties as $requirement) $requirements[$requirement->definition->propertyId] = $requirement;
