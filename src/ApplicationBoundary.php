@@ -1141,7 +1141,21 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
         if ($route === 'complete') {
             $expectedRevision = self::intValue($payload['expectedSessionRevision'] ?? null);
             $reason = null;
-            $commandHash = CanonicalJson::hash(compact('action', 'actorId', 'principalId', 'expectedRevision', 'reason'));
+            // This legacy replay probe contains scalar values only. Match the
+            // NegotiationEngine command hash's canonical key ordering without
+            // invoking recursive object normalization in the HTTP worker.
+            $commandPayload = [
+                'action' => $action->value,
+                'actorId' => $actorId,
+                'principalId' => $principalId,
+                'expectedRevision' => $expectedRevision,
+                'reason' => $reason,
+            ];
+            ksort($commandPayload);
+            $commandHash = hash('sha256', json_encode(
+                $commandPayload,
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+            ));
         } else {
             $propertyId = self::stringValue($payload['propertyId'] ?? null);
             $value = in_array($route, ['propose', 'counterpropose'], true) ? ($payload['value'] ?? null) : null;
