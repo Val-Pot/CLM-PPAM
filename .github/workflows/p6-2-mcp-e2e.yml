@@ -25,7 +25,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Val-Pot/CLM
-          ref: c152a758e83b306b2e77392c170b1c84553f3bba
+          ref: 31d63dd49625b7b9d1217c0ab32a5472c5a13058
           path: CLM
           fetch-depth: 0
 
