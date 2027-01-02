@@ -287,7 +287,17 @@ final readonly class NegotiationSession
         // Preserve the exact pre-rankingRunId hash contract. In particular,
         // authorityGrants were hashed as value objects by CanonicalJson;
         // mapping them to arrays would produce a different legacy digest.
-        return CanonicalJson::hash([
+        // Keep the legacy digest stable while avoiding reflection over grant objects.
+        $authorityGrants = array_map(static fn(NegotiationAuthorityGrant $grant): array => [
+            'actorId' => $grant->actorId,
+            'principalId' => $grant->principalId,
+            'authorityReference' => $grant->authorityReference,
+            'actions' => $grant->actions,
+            'propertyIds' => $grant->propertyIds,
+            'validFrom' => $grant->validFrom,
+            'validUntil' => $grant->validUntil,
+        ], $this->authorityGrants);
+        return CanonicalJson::hashLegacy([
             'sessionId' => $this->sessionId,
             'projectId' => $this->projectId,
             'roleAssignmentId' => $this->roleAssignmentId,
@@ -305,7 +315,7 @@ final readonly class NegotiationSession
             'profileSnapshotRefs' => $this->profileSnapshotRefs,
             'disclosureSnapshotId' => $this->disclosureSnapshotId,
             'disclosureGrantRevisions' => $this->disclosureGrantRevisions,
-            'authorityGrants' => $this->authorityGrants,
+            'authorityGrants' => $authorityGrants,
         ]);
     }
 
