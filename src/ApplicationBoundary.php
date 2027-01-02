@@ -185,6 +185,11 @@ SQL);
                 }
                 throw new DomainException('IDENTITY_BINDING_ALREADY_EXISTS_WITHOUT_REQUESTED_MEMBERSHIP');
             }
+            $existingMembership = $this->pdo->prepare('SELECT status,membership_role FROM ppam_project_memberships WHERE project_id=? AND actor_id=? AND principal_id=?');
+            $existingMembership->execute([$projectId, $actorId, $principalId]);
+            if ($existingMembership->fetch(PDO::FETCH_ASSOC)) {
+                throw new DomainException('PPAM_PROJECT_MEMBERSHIP_ALREADY_EXISTS');
+            }
             $bindingId = 'binding-' . bin2hex(random_bytes(12));
             $this->pdo->prepare("INSERT INTO ppam_identity_binding_current VALUES(?,?,?,?, 'ACTIVE',?)")
                 ->execute([$issuer, $subject, $actorId, $bindingId, $recordedAt]);

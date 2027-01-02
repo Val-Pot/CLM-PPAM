@@ -82,7 +82,7 @@ $atomicProvisionPdo->prepare("INSERT INTO ppam_project_memberships(project_id,ac
 appThrows(fn() => $atomicProvision->bindProjectMembershipByOperator(
     'https://operator.example/', 'subject-rollback', 'actor-rollback', 'project-rollback',
     'actor-rollback', 'PROJECT_PRINCIPAL', $provisionedAt, 'operator-real-7', 'Must roll back on duplicate membership',
-), 'UNIQUE constraint failed');
+), 'PPAM_PROJECT_MEMBERSHIP_ALREADY_EXISTS');
 appAssert((int)$atomicProvisionPdo->query("SELECT COUNT(*) FROM ppam_identity_binding_current WHERE issuer='https://operator.example/' AND subject='subject-rollback'")->fetchColumn() === 0,
     'A failed membership insert must roll back the new identity binding and its audit event.');
 
