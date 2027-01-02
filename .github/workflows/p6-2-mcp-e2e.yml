@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - feat/p6-2-ppam-ci-http-service
+      - feat/ppam-draft-persistence-integrity
 
 permissions:
   contents: read
@@ -25,7 +26,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Val-Pot/CLM
-          ref: 4eb15e2ec4ab3a26433c14d9f8a88e839bfa9ef5
+          ref: 3ff0a214fd7f3ea8b2f16c17363bc85ffb896f86
           path: CLM
           fetch-depth: 0
 

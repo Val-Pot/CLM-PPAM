@@ -351,10 +351,38 @@ CREATE TABLE IF NOT EXISTS ppam_agreement_drafts (
     session_id TEXT NOT NULL,
     content_hash TEXT NOT NULL,
     payload_json TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
     PRIMARY KEY(draft_id, draft_version),
     FOREIGN KEY(session_id) REFERENCES ppam_negotiation_sessions(session_id)
 );
 SQL);
+        // Upgrade pre-integrity draft tables without weakening append-only
+        // semantics. Existing payloads are validated and sealed before the
+        // immutable UPDATE trigger is re-established below.
+        $draftColumns = $this->pdo->query('PRAGMA table_info(ppam_agreement_drafts)')->fetchAll(PDO::FETCH_ASSOC);
+        $hasPayloadHash = in_array('payload_hash', array_column($draftColumns, 'name'), true);
+        if (!$hasPayloadHash) {
+            $this->pdo->exec('DROP TRIGGER IF EXISTS ppam_agreement_drafts_no_update');
+            $this->pdo->exec("ALTER TABLE ppam_agreement_drafts ADD COLUMN payload_hash TEXT NOT NULL DEFAULT ''");
+        }
+        // Re-run safely after an interrupted schema upgrade: only rows without
+        // a seal are backfilled, and any already-sealed row remains untouched.
+        $unsealedDrafts = $this->pdo->query("SELECT draft_id,draft_version,session_id,content_hash,payload_json FROM ppam_agreement_drafts WHERE payload_hash=''")->fetchAll(PDO::FETCH_ASSOC);
+        if ($unsealedDrafts !== []) {
+            $this->pdo->exec('DROP TRIGGER IF EXISTS ppam_agreement_drafts_no_update');
+            $seal = $this->pdo->prepare("UPDATE ppam_agreement_drafts SET payload_hash=? WHERE draft_id=? AND draft_version=? AND payload_hash=''");
+            foreach ($unsealedDrafts as $legacy) {
+                $legacyPayload = json_decode((string) $legacy['payload_json'], true, 128, JSON_THROW_ON_ERROR);
+                if (!is_array($legacyPayload)
+                    || ($legacyPayload['draftId'] ?? null) !== $legacy['draft_id']
+                    || ($legacyPayload['draftVersion'] ?? null) !== (int) $legacy['draft_version']
+                    || ($legacyPayload['sessionId'] ?? null) !== $legacy['session_id']
+                    || ($legacyPayload['contentHash'] ?? null) !== $legacy['content_hash']) {
+                    throw new DomainException('Legacy persisted agreement draft metadata is inconsistent.');
+                }
+                $seal->execute([hash('sha256', (string) $legacy['payload_json']), $legacy['draft_id'], $legacy['draft_version']]);
+            }
+        }
         $this->pdo->exec(<<<'SQL'
 CREATE TRIGGER IF NOT EXISTS ppam_negotiation_session_heads_no_delete
 BEFORE DELETE ON ppam_negotiation_session_heads
@@ -895,25 +923,51 @@ SQL);
     {
         $payload = $draft->jsonSerialize();
         $json = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        $q = $this->pdo->prepare('SELECT content_hash FROM ppam_agreement_drafts WHERE draft_id=? AND draft_version=?');
+        $payloadHash = hash('sha256', $json);
+        if (($payload['draftId'] ?? null) !== $draft->draftId
+            || ($payload['draftVersion'] ?? null) !== $draft->draftVersion
+            || ($payload['sessionId'] ?? null) !== $draft->sessionId
+            || ($payload['contentHash'] ?? null) !== $draft->contentHash
+            || !preg_match('/^[a-f0-9]{64}$/D', $draft->contentHash)) {
+            throw new DomainException('Agreement draft identity or content hash is inconsistent.');
+        }
+
+        $q = $this->pdo->prepare('SELECT session_id,content_hash,payload_hash FROM ppam_agreement_drafts WHERE draft_id=? AND draft_version=?');
         $q->execute([$draft->draftId, $draft->draftVersion]);
-        $existing = $q->fetchColumn();
-        if (is_string($existing)) {
-            if (!hash_equals($existing, $draft->contentHash)) throw new DomainException('Draft revision already exists with different immutable content.');
+        $existing = $q->fetch(PDO::FETCH_ASSOC);
+        $q->closeCursor();
+        if (is_array($existing)) {
+            if ($existing['session_id'] !== $draft->sessionId
+                || !hash_equals((string) $existing['content_hash'], $draft->contentHash)
+                || !hash_equals((string) $existing['payload_hash'], $payloadHash)) {
+                throw new DomainException('Draft revision already exists with different immutable content.');
+            }
             return;
         }
-        $this->pdo->prepare('INSERT INTO ppam_agreement_drafts(draft_id,draft_version,session_id,content_hash,payload_json) VALUES(?,?,?,?,?)')
-            ->execute([$draft->draftId, $draft->draftVersion, $draft->sessionId, $draft->contentHash, $json]);
+        $this->pdo->prepare('INSERT INTO ppam_agreement_drafts(draft_id,draft_version,session_id,content_hash,payload_json,payload_hash) VALUES(?,?,?,?,?,?)')
+            ->execute([$draft->draftId, $draft->draftVersion, $draft->sessionId, $draft->contentHash, $json, $payloadHash]);
     }
 
     public function loadDraft(string $draftId, int $version): array
     {
-        $q = $this->pdo->prepare('SELECT payload_json FROM ppam_agreement_drafts WHERE draft_id=? AND draft_version=?');
+        $q = $this->pdo->prepare('SELECT session_id,content_hash,payload_json,payload_hash FROM ppam_agreement_drafts WHERE draft_id=? AND draft_version=?');
         $q->execute([$draftId, $version]);
-        $json = $q->fetchColumn();
-        if (!is_string($json)) throw new DomainException('Agreement draft not found.');
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        $q->closeCursor();
+        if (!is_array($row)) throw new DomainException('Agreement draft not found.');
+        $json = $row['payload_json'];
+        if (!is_string($json) || !is_string($row['payload_hash'])
+            || !hash_equals($row['payload_hash'], hash('sha256', $json))) {
+            throw new DomainException('Persisted agreement draft integrity check failed.');
+        }
         $payload = json_decode($json, true, 128, JSON_THROW_ON_ERROR);
-        if (!is_array($payload)) throw new DomainException('Persisted agreement draft is invalid.');
+        if (!is_array($payload)
+            || ($payload['draftId'] ?? null) !== $draftId
+            || ($payload['draftVersion'] ?? null) !== $version
+            || ($payload['sessionId'] ?? null) !== $row['session_id']
+            || ($payload['contentHash'] ?? null) !== $row['content_hash']) {
+            throw new DomainException('Persisted agreement draft metadata is inconsistent.');
+        }
         return $payload;
     }
 }
