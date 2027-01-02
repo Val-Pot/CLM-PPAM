@@ -384,19 +384,59 @@ CREATE TABLE IF NOT EXISTS ppam_application_idempotency (
     idempotency_key TEXT NOT NULL,
     input_hash TEXT NOT NULL,
     response_json TEXT NOT NULL,
+    response_hash TEXT NOT NULL,
     created_at TEXT NOT NULL,
     PRIMARY KEY(issuer, subject, operation, idempotency_key)
 );
 SQL);
+        // Upgrade legacy response receipts atomically: validate every stored
+        // JSON object and its input hash, then seal the exact response bytes.
+        $this->pdo->exec('BEGIN IMMEDIATE');
+        try {
+            $columns = $this->pdo->query('PRAGMA table_info(ppam_application_idempotency)')->fetchAll(PDO::FETCH_ASSOC);
+            if (!in_array('response_hash', array_column($columns, 'name'), true)) {
+                $this->pdo->exec('ALTER TABLE ppam_application_idempotency ADD COLUMN response_hash TEXT NOT NULL DEFAULT ""');
+                $legacy = $this->pdo->query('SELECT issuer,subject,operation,idempotency_key,input_hash,response_json FROM ppam_application_idempotency')->fetchAll(PDO::FETCH_ASSOC);
+                $seal = $this->pdo->prepare('UPDATE ppam_application_idempotency SET response_hash=? WHERE issuer=? AND subject=? AND operation=? AND idempotency_key=?');
+                foreach ($legacy as $row) {
+                    $response = json_decode((string) $row['response_json'], true, 128, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+                    if (!is_array($response) || !preg_match('/^[a-f0-9]{64}$/D', (string) $row['input_hash'])) {
+                        throw new DomainException('Legacy PPAM idempotency receipt is inconsistent.');
+                    }
+                    $seal->execute([
+                        hash('sha256', (string) $row['response_json']),
+                        $row['issuer'], $row['subject'], $row['operation'], $row['idempotency_key'],
+                    ]);
+                }
+            }
+            $this->pdo->exec(<<<'SQL'
+CREATE TRIGGER IF NOT EXISTS ppam_application_idempotency_no_update
+BEFORE UPDATE ON ppam_application_idempotency
+BEGIN SELECT RAISE(ABORT, 'PPAM idempotency receipts are immutable'); END
+SQL);
+            $this->pdo->exec(<<<'SQL'
+CREATE TRIGGER IF NOT EXISTS ppam_application_idempotency_no_delete
+BEFORE DELETE ON ppam_application_idempotency
+BEGIN SELECT RAISE(ABORT, 'PPAM idempotency receipts are immutable'); END
+SQL);
+            $this->pdo->exec('COMMIT');
+        } catch (Throwable $error) {
+            $this->pdo->exec('ROLLBACK');
+            throw $error;
+        }
     }
 
     private function idempotentReplay(string $issuer, string $subject, string $operation, string $key, array $payload): ?array
     {
-        $q = $this->pdo->prepare('SELECT input_hash,response_json FROM ppam_application_idempotency WHERE issuer=? AND subject=? AND operation=? AND idempotency_key=?');
+        $q = $this->pdo->prepare('SELECT input_hash,response_json,response_hash FROM ppam_application_idempotency WHERE issuer=? AND subject=? AND operation=? AND idempotency_key=?');
         $q->execute([$issuer, $subject, $operation, $key]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         if (!is_array($row)) return null;
         if (!hash_equals((string) $row['input_hash'], self::idempotencyPayloadHash($payload))) throw new DomainException('IDEMPOTENCY_CONFLICT');
+        if (!is_string($row['response_json']) || !is_string($row['response_hash'])
+            || !hash_equals($row['response_hash'], hash('sha256', $row['response_json']))) {
+            throw new DomainException('IDEMPOTENCY_RESPONSE_INTEGRITY_FAILURE');
+        }
         $response = json_decode((string) $row['response_json'], true, 128, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
         if (!is_array($response)) throw new RuntimeException('Persisted idempotency response is invalid.');
         return $response;
@@ -406,12 +446,17 @@ SQL);
     {
         $inputHash = self::idempotencyPayloadHash($payload);
         $json = json_encode($response, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
-        $q = $this->pdo->prepare('INSERT OR IGNORE INTO ppam_application_idempotency(issuer,subject,operation,idempotency_key,input_hash,response_json,created_at) VALUES(?,?,?,?,?,?,?)');
-        $q->execute([$issuer, $subject, $operation, $key, $inputHash, $json, $this->now()]);
-        $stored = $this->pdo->prepare('SELECT input_hash,response_json FROM ppam_application_idempotency WHERE issuer=? AND subject=? AND operation=? AND idempotency_key=?');
+        $responseHash = hash('sha256', $json);
+        $q = $this->pdo->prepare('INSERT OR IGNORE INTO ppam_application_idempotency(issuer,subject,operation,idempotency_key,input_hash,response_json,response_hash,created_at) VALUES(?,?,?,?,?,?,?,?)');
+        $q->execute([$issuer, $subject, $operation, $key, $inputHash, $json, $responseHash, $this->now()]);
+        $stored = $this->pdo->prepare('SELECT input_hash,response_json,response_hash FROM ppam_application_idempotency WHERE issuer=? AND subject=? AND operation=? AND idempotency_key=?');
         $stored->execute([$issuer, $subject, $operation, $key]);
         $row = $stored->fetch(PDO::FETCH_ASSOC);
         if (!is_array($row) || !hash_equals((string) $row['input_hash'], $inputHash)) throw new DomainException('IDEMPOTENCY_CONFLICT');
+        if (!is_string($row['response_json']) || !is_string($row['response_hash'])
+            || !hash_equals($row['response_hash'], hash('sha256', $row['response_json']))) {
+            throw new DomainException('IDEMPOTENCY_RESPONSE_INTEGRITY_FAILURE');
+        }
         $decoded = json_decode((string) $row['response_json'], true, 128, JSON_THROW_ON_ERROR);
         if (!is_array($decoded)) throw new RuntimeException('Persisted idempotency response is invalid.');
         return $decoded;
@@ -496,6 +541,21 @@ SQL);
 
     public function createMatchingRun(string $issuer, string $subject, array $payload, string $idempotencyKey, ?string $batchCreatedAt = null): array
     {
+        // MatchingRun creation, its immutable snapshot and the application
+        // idempotency receipt share one write transaction. Concurrent retries
+        // serialize before any expensive matching work is repeated.
+        return $this->lifecycle->transactional(fn(): array =>
+            $this->createMatchingRunWithinTransaction($issuer, $subject, $payload, $idempotencyKey, $batchCreatedAt)
+        );
+    }
+
+    private function createMatchingRunWithinTransaction(
+        string $issuer,
+        string $subject,
+        array $payload,
+        string $idempotencyKey,
+        ?string $batchCreatedAt,
+    ): array {
         self::assertKeys($payload, ['roleAssignmentId', 'requirementProfileId', 'requirementProfileVersion', 'evaluationInstant']);
         $roleId = self::requiredString($payload, 'roleAssignmentId');
         $requirementId = self::requiredString($payload, 'requirementProfileId');
@@ -506,14 +566,16 @@ SQL);
 
         $role = $this->lifecycle->loadRoleAssignment($roleId);
         $this->assertProjectPrincipal($issuer, $subject, $role);
+        if ($replay = $this->idempotentReplay($issuer, $subject, 'matching.run', $idempotencyKey, $payload)) return $replay;
+
         $requirements = $this->lifecycle->loadRequirementProfile($requirementId, $requirementVersion);
         $profiles = $this->profileSnapshotsFor($role);
         $createdAt = $batchCreatedAt ?? $this->now();
-        $runId = 'matching-' . substr(hash('sha256', $issuer . "\0" . $subject . "\0" . $idempotencyKey), 0, 32);
+        $runId = 'matching-' . substr(hash('sha256', $issuer . "\\0" . $subject . "\\0" . $idempotencyKey), 0, 32);
 
         try {
             $existing = $this->lifecycle->loadMatchingRun($runId);
-            if ($existing->evaluationInstant !== (new DateTimeImmutable($evaluationInstant))->format('Y-m-d\TH:i:s.uP')
+            if ($existing->evaluationInstant !== (new DateTimeImmutable($evaluationInstant))->format('Y-m-d\\TH:i:s.uP')
                 && (new DateTimeImmutable($existing->evaluationInstant))->format('U.u') !== (new DateTimeImmutable($evaluationInstant))->format('U.u')) {
                 throw new DomainException('IDEMPOTENCY_CONFLICT');
             }
@@ -522,7 +584,9 @@ SQL);
                 || ($existing->inputRefs['requirementProfile']['version'] ?? null) !== $requirementVersion) {
                 throw new DomainException('IDEMPOTENCY_CONFLICT');
             }
-            return $this->matchingSummary($existing);
+            return $this->rememberIdempotentResponse(
+                $issuer, $subject, 'matching.run', $idempotencyKey, $payload, $this->matchingSummary($existing),
+            );
         } catch (DomainException $e) {
             if ($e->getMessage() !== 'MatchingRun not found.') throw $e;
         }
@@ -539,7 +603,9 @@ SQL);
             $resolved['projection'], $resolved['disclosureSnapshot'], [],
         ));
         $this->lifecycle->saveMatchingRun($matching);
-        return $this->matchingSummary($matching);
+        return $this->rememberIdempotentResponse(
+            $issuer, $subject, 'matching.run', $idempotencyKey, $payload, $this->matchingSummary($matching),
+        );
     }
 
     public function createMatchingBatch(string $issuer, string $subject, array $payload, string $idempotencyKey): array
