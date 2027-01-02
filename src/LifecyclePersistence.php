@@ -733,15 +733,22 @@ SQL);
         RankingProfile $profile, RankingEngine $engine, string $runId, string $createdAt,
         array $candidateRunIds, callable $beforePersist, callable $afterPersist,
     ): mixed {
+        error_log('PPAM ranking diagnostic: enter-profile-transaction');
         return $this->transaction(function () use (
             $profile, $engine, $runId, $createdAt, $candidateRunIds, $beforePersist, $afterPersist,
         ): mixed {
+            error_log('PPAM ranking diagnostic: before-replay');
             $replay = $beforePersist();
+            error_log('PPAM ranking diagnostic: after-replay');
             if ($replay !== null) return $replay;
+            error_log('PPAM ranking diagnostic: before-save-profile');
             $this->saveRankingProfileInTransaction($profile);
+            error_log('PPAM ranking diagnostic: after-save-profile');
+            error_log('PPAM ranking diagnostic: before-rank-persist');
             $ranked = $this->rankAndPersistInTransaction(
                 $engine, $runId, $createdAt, $profile->profileId, $profile->version, $candidateRunIds,
             );
+            error_log('PPAM ranking diagnostic: after-rank-persist');
             return $afterPersist($ranked);
         });
     }
