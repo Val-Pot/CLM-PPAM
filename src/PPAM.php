@@ -923,6 +923,10 @@ final class RankingEngine
 
     public function rank(string $runId, string $createdAt, RankingProfile $profile, array $candidateResults): RankingRunResult
     {
+        $diagnostic = static function (string $stage): void {
+            if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM ranking engine: ' . $stage);
+        };
+        $diagnostic('start-' . count($candidateResults));
         if ($runId === '' || $createdAt === '' || $candidateResults === []) throw new DomainException('Ranking run metadata and candidate results are required.');
         new \DateTimeImmutable($createdAt);
         $seenRoleAssignments = [];
@@ -961,6 +965,7 @@ final class RankingEngine
             elseif (!hash_equals($requirementProfileHash, $candidateRequirementHash)) throw new DomainException('Candidate matching results must use identical requirement profile content, not only matching IDs and versions.');
         }
 
+        $diagnostic('candidate-identities-validated');
         $rules = $profile->rules;
         usort($rules, static fn(PropertyScoreRule $a, PropertyScoreRule $b): int => strcmp($a->propertyId, $b->propertyId));
         $configuredWeight = array_sum(array_map(static fn(PropertyScoreRule $r): int => $r->weight, $rules));
@@ -1045,6 +1050,7 @@ final class RankingEngine
             $rankable[] = new RankedCandidate($participantId, $result->runId, $result->inputSnapshotHash, $result->matchingRuleSetVersion, RankingStatus::RANKED, $result->eligibility, null, $scoreBasisPoints, $coverageBasisPoints, $appliedWeight, $configuredWeight, $contributions);
         }
 
+        $diagnostic('candidate-scoring-complete');
         usort($rankable, static fn(RankedCandidate $a, RankedCandidate $b): int => ($b->scoreBasisPoints <=> $a->scoreBasisPoints) ?: strcmp($a->participantId, $b->participantId));
         $ranked = [];
         $previousScore = null;
@@ -1087,6 +1093,7 @@ final class RankingEngine
                 'properties' => $canonicalProperties,
             ];
         }
+        $diagnostic('candidate-ordering-complete');
         $canonicalHashPayload = [
             'candidateMatchingResults' => $canonicalCandidates,
             'rankingProfile' => [
@@ -1106,7 +1113,9 @@ final class RankingEngine
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
         );
         $inputHash = hash('sha256', $canonicalJson);
+        $diagnostic('input-hash-complete');
         $result = new RankingRunResult($runId, $createdAt, $matchingEvaluationInstant === null ? '' : (new \DateTimeImmutable($candidateResults[array_key_first($candidateResults)]->evaluationInstant))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.u\Z'), $profile->profileId, $profile->version, $profile->requirementProfileId, $profile->requirementProfileVersion, $inputHash, $ordered);
+        $diagnostic('result-built');
         return $result;
     }
 }
