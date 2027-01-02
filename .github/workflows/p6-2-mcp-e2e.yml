@@ -61,12 +61,10 @@ jobs:
         env:
           PYTHONPATH: CLM
           NO_PROXY: 127.0.0.1,localhost
-          no_proxy: 127.0.0.1,localhost
         run: python CLM/tests/review/check_bridge.py
 
       - name: Validate 100x100 PPAM ranking through the default CLM client
         env:
           PYTHONPATH: CLM
           NO_PROXY: 127.0.0.1,localhost
-          no_proxy: 127.0.0.1,localhost
         run: python CLM/tests/review7/check_large_ranking_http.py
