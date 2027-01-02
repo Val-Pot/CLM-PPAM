@@ -1330,10 +1330,17 @@ public function createMatchingBatch(string $issuer, string $subject, array $payl
 
     public function getDraftInclusionSnapshot(string $issuer, string $subject, string $sessionId, int $draftVersion): array
     {
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM inclusion-get boundary: request-validated');
         if ($draftVersion < 1) throw new DomainException('INVALID_REQUEST');
         $session = $this->lifecycle->loadNegotiationSession($sessionId);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM inclusion-get boundary: session-loaded');
         $this->sessionMembership($issuer, $subject, $session);
-        return $this->draftInclusionSnapshotSummary($this->lifecycle->loadDraftInclusionSnapshot($sessionId, $draftVersion));
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM inclusion-get boundary: membership-checked');
+        $snapshot = $this->lifecycle->loadDraftInclusionSnapshot($sessionId, $draftVersion);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM inclusion-get boundary: snapshot-loaded');
+        $summary = $this->draftInclusionSnapshotSummary($snapshot);
+        if (getenv('PPAM_DIAGNOSTICS') === '1') error_log('PPAM inclusion-get boundary: summary-built');
+        return $summary;
     }
 
     public function decideDraftInclusion(string $issuer, string $subject, array $payload, string $idempotencyKey): array
